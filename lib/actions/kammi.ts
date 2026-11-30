@@ -5,6 +5,9 @@ import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
 import { getUserRole, isSuperAdmin } from '@/lib/admin';
 import { parseEurosInput } from '@/lib/money';
+import { buildChanges } from '@/lib/audit';
+import { recordAudit, currentActor } from '@/lib/audit-record';
+import { formatEventDates } from '@/lib/catalog';
 import { cancelKammiBooking, KAMMI_ACCOUNTING_CLASS_ID } from '@/lib/kammiBookings';
 import { sendKammiCancellationEmail, trySendEmail } from '@/lib/emails';
 import type { ActionResult } from '@/lib/actions/admin';
@@ -52,8 +55,43 @@ export async function saveKammiSettings(
   });
   if (!accountingClass) return { error: 'Valittu kirjanpitoluokka ei ole käytettävissä.' };
 
-  await prisma.$transaction([
-    prisma.kammiSettings.upsert({
+  const actor = await currentActor();
+  if (!actor) return { error: 'Sinulla ei ole tähän käyttöoikeutta.' };
+
+  const current = await prisma.kammiSettings.findUnique({ where: { id: 'singleton' } });
+  const before = current
+    ? {
+        active: current.active,
+        weekendScoutCents: current.weekendScoutCents,
+        weekendOtherCents: current.weekendOtherCents,
+        weekdayScoutCents: current.weekdayScoutCents,
+        weekdayOtherCents: current.weekdayOtherCents,
+        minNights: current.minNights,
+        maxNights: current.maxNights,
+        heroImageUrl: current.heroImageUrl,
+        bookingTermsUrl: current.bookingTermsUrl,
+        accountingClassId: current.accountingClassId,
+        instructions: current.instructions,
+        keycode: current.keycode,
+      }
+    : null;
+  const after = {
+    active,
+    weekendScoutCents,
+    weekendOtherCents,
+    weekdayScoutCents,
+    weekdayOtherCents,
+    minNights,
+    maxNights,
+    heroImageUrl,
+    bookingTermsUrl,
+    accountingClassId,
+    instructions,
+    keycode,
+  };
+
+  await prisma.$transaction(async (tx) => {
+    await tx.kammiSettings.upsert({
       where: { id: 'singleton' },
       create: {
         id: 'singleton',
@@ -84,9 +122,39 @@ export async function saveKammiSettings(
         instructions,
         accountingClassId,
       },
-    }),
-    prisma.kammiBooking.updateMany({ data: { accountingClassId } }),
-  ]);
+    });
+    await tx.kammiBooking.updateMany({ data: { accountingClassId } });
+    await recordAudit(
+      {
+        actor,
+        action: 'kammi.settings_update',
+        entityType: 'settings',
+        entityId: null,
+        entityLabel: 'Kammi',
+        summary: 'Kammi-asetuksia muutettiin.',
+        changes: buildChanges(
+          before,
+          after,
+          [
+            'active',
+            'weekendScoutCents',
+            'weekendOtherCents',
+            'weekdayScoutCents',
+            'weekdayOtherCents',
+            'minNights',
+            'maxNights',
+            'heroImageUrl',
+            'bookingTermsUrl',
+            'accountingClassId',
+            'instructions',
+            'keycode',
+          ],
+          { secretFields: ['keycode'] },
+        ),
+      },
+      tx,
+    );
+  });
 
   revalidatePath('/admin/kammi');
   revalidatePath('/kammi');
@@ -98,8 +166,29 @@ export async function cancelKammiBookingAction(formData: FormData): Promise<void
   if (!(await requireSuper())) return;
   const id = ((formData.get('id') as string) ?? '').trim();
   if (!id) return;
+  const booking = await prisma.kammiBooking.findUnique({
+    where: { id },
+    select: { startDate: true, endDate: true, status: true },
+  });
+  const actor = await currentActor();
   await cancelKammiBooking(id);
   await trySendEmail(`kammi cancellation ${id}`, () => sendKammiCancellationEmail(id));
+  if (actor && booking && booking.status !== 'CANCELLED') {
+    const dates = formatEventDates(booking.startDate, booking.endDate);
+    try {
+      await recordAudit({
+        actor,
+        action: 'kammi.booking_cancelled',
+        entityType: 'kammi_booking',
+        entityId: id,
+        entityLabel: dates,
+        summary: `Kammi-varaus ${dates} peruttiin.`,
+        changes: [{ field: 'status', before: booking.status, after: 'CANCELLED' }],
+      });
+    } catch (err) {
+      console.error('Audit kammi.booking_cancelled epäonnistui:', err);
+    }
+  }
   revalidatePath('/admin/kammi');
   revalidatePath('/kammi');
 }

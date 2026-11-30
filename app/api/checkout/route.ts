@@ -22,6 +22,9 @@ import {
 } from '@/lib/emails';
 import { getInvoiceSettings } from '@/lib/invoiceSettings';
 import { nextInvoiceNumber, resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { recordAudit } from '@/lib/audit-record';
+import { shortOrderId } from '@/lib/audit';
+import { formatCents } from '@/lib/money';
 
 /**
  * Creates an Order row and a Stripe Checkout Session for the cart. Prices,
@@ -338,6 +341,44 @@ export async function POST(req: Request) {
     },
   });
 
+  const auditOrderCreated = async () => {
+    try {
+      await recordAudit({
+        actor: { type: 'CUSTOMER' },
+        action: 'order.created',
+        entityType: 'order',
+        entityId: order.id,
+        entityLabel: shortOrderId(order.id),
+        summary: `Asiakas loi tilauksen (${formatCents(result.totalCents)}).`,
+        changes: [
+          { field: 'status', before: null, after: 'RECEIVED' },
+          { field: 'totalCents', before: null, after: result.totalCents },
+        ],
+      });
+    } catch (err) {
+      console.error('Audit order.created epäonnistui:', err);
+    }
+  };
+
+  const auditOrderPaid = async () => {
+    try {
+      await recordAudit({
+        actor: { type: 'CUSTOMER' },
+        action: 'order.paid',
+        entityType: 'order',
+        entityId: order.id,
+        entityLabel: shortOrderId(order.id),
+        summary: `Maksuton tilaus ${shortOrderId(order.id)} vahvistettiin.`,
+        changes: [
+          { field: 'status', before: 'RECEIVED', after: 'PAID' },
+          { field: 'paidAt', before: null, after: new Date() },
+        ],
+      });
+    } catch (err) {
+      console.error('Audit order.paid epäonnistui:', err);
+    }
+  };
+
   let createdCustomerId: string | null = null;
   let createdInvoiceId: string | null = null;
 
@@ -370,6 +411,8 @@ export async function POST(req: Request) {
           data: { status: 'PAID', paidAt: new Date() },
         });
       });
+      await auditOrderCreated();
+      await auditOrderPaid();
       await trySendEmail(`free order receipt ${order.id}`, () => sendOrderReceiptEmail(order.id));
       await trySendEmail(`free new-order notice ${order.id}`, () =>
         sendNewOrderAdminEmail(order.id),
@@ -377,6 +420,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ paymentMethod: 'free', orderId: order.id });
     }
     if (deferredEventPayment) {
+      await auditOrderCreated();
       await trySendEmail(`deferred event notice ${order.id}`, () =>
         sendNewOrderAdminEmail(order.id),
       );
@@ -481,6 +525,7 @@ export async function POST(req: Request) {
           invoiceNumber,
         },
       });
+      await auditOrderCreated();
       await trySendEmail('event invoice', () => sendEventInvoiceEmail(order.id));
       return NextResponse.json({
         paymentMethod: 'invoice',
@@ -516,6 +561,7 @@ export async function POST(req: Request) {
       where: { id: order.id },
       data: { stripeSessionId: session.id },
     });
+    await auditOrderCreated();
     return NextResponse.json({
       paymentMethod: 'elements',
       orderId: order.id,

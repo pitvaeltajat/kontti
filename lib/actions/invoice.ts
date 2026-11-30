@@ -4,6 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
 import { getUserRole, isSuperAdmin } from '@/lib/admin';
+import { buildChanges } from '@/lib/audit';
+import { recordAudit, currentActor } from '@/lib/audit-record';
 import type { ActionResult } from '@/lib/actions/admin';
 
 async function requireSuper(): Promise<boolean> {
@@ -46,10 +48,62 @@ export async function saveInvoiceSettings(
     footer: text('footer'),
   };
 
-  await prisma.invoiceSettings.upsert({
-    where: { id: 'singleton' },
-    create: { id: 'singleton', ...data },
-    update: data,
+  const current = await prisma.invoiceSettings.findUnique({ where: { id: 'singleton' } });
+
+  const actor = await currentActor();
+  await prisma.$transaction(async (tx) => {
+    await tx.invoiceSettings.upsert({
+      where: { id: 'singleton' },
+      create: { id: 'singleton', ...data },
+      update: data,
+    });
+
+    if (actor) {
+      await recordAudit(
+        {
+          actor,
+          action: 'settings.invoice_update',
+          entityType: 'settings',
+          entityId: null,
+          entityLabel: 'Laskutus',
+          summary: 'Laskutusasetuksia muutettiin.',
+          changes: buildChanges(
+            current
+              ? {
+                  legalName: current.legalName,
+                  businessId: current.businessId,
+                  vatStatus: current.vatStatus,
+                  address: current.address,
+                  postal: current.postal,
+                  email: current.email,
+                  phone: current.phone,
+                  website: current.website,
+                  vatNote: current.vatNote,
+                  refPrefix: current.refPrefix,
+                  termDays: current.termDays,
+                  footer: current.footer,
+                }
+              : null,
+            data,
+            [
+              'legalName',
+              'businessId',
+              'vatStatus',
+              'address',
+              'postal',
+              'email',
+              'phone',
+              'website',
+              'vatNote',
+              'refPrefix',
+              'termDays',
+              'footer',
+            ],
+          ),
+        },
+        tx,
+      );
+    }
   });
 
   revalidatePath('/', 'layout');

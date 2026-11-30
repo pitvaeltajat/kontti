@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { sendEventCancellationEmail, trySendEmail } from '@/lib/emails';
 import { canCancelEventRegistration } from '@/lib/event-registration';
 import { cancelParticipantRegistration } from '@/lib/event-registration-cancel';
+import { recordAudit } from '@/lib/audit-record';
+import { shortOrderId } from '@/lib/audit';
 
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -46,6 +48,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       orderId: order.id,
     });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    try {
+      await recordAudit({
+        actor: { type: 'CUSTOMER' },
+        action: 'event.registration_cancel',
+        entityType: 'order',
+        entityId: order.id,
+        entityLabel: shortOrderId(order.id),
+        summary: `Asiakas perui ilmoittautumisen (${shortOrderId(order.id)}).`,
+        changes: null,
+      });
+    } catch (err) {
+      console.error('Audit event.registration_cancel epäonnistui:', err);
+    }
     await trySendEmail(`event participant cancellation ${order.id}`, () =>
       sendEventCancellationEmail(
         order.id,
@@ -59,6 +74,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     where: { id: order.id, status: { in: ['RECEIVED', 'PAID', 'COMPLETED'] } },
     data: { status: 'CANCELLED' },
   });
+  try {
+    await recordAudit({
+      actor: { type: 'CUSTOMER' },
+      action: 'order.payment_cancelled',
+      entityType: 'order',
+      entityId: order.id,
+      entityLabel: shortOrderId(order.id),
+      summary: 'Asiakas perui tapahtumamaksun.',
+      changes: [{ field: 'status', before: order.status, after: 'CANCELLED' }],
+    });
+  } catch (err) {
+    console.error('Audit order.payment_cancelled epäonnistui:', err);
+  }
   await trySendEmail(`event cancellation ${order.id}`, () => sendEventCancellationEmail(order.id));
   return NextResponse.json({ cancelled: true });
 }

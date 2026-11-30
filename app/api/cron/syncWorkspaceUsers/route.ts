@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { fetchWorkspaceRoster } from '@/lib/googleWorkspace';
 import { planWorkspaceSync, UserSyncAbort } from '@/lib/userSync';
+import { recordAudit } from '@/lib/audit-record';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +34,9 @@ export async function GET(request: Request) {
       where: { email: { endsWith: `@${domain}`, mode: 'insensitive' } },
       select: { id: true, email: true, name: true, role: true, deletedAt: true, deletedBySync: true },
     });
+    const existingById = new Map(
+      existing.map((user) => [user.id, { name: user.name, deletedAt: user.deletedAt }]),
+    );
 
     const plan = planWorkspaceSync(roster, existing, {
       excludeEmails: (process.env.GOOGLE_WORKSPACE_EXCLUDE ?? '').split(','),
@@ -46,17 +50,62 @@ export async function GET(request: Request) {
         // skipDuplicates: a JIT sign-in may have created a row since the read.
         await prisma.user.createMany({ data: plan.toCreate, skipDuplicates: true });
       }
-      for (const { id } of plan.toRestore) {
+      for (const { id, email } of plan.toRestore) {
         await prisma.user.update({ where: { id }, data: { deletedAt: null, deletedBySync: false } });
+        try {
+          await recordAudit({
+            actor: { type: 'SYSTEM' },
+            action: 'user.restore',
+            entityType: 'user',
+            entityId: id,
+            entityLabel: email,
+            summary: 'Yön Workspace-synkronointi palautti käyttäjän.',
+            changes: [
+              { field: 'deletedAt', before: existingById.get(id)?.deletedAt ?? null, after: null },
+            ],
+          });
+        } catch (err) {
+          console.error('Audit user.restore epäonnistui:', err);
+        }
       }
-      for (const { id, name } of plan.toRename) {
+      for (const { id, email, name } of plan.toRename) {
         await prisma.user.update({ where: { id }, data: { name } });
+        try {
+          await recordAudit({
+            actor: { type: 'SYSTEM' },
+            action: 'user.rename',
+            entityType: 'user',
+            entityId: id,
+            entityLabel: email,
+            summary: 'Yön Workspace-synkronointi päivitti käyttäjän nimen.',
+            changes: [{ field: 'name', before: existingById.get(id)?.name ?? null, after: name }],
+          });
+        } catch (err) {
+          console.error('Audit user.rename epäonnistui:', err);
+        }
       }
-      for (const { id } of plan.toDeactivate) {
+      for (const { id, email } of plan.toDeactivate) {
         await prisma.user.update({
           where: { id, deletedAt: null },
           data: { deletedAt: new Date(), deletedBySync: true },
         });
+        try {
+          await recordAudit({
+            actor: { type: 'SYSTEM' },
+            action: 'user.deactivate',
+            entityType: 'user',
+            entityId: id,
+            entityLabel: email,
+            summary:
+              'Yön Workspace-synkronointi poisti käyttäjän käytöstä (jäsenryhmästä poistuminen).',
+            changes: [
+              { field: 'deletedAt', before: null, after: new Date() },
+              { field: 'deletedBySync', before: false, after: true },
+            ],
+          });
+        } catch (err) {
+          console.error('Audit user.deactivate epäonnistui:', err);
+        }
       }
     }
 

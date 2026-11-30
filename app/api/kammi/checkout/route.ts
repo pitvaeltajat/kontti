@@ -11,6 +11,7 @@ import {
   sendKammiHostNotificationEmail,
 } from '@/lib/emails';
 import { HOLD_MINUTES, toISODate, type KammiTier } from '@/lib/kammi';
+import { recordAudit } from '@/lib/audit-record';
 
 /**
  * Reserve a kammi hold for the chosen dates and open a Stripe Checkout Session.
@@ -111,6 +112,22 @@ export async function POST(req: Request) {
   if (free) {
     const result = await createKammiHold(holdInput, { free: true });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    try {
+      await recordAudit({
+        actor: { type: 'CUSTOMER' },
+        action: 'kammi.booking_created',
+        entityType: 'kammi_booking',
+        entityId: result.booking.id,
+        entityLabel: `${toISODate(result.booking.startDate)}–${toISODate(result.booking.endDate)}`,
+        summary: `Kammi-varaus luotiin (${toISODate(result.booking.startDate)}–${toISODate(result.booking.endDate)}).`,
+        changes: [
+          { field: 'status', before: null, after: 'CONFIRMED' },
+          { field: 'totalCents', before: null, after: 0 },
+        ],
+      });
+    } catch (err) {
+      console.error('Audit kammi.booking_created epäonnistui:', err);
+    }
     // Confirmed immediately - send the keycode and notify the host.
     await trySendEmail(`kammi confirmation ${result.booking.id}`, () =>
       sendKammiConfirmationEmail(result.booking.id),
@@ -127,6 +144,25 @@ export async function POST(req: Request) {
   if (!hold.ok) return NextResponse.json({ error: hold.error }, { status: 400 });
   const booking = hold.booking;
 
+  const auditBookingCreated = async () => {
+    try {
+      await recordAudit({
+        actor: { type: 'CUSTOMER' },
+        action: 'kammi.booking_created',
+        entityType: 'kammi_booking',
+        entityId: booking.id,
+        entityLabel: `${toISODate(booking.startDate)}–${toISODate(booking.endDate)}`,
+        summary: `Kammi-varaus luotiin (${toISODate(booking.startDate)}–${toISODate(booking.endDate)}).`,
+        changes: [
+          { field: 'status', before: null, after: 'PENDING' },
+          { field: 'totalCents', before: null, after: booking.totalCents },
+        ],
+      });
+    } catch (err) {
+      console.error('Audit kammi.booking_created epäonnistui:', err);
+    }
+  };
+
   if (paymentRequest) {
     const paymentToken = randomUUID();
     // A payer-separated booking is an intentional indefinite hold. It remains
@@ -135,6 +171,7 @@ export async function POST(req: Request) {
       where: { id: booking.id },
       data: { paymentToken, holdExpiresAt: null },
     });
+    await auditBookingCreated();
     return NextResponse.json({ url: `/kammi/pay/${encodeURIComponent(paymentToken)}` });
   }
 
@@ -175,6 +212,7 @@ export async function POST(req: Request) {
       where: { id: booking.id },
       data: { stripeSessionId: session.id },
     });
+    await auditBookingCreated();
     return NextResponse.json({ url: session.url });
   } catch (err) {
     // Release the hold so a failed Stripe init doesn't block the dates.

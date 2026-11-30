@@ -13,6 +13,8 @@ import {
 } from '@/lib/emails';
 import { confirmKammiBooking, cancelKammiBooking } from '@/lib/kammiBookings';
 import { markOrderPaid } from '@/lib/orders';
+import { recordAudit } from '@/lib/audit-record';
+import { shortOrderId } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,6 +26,22 @@ async function handlePaidSession(session: Stripe.Checkout.Session) {
     // doesn't send the receipt twice. Failures are logged, not thrown.
     // a broken mailer must not make Stripe retry the whole payment.
     if (newlyPaid) {
+      try {
+        await recordAudit({
+          actor: { type: 'STRIPE' },
+          action: 'order.paid',
+          entityType: 'order',
+          entityId: orderId,
+          entityLabel: shortOrderId(orderId),
+          summary: `Stripe-vahvistus: tilaus ${shortOrderId(orderId)} maksettu.`,
+          changes: [
+            { field: 'status', before: 'RECEIVED', after: 'PAID' },
+            { field: 'paidAt', before: null, after: new Date() },
+          ],
+        });
+      } catch (err) {
+        console.error('Audit order.paid epäonnistui:', err);
+      }
       await trySendEmail(`order receipt ${orderId}`, () => sendOrderReceiptEmail(orderId));
       await trySendEmail(`new-order notice ${orderId}`, () => sendNewOrderAdminEmail(orderId));
     }
@@ -33,6 +51,19 @@ async function handlePaidSession(session: Stripe.Checkout.Session) {
   if (bookingId) {
     const newlyConfirmed = await confirmKammiBooking(bookingId, session.id ?? null);
     if (newlyConfirmed) {
+      try {
+        await recordAudit({
+          actor: { type: 'STRIPE' },
+          action: 'kammi.booking_confirmed',
+          entityType: 'kammi_booking',
+          entityId: bookingId,
+          entityLabel: null,
+          summary: 'Kammi-varaus vahvistettiin maksun jälkeen.',
+          changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }],
+        });
+      } catch (err) {
+        console.error('Audit kammi.booking_confirmed epäonnistui:', err);
+      }
       await trySendEmail(`kammi confirmation ${bookingId}`, () =>
         sendKammiConfirmationEmail(bookingId),
       );
@@ -140,6 +171,19 @@ export async function POST(req: Request) {
             await trySendEmail(`kammi booking cancelled ${kammiBookingId}`, () =>
               sendKammiCancellationEmail(kammiBookingId),
             );
+            try {
+              await recordAudit({
+                actor: { type: 'STRIPE' },
+                action: 'kammi.booking_cancelled',
+                entityType: 'kammi_booking',
+                entityId: booking.id,
+                entityLabel: null,
+                summary: 'Kammi-varaus peruttiin (maksu epäonnistui).',
+                changes: null,
+              });
+            } catch (err) {
+              console.error('Audit kammi.booking_cancelled epäonnistui:', err);
+            }
           }
         }
       }
@@ -149,10 +193,25 @@ export async function POST(req: Request) {
       const session = event.data.object;
       const orderId = session.metadata?.orderId;
       if (orderId) {
-        await prisma.order.updateMany({
+        const cancelled = await prisma.order.updateMany({
           where: { id: orderId, status: 'RECEIVED' },
           data: { status: 'CANCELLED' },
         });
+        if (cancelled.count === 1) {
+          try {
+            await recordAudit({
+              actor: { type: 'STRIPE' },
+              action: 'order.cancelled',
+              entityType: 'order',
+              entityId: orderId,
+              entityLabel: shortOrderId(orderId),
+              summary: `Stripe: tilaus ${shortOrderId(orderId)} peruttiin (maksusessio vanheni).`,
+              changes: [{ field: 'status', before: 'RECEIVED', after: 'CANCELLED' }],
+            });
+          } catch (err) {
+            console.error('Audit order.cancelled epäonnistui:', err);
+          }
+        }
       } else if (session.metadata?.kammiBookingId) {
         const booking = await prisma.kammiBooking.findUnique({
           where: { id: session.metadata.kammiBookingId },
@@ -170,6 +229,21 @@ export async function POST(req: Request) {
           await trySendEmail(`kammi booking cancelled ${session.metadata.kammiBookingId}`, () =>
             sendKammiCancellationEmail(session.metadata!.kammiBookingId!),
           );
+          if (booking && booking.status !== 'CANCELLED') {
+            try {
+              await recordAudit({
+                actor: { type: 'STRIPE' },
+                action: 'kammi.booking_cancelled',
+                entityType: 'kammi_booking',
+                entityId: booking.id,
+                entityLabel: null,
+                summary: 'Kammi-varaus peruttiin (maksusessio vanheni).',
+                changes: null,
+              });
+            } catch (err) {
+              console.error('Audit kammi.booking_cancelled epäonnistui:', err);
+            }
+          }
         }
       }
       break;
@@ -189,6 +263,22 @@ export async function POST(req: Request) {
       if (orderId) {
         const newlyPaid = await markOrderPaid(orderId, invoice);
         if (newlyPaid) {
+          try {
+            await recordAudit({
+              actor: { type: 'STRIPE' },
+              action: 'order.paid',
+              entityType: 'order',
+              entityId: orderId,
+              entityLabel: shortOrderId(orderId),
+              summary: `Stripe-vahvistus: tilaus ${shortOrderId(orderId)} maksettu.`,
+              changes: [
+                { field: 'status', before: 'RECEIVED', after: 'PAID' },
+                { field: 'paidAt', before: null, after: new Date() },
+              ],
+            });
+          } catch (err) {
+            console.error('Audit order.paid epäonnistui:', err);
+          }
           await trySendEmail(`order receipt ${orderId}`, () => sendOrderReceiptEmail(orderId));
           await trySendEmail(`new-order notice ${orderId}`, () => sendNewOrderAdminEmail(orderId));
         }

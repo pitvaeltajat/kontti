@@ -46,6 +46,7 @@ export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
               { href: '/admin/asetukset', label: 'Etusivun banneri' },
               { href: '/admin/asetukset/laskutus', label: 'Laskutus' },
               { href: '/admin/users', label: 'Käyttäjät' },
+              { href: '/admin/loki', label: 'Loki' },
             ],
           },
         ]

@@ -25,6 +25,7 @@ export type FilterBarProps = {
   resultLabel?: string;
   clearHref?: string;
   onClear?: () => void;
+  fullWidthSearch?: boolean;
 };
 
 function chipClassName(active: boolean): string {
@@ -63,8 +64,13 @@ export function FilterBar({
   resultLabel = 'tulosta',
   clearHref,
   onClear,
+  fullWidthSearch = false,
 }: FilterBarProps) {
   const searchId = search?.id ?? `filter-search-${search?.name ?? 'q'}`;
+  const searchWrapperClassName = cn(
+    'relative',
+    fullWidthSearch ? 'w-full' : 'min-w-0 flex-1 sm:max-w-md',
+  );
   const hasActiveFilter = Boolean(search?.value.trim() || chips?.value);
   const hiddenParams = Object.entries(search?.hiddenParams ?? {}).filter(
     (entry): entry is [string, string] => {
@@ -74,11 +80,15 @@ export function FilterBar({
   );
 
   return (
-    <div className="mb-6 space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className={cn('mb-6', fullWidthSearch ? 'flex flex-col gap-3' : 'space-y-3')}>
+      <div
+        className={cn(
+          fullWidthSearch ? 'flex flex-col gap-3' : 'flex flex-wrap items-center gap-3',
+        )}
+      >
         {search &&
           (search.onChange ? (
-            <div className="relative min-w-0 flex-1 sm:max-w-md">
+            <div className={searchWrapperClassName}>
               <label htmlFor={searchId} className="sr-only">
                 Haku
               </label>
@@ -97,7 +107,7 @@ export function FilterBar({
               />
             </div>
           ) : (
-            <form method="get" role="search" className="relative min-w-0 flex-1 sm:max-w-md">
+            <form method="get" role="search" className={searchWrapperClassName}>
               <label htmlFor={searchId} className="sr-only">
                 Haku
               </label>

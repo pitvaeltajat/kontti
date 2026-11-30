@@ -32,6 +32,8 @@ export type DataTableProps<T> = {
   rowLabel?: (row: T) => string;
   rowClassName?: (row: T) => string;
   renderExpandedRow?: (row: T) => ReactNode;
+  isRowExpanded?: (row: T) => boolean;
+  expandedRowId?: (row: T) => string;
 };
 
 export type DataTableBaseProps<T> = DataTableProps<T> & {
@@ -69,6 +71,8 @@ export function DataTableBase<T>({
   rowLabel,
   rowClassName,
   renderExpandedRow,
+  isRowExpanded,
+  expandedRowId,
   mode = 'server',
   onSort,
 }: DataTableBaseProps<T>) {
@@ -209,7 +213,11 @@ export function DataTableBase<T>({
                     ))}
                   </tr>
                   {renderExpandedRow && (
-                    <tr className="border-b bg-muted/20 last:border-0">
+                    <tr
+                      id={expandedRowId?.(row)}
+                      hidden={isRowExpanded ? !isRowExpanded(row) : undefined}
+                      className="border-b bg-muted/20 last:border-0"
+                    >
                       <td colSpan={columns.length} className="px-4 py-3">
                         {renderExpandedRow(row)}
                       </td>

@@ -115,10 +115,18 @@ function columnName(index: number): string {
 }
 
 /** Excel-friendly CSV: UTF-8 BOM so ä/ö survive, CRLF rows, quoted cells. */
-export function toCsv(rows: string[][]): string {
-  const escape = (value: string) =>
-    /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-  return '\uFEFF' + rows.map((row) => row.map(escape).join(',')).join('\r\n');
+export function toCsv(rows: string[][], delimiter = ','): string {
+  // Neutralize cells that a spreadsheet would treat as a formula. The export
+  // includes customer-influenced text, so a leading =, +, -, @, tab or CR is
+  // prefixed with an apostrophe before quoting.
+  const neutralize = (value: string) => (/^[=+\-@\t\r]/.test(value) ? `'${value}` : value);
+  const escape = (value: string) => {
+    const safe = neutralize(value);
+    return safe.includes(delimiter) || /["\r\n]/.test(safe)
+      ? `"${safe.replace(/"/g, '""')}"`
+      : safe;
+  };
+  return '\uFEFF' + rows.map((row) => row.map(escape).join(delimiter)).join('\r\n');
 }
 
 export function buildXlsx(rows: string[][], sheetName = 'Taulukko'): Uint8Array {

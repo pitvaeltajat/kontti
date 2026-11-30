@@ -2,12 +2,14 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
 import { getUserRole, isEventAdmin, isSuperAdmin, type Role } from '@/lib/admin';
 import { isReservedItemSlug, slugify } from '@/lib/slug';
-import { parseEurosInput } from '@/lib/money';
+import { formatCents, parseEurosInput } from '@/lib/money';
+import { buildChanges, shortOrderId } from '@/lib/audit';
+import { recordAudit, currentActor } from '@/lib/audit-record';
+import { lowestVariantPrice } from '@/lib/catalog';
 import { parseQuestionDrafts } from '@/lib/questions';
 import { LEADER_DISCOUNT_CODE, normalizeCode } from '@/lib/discount';
 import { isSystemCategorySlug } from '@/lib/categories';
@@ -24,6 +26,51 @@ import { trySendEmail } from '@/lib/emails';
 import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 
 export type ActionResult = { error?: string; ok?: boolean };
+
+/** The item/event fields the audit log is allowed to diff (PII guard). */
+type ItemDiff = {
+  name: string;
+  slug: string;
+  description: string;
+  imageUrl: string | null;
+  stock: number | null;
+  active: boolean;
+  hidden: boolean;
+  featured: boolean;
+  sortOrder: number;
+  startsAt: Date | null;
+  endsAt: Date | null;
+  registrationDeadline: Date | null;
+  leaderDiscount: boolean;
+  paymentMode: string;
+  invoiceTermDays: number | null;
+  invoiceDueDate: Date | null;
+  categoryId: string;
+  accountingClassId: string | null;
+  priceCents: number;
+};
+
+const ITEM_DIFF_FIELDS: (keyof ItemDiff)[] = [
+  'name',
+  'slug',
+  'description',
+  'imageUrl',
+  'stock',
+  'active',
+  'hidden',
+  'featured',
+  'sortOrder',
+  'startsAt',
+  'endsAt',
+  'registrationDeadline',
+  'leaderDiscount',
+  'paymentMode',
+  'invoiceTermDays',
+  'invoiceDueDate',
+  'categoryId',
+  'accountingClassId',
+  'priceCents',
+];
 
 /** Role of the signed-in person, or null when not signed in. */
 async function currentRole(): Promise<Role | null> {
@@ -58,6 +105,7 @@ export async function setUserRole(formData: FormData): Promise<void> {
   const session = await auth();
   const adminEmail = session?.user?.email?.trim().toLowerCase() ?? null;
   if (!isSuperAdmin(await getUserRole(adminEmail))) return;
+  if (!adminEmail) return;
 
   const id = ((formData.get('id') as string) ?? '').trim();
   const role = (formData.get('role') as string) ?? '';
@@ -67,7 +115,21 @@ export async function setUserRole(formData: FormData): Promise<void> {
   const target = await prisma.user.findUnique({ where: { id } });
   if (!target || target.email === adminEmail) return;
 
-  await prisma.user.update({ where: { id }, data: { role } });
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id }, data: { role } });
+    await recordAudit(
+      {
+        actor: { type: 'USER', email: adminEmail },
+        action: 'user.role_change',
+        entityType: 'user',
+        entityId: target.id,
+        entityLabel: target.email,
+        summary: 'Käyttäjän rooli vaihdettiin.',
+        changes: [{ field: 'role', before: target.role, after: role }],
+      },
+      tx,
+    );
+  });
   revalidatePath('/admin/users');
   redirect(savedRedirect('/admin/users', 'role'));
 }
@@ -85,6 +147,7 @@ export async function saveItem(
   const id = ((formData.get('id') as string) ?? '').trim() || undefined;
   const session = await auth();
   const actorEmail = session?.user?.email?.trim().toLowerCase() || null;
+  if (!actorEmail) return { error: 'Sinulla ei ole tähän käyttöoikeutta. Kirjaudu sisään.' };
   const name = ((formData.get('name') as string) ?? '').trim();
   if (!name) return { error: 'Anna tuotteelle nimi.' };
 
@@ -96,10 +159,33 @@ export async function saveItem(
   let oldSlug: string | null = null;
   let existingSortOrder = 0;
   let existingCreatedByEmail: string | null = null;
+  let before: ItemDiff | null = null;
   if (id) {
     const current = await prisma.item.findUnique({
       where: { id },
-      select: { slug: true, isEvent: true, sortOrder: true, createdByEmail: true },
+      select: {
+        slug: true,
+        isEvent: true,
+        sortOrder: true,
+        createdByEmail: true,
+        name: true,
+        description: true,
+        imageUrl: true,
+        stock: true,
+        active: true,
+        hidden: true,
+        featured: true,
+        startsAt: true,
+        endsAt: true,
+        registrationDeadline: true,
+        leaderDiscount: true,
+        paymentMode: true,
+        invoiceTermDays: true,
+        invoiceDueDate: true,
+        categoryId: true,
+        accountingClassId: true,
+        variants: { select: { priceCents: true } },
+      },
     });
     if (!current) return { error: 'Tuotetta ei löytynyt.' };
     if (current.isEvent !== isEvent) {
@@ -111,6 +197,27 @@ export async function saveItem(
     oldSlug = current.slug;
     existingSortOrder = current.sortOrder;
     existingCreatedByEmail = current.createdByEmail;
+    before = {
+      name: current.name,
+      slug: current.slug,
+      description: current.description,
+      imageUrl: current.imageUrl,
+      stock: current.stock,
+      active: current.active,
+      hidden: current.hidden,
+      featured: current.featured,
+      sortOrder: current.sortOrder,
+      startsAt: current.startsAt,
+      endsAt: current.endsAt,
+      registrationDeadline: current.registrationDeadline,
+      leaderDiscount: current.leaderDiscount,
+      paymentMode: current.paymentMode,
+      invoiceTermDays: current.invoiceTermDays,
+      invoiceDueDate: current.invoiceDueDate,
+      categoryId: current.categoryId,
+      accountingClassId: current.accountingClassId,
+      priceCents: lowestVariantPrice(current.variants),
+    };
   }
 
   let startsAt: Date | null = null;
@@ -320,65 +427,124 @@ export async function saveItem(
     invoiceDueDate,
   };
 
+  const after: ItemDiff = {
+    name,
+    slug,
+    description,
+    imageUrl,
+    stock: isEvent ? null : stock,
+    active,
+    hidden,
+    featured,
+    sortOrder: isEvent ? existingSortOrder : sortOrder,
+    startsAt,
+    endsAt,
+    registrationDeadline,
+    leaderDiscount,
+    paymentMode,
+    invoiceTermDays,
+    invoiceDueDate,
+    categoryId,
+    accountingClassId,
+    priceCents: lowestVariantPrice(variantRows),
+  };
+  const changes = buildChanges(before, after, ITEM_DIFF_FIELDS);
+  const entityType: 'event' | 'item' = isEvent ? 'event' : 'item';
+  const action = id
+    ? changes.length === 1 && changes[0].field === 'priceCents'
+      ? 'item.price_change'
+      : isEvent
+        ? 'event.update'
+        : 'item.update'
+    : isEvent
+      ? 'event.create'
+      : 'item.create';
+  const summary = !id
+    ? isEvent
+      ? `Tapahtuma ${name} luotiin.`
+      : `Tuote ${name} luotiin.`
+    : action === 'item.price_change'
+      ? `${name}-tuotteen hintaa muutettiin.`
+      : isEvent
+        ? `Tapahtumaa ${name} muokattiin.`
+        : `Tuotetta ${name} muokattiin.`;
+  const actor = { type: 'USER' as const, email: actorEmail };
+
   if (id) {
-    // Keep the old slug alive as a redirect; drop any stale alias that equals
-    // the new live slug (e.g. this item reclaiming one of its own past slugs).
-    const aliasOps: Prisma.PrismaPromise<unknown>[] = [
-      prisma.itemSlug.deleteMany({ where: { slug } }),
-    ];
-    if (oldSlug && oldSlug !== slug) {
-      aliasOps.push(
-        prisma.itemSlug.upsert({
+    await prisma.$transaction(async (tx) => {
+      // Keep the old slug alive as a redirect; drop any stale alias that equals
+      // the new live slug (e.g. this item reclaiming one of its own past slugs).
+      await tx.item.update({ where: { id }, data });
+      await tx.itemSlug.deleteMany({ where: { slug } });
+      if (oldSlug && oldSlug !== slug) {
+        await tx.itemSlug.upsert({
           where: { slug: oldSlug },
           create: { slug: oldSlug, itemId: id },
           update: { itemId: id },
-        }),
-      );
-    }
-    await prisma.$transaction([
-      prisma.item.update({ where: { id }, data }),
-      ...aliasOps,
-      prisma.itemQuestion.deleteMany({ where: { itemId: id } }),
-      prisma.itemVariant.deleteMany({ where: { itemId: id } }),
-      ...(questionRows.length === 0
-        ? []
-        : [
-            prisma.itemQuestion.createMany({
-              data: questionRows.map((q, index) => ({
-                itemId: id,
-                prompt: q.prompt,
-                type: q.type as 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX',
-                required: q.required,
-                options: q.options,
-                sortOrder: index,
-              })),
-            }),
-          ]),
-      ...(variantRows.length === 0
-        ? []
-        : [
-            prisma.itemVariant.createMany({
-              data: variantRows.map((variant) => ({ ...variant, itemId: id })),
-            }),
-          ]),
-    ]);
-  } else {
-    const item = await prisma.item.create({
-      data: {
-        ...data,
-        questions: {
-          create: questionRows.map((q, index) => ({
+        });
+      }
+      await tx.itemQuestion.deleteMany({ where: { itemId: id } });
+      await tx.itemVariant.deleteMany({ where: { itemId: id } });
+      if (questionRows.length > 0) {
+        await tx.itemQuestion.createMany({
+          data: questionRows.map((q, index) => ({
+            itemId: id,
             prompt: q.prompt,
             type: q.type as 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX',
             required: q.required,
             options: q.options,
             sortOrder: index,
           })),
+        });
+      }
+      if (variantRows.length > 0) {
+        await tx.itemVariant.createMany({
+          data: variantRows.map((variant) => ({ ...variant, itemId: id })),
+        });
+      }
+      await recordAudit(
+        {
+          actor,
+          action,
+          entityType,
+          entityId: id,
+          entityLabel: name,
+          summary,
+          changes,
         },
-        variants: { create: variantRows },
-      },
+        tx,
+      );
     });
-    void item;
+  } else {
+    await prisma.$transaction(async (tx) => {
+      const item = await tx.item.create({
+        data: {
+          ...data,
+          questions: {
+            create: questionRows.map((q, index) => ({
+              prompt: q.prompt,
+              type: q.type as 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX',
+              required: q.required,
+              options: q.options,
+              sortOrder: index,
+            })),
+          },
+          variants: { create: variantRows },
+        },
+      });
+      await recordAudit(
+        {
+          actor,
+          action,
+          entityType,
+          entityId: item.id,
+          entityLabel: name,
+          summary,
+          changes,
+        },
+        tx,
+      );
+    });
   }
 
   revalidatePath('/', 'layout');
@@ -389,7 +555,30 @@ export async function hideItem(formData: FormData): Promise<void> {
   if (!isSuperAdmin(await currentRole())) return;
   const id = ((formData.get('id') as string) ?? '').trim();
   if (!id) return;
-  await prisma.item.update({ where: { id }, data: { active: false } });
+  const target = await prisma.item.findUnique({
+    where: { id },
+    select: { name: true, active: true },
+  });
+  if (!target) return;
+  const actor = await currentActor();
+  if (!actor) return;
+  await prisma.$transaction(async (tx) => {
+    await tx.item.update({ where: { id }, data: { active: false } });
+    if (target.active) {
+      await recordAudit(
+        {
+          actor,
+          action: 'item.hide',
+          entityType: 'item',
+          entityId: id,
+          entityLabel: target.name,
+          summary: `Tuote ${target.name} piilotettiin kaupasta.`,
+          changes: [{ field: 'active', before: target.active, after: false }],
+        },
+        tx,
+      );
+    }
+  });
   revalidatePath('/', 'layout');
 }
 
@@ -397,7 +586,30 @@ export async function restoreItem(formData: FormData): Promise<void> {
   if (!isSuperAdmin(await currentRole())) return;
   const id = ((formData.get('id') as string) ?? '').trim();
   if (!id) return;
-  await prisma.item.update({ where: { id }, data: { active: true } });
+  const target = await prisma.item.findUnique({
+    where: { id },
+    select: { name: true, active: true },
+  });
+  if (!target) return;
+  const actor = await currentActor();
+  if (!actor) return;
+  await prisma.$transaction(async (tx) => {
+    await tx.item.update({ where: { id }, data: { active: true } });
+    if (!target.active) {
+      await recordAudit(
+        {
+          actor,
+          action: 'item.restore',
+          entityType: 'item',
+          entityId: id,
+          entityLabel: target.name,
+          summary: `Tuote ${target.name} palautettiin kauppaan.`,
+          changes: [{ field: 'active', before: target.active, after: true }],
+        },
+        tx,
+      );
+    }
+  });
   revalidatePath('/', 'layout');
 }
 
@@ -408,9 +620,32 @@ export async function setEventHidden(formData: FormData): Promise<void> {
   const id = ((formData.get('id') as string) ?? '').trim();
   const hidden = formData.get('hidden') === 'true';
   if (!id) return;
-  const target = await prisma.item.findUnique({ where: { id }, select: { isEvent: true } });
+  const target = await prisma.item.findUnique({
+    where: { id },
+    select: { isEvent: true, name: true, hidden: true },
+  });
   if (!target?.isEvent) return;
-  await prisma.item.update({ where: { id }, data: { hidden } });
+  const actor = await currentActor();
+  if (!actor) return;
+  await prisma.$transaction(async (tx) => {
+    await tx.item.update({ where: { id }, data: { hidden } });
+    if (target.hidden !== hidden) {
+      await recordAudit(
+        {
+          actor,
+          action: hidden ? 'event.hide' : 'event.restore',
+          entityType: 'event',
+          entityId: id,
+          entityLabel: target.name,
+          summary: hidden
+            ? `Tapahtuma ${target.name} piilotettiin.`
+            : `Tapahtuma ${target.name} palautettiin.`,
+          changes: [{ field: 'hidden', before: target.hidden, after: hidden }],
+        },
+        tx,
+      );
+    }
+  });
   revalidatePath('/', 'layout');
   revalidatePath('/admin/events');
 }
@@ -461,20 +696,34 @@ export async function reorderHomepageItems(formData: FormData): Promise<void> {
   });
   if (categoryItems.length !== itemIds.length) return;
 
-  await prisma.$transaction([
-    ...itemIds.map((itemId, index) =>
-      prisma.item.update({ where: { id: itemId }, data: { sortOrder: index } }),
-    ),
-    ...featuredItemIds.map((itemId, index) =>
-      prisma.item.update({
+  const actor = await currentActor();
+  if (!actor) return;
+  await prisma.$transaction(async (tx) => {
+    for (const [index, itemId] of itemIds.entries()) {
+      await tx.item.update({ where: { id: itemId }, data: { sortOrder: index } });
+    }
+    for (const [index, itemId] of featuredItemIds.entries()) {
+      await tx.item.update({
         where: { id: itemId },
         data: { featured: true, featuredOrder: index },
-      }),
-    ),
-    ...items
-      .filter((item) => !featuredItemIds.includes(item.id))
-      .map((item) => prisma.item.update({ where: { id: item.id }, data: { featured: false } })),
-  ]);
+      });
+    }
+    for (const item of items.filter((candidate) => !featuredItemIds.includes(candidate.id))) {
+      await tx.item.update({ where: { id: item.id }, data: { featured: false } });
+    }
+    await recordAudit(
+      {
+        actor,
+        action: 'item.reorder',
+        entityType: 'category',
+        entityId: categoryId,
+        entityLabel: null,
+        summary: 'Kategorian tuotteiden järjestystä muutettiin.',
+        changes: null,
+      },
+      tx,
+    );
+  });
   revalidatePath('/');
   revalidatePath('/admin/items');
   revalidatePath('/admin/events');
@@ -502,16 +751,58 @@ export async function saveCategory(
   const description = ((formData.get('description') as string) ?? '').trim() || null;
   const sortOrder = Number((formData.get('sortOrder') as string) ?? '0') || 0;
 
+  const actor = await currentActor();
+  if (!actor) return { error: 'Sinulla ei ole tähän käyttöoikeutta. Kirjaudu sisään.' };
+
+  let before: { name: string; slug: string; description: string | null; sortOrder: number } | null =
+    null;
   if (id) {
-    const current = await prisma.category.findUnique({ where: { id }, select: { slug: true } });
+    const current = await prisma.category.findUnique({
+      where: { id },
+      select: { slug: true, name: true, description: true, sortOrder: true },
+    });
     if (!current) return { error: 'Kategoriaa ei löytynyt.' };
     if (isSystemCategorySlug(current.slug)) {
       return { error: 'Tapahtumat on järjestelmäkategoria, eikä sitä voi muuttaa.' };
     }
-    await prisma.category.update({ where: { id }, data: { name, slug, description, sortOrder } });
-  } else {
-    await prisma.category.create({ data: { name, slug, description, sortOrder } });
+    before = {
+      name: current.name,
+      slug: current.slug,
+      description: current.description,
+      sortOrder: current.sortOrder,
+    };
   }
+
+  await prisma.$transaction(async (tx) => {
+    let entityId: string;
+    if (id) {
+      await tx.category.update({ where: { id }, data: { name, slug, description, sortOrder } });
+      entityId = id;
+    } else {
+      const created = await tx.category.create({
+        data: { name, slug, description, sortOrder },
+      });
+      entityId = created.id;
+    }
+
+    await recordAudit(
+      {
+        actor,
+        action: id ? 'category.update' : 'category.create',
+        entityType: 'category',
+        entityId,
+        entityLabel: name,
+        summary: id ? `Kategoriaa ${name} muokattiin.` : `Kategoria ${name} luotiin.`,
+        changes: buildChanges(before, { name, slug, description, sortOrder }, [
+          'name',
+          'slug',
+          'description',
+          'sortOrder',
+        ]),
+      },
+      tx,
+    );
+  });
 
   revalidatePath('/', 'layout');
   redirect(savedRedirect('/admin/categories', 'category'));
@@ -523,13 +814,33 @@ export async function deleteCategory(formData: FormData): Promise<void> {
   const id = ((formData.get('id') as string) ?? '').trim();
   if (!id) return;
 
-  const category = await prisma.category.findUnique({ where: { id }, select: { slug: true } });
+  const category = await prisma.category.findUnique({
+    where: { id },
+    select: { slug: true, name: true },
+  });
   if (!category || isSystemCategorySlug(category.slug)) return;
 
   const itemCount = await prisma.item.count({ where: { categoryId: id } });
   if (itemCount > 0) return; // guarded in the UI by disabling the button
 
-  await prisma.category.delete({ where: { id } });
+  const actor = await currentActor();
+  await prisma.$transaction(async (tx) => {
+    await tx.category.delete({ where: { id } });
+    if (actor) {
+      await recordAudit(
+        {
+          actor,
+          action: 'category.delete',
+          entityType: 'category',
+          entityId: id,
+          entityLabel: category.name,
+          summary: `Kategoria ${category.name} poistettiin.`,
+          changes: null,
+        },
+        tx,
+      );
+    }
+  });
   revalidatePath('/', 'layout');
   // Re-render the categories page to reflect the change.
   redirect('/admin/categories');
@@ -549,7 +860,27 @@ export async function saveAccountingClass(
   const existing = await prisma.accountingClass.findUnique({ where: { name } });
   if (existing) return { error: 'Tämän niminen kirjanpitoluokka on jo olemassa.' };
 
-  await prisma.accountingClass.create({ data: { name, sortOrder } });
+  const actor = await currentActor();
+  await prisma.$transaction(async (tx) => {
+    const created = await tx.accountingClass.create({ data: { name, sortOrder } });
+    if (actor) {
+      await recordAudit(
+        {
+          actor,
+          action: 'accounting_class.create',
+          entityType: 'accounting_class',
+          entityId: created.id,
+          entityLabel: name,
+          summary: `Kirjanpitoluokka ${name} luotiin.`,
+          changes: [
+            { field: 'name', before: null, after: name },
+            { field: 'sortOrder', before: null, after: sortOrder },
+          ],
+        },
+        tx,
+      );
+    }
+  });
   revalidatePath('/admin/accounting-classes');
   return { ok: true };
 }
@@ -558,10 +889,32 @@ export async function deleteAccountingClass(formData: FormData): Promise<void> {
   if (!isSuperAdmin(await currentRole())) return;
   const id = ((formData.get('id') as string) ?? '').trim();
   if (!id) return;
+  const target = await prisma.accountingClass.findUnique({
+    where: { id },
+    select: { name: true },
+  });
+  if (!target) return;
   const itemCount = await prisma.item.count({ where: { accountingClassId: id } });
   const bookingCount = await prisma.kammiBooking.count({ where: { accountingClassId: id } });
   if (itemCount > 0 || bookingCount > 0) return;
-  await prisma.accountingClass.delete({ where: { id } });
+  const actor = await currentActor();
+  await prisma.$transaction(async (tx) => {
+    await tx.accountingClass.delete({ where: { id } });
+    if (actor) {
+      await recordAudit(
+        {
+          actor,
+          action: 'accounting_class.delete',
+          entityType: 'accounting_class',
+          entityId: id,
+          entityLabel: target.name,
+          summary: `Kirjanpitoluokka ${target.name} poistettiin.`,
+          changes: null,
+        },
+        tx,
+      );
+    }
+  });
   revalidatePath('/admin/accounting-classes');
   redirect('/admin/accounting-classes');
 }
@@ -593,11 +946,30 @@ export async function saveDiscount(
   if (existing && existing.id !== id) {
     return { error: `Koodi "${code}" on jo käytössä.` };
   }
+  let before: {
+    code: string;
+    description: string;
+    percentOff: number;
+    leaderOnly: boolean;
+    active: boolean;
+    validUntil: Date | null;
+  } | null = null;
   if (id) {
-    const current = await prisma.discountCode.findUnique({ where: { id }, select: { code: true } });
+    const current = await prisma.discountCode.findUnique({
+      where: { id },
+      select: {
+        code: true,
+        description: true,
+        percentOff: true,
+        leaderOnly: true,
+        active: true,
+        validUntil: true,
+      },
+    });
     if (current?.code === 'JOHTAJA') {
       return { error: 'JOHTAJA-koodi on järjestelmäkoodi eikä sitä voi muuttaa.' };
     }
+    before = current;
   }
 
   const data = {
@@ -610,11 +982,38 @@ export async function saveDiscount(
     validUntil,
   };
 
-  if (id) {
-    await prisma.discountCode.update({ where: { id }, data });
-  } else {
-    await prisma.discountCode.create({ data });
-  }
+  const actor = await currentActor();
+  await prisma.$transaction(async (tx) => {
+    let entityId: string;
+    if (id) {
+      await tx.discountCode.update({ where: { id }, data });
+      entityId = id;
+    } else {
+      const created = await tx.discountCode.create({ data });
+      entityId = created.id;
+    }
+    if (actor) {
+      await recordAudit(
+        {
+          actor,
+          action: id ? 'discount.update' : 'discount.create',
+          entityType: 'discount',
+          entityId,
+          entityLabel: code,
+          summary: id ? `Alennuskoodia ${code} muokattiin.` : `Alennuskoodi ${code} luotiin.`,
+          changes: buildChanges(before, data, [
+            'code',
+            'description',
+            'percentOff',
+            'leaderOnly',
+            'active',
+            'validUntil',
+          ]),
+        },
+        tx,
+      );
+    }
+  });
   revalidatePath('/admin/discounts');
   redirect(savedRedirect('/admin/discounts', 'discount'));
 }
@@ -625,7 +1024,24 @@ export async function deleteDiscount(formData: FormData): Promise<void> {
   if (!id) return;
   const discount = await prisma.discountCode.findUnique({ where: { id }, select: { code: true } });
   if (!discount || discount.code === 'JOHTAJA') return;
-  await prisma.discountCode.delete({ where: { id } });
+  const actor = await currentActor();
+  await prisma.$transaction(async (tx) => {
+    await tx.discountCode.delete({ where: { id } });
+    if (actor) {
+      await recordAudit(
+        {
+          actor,
+          action: 'discount.delete',
+          entityType: 'discount',
+          entityId: id,
+          entityLabel: discount.code,
+          summary: `Alennuskoodi ${discount.code} poistettiin.`,
+          changes: null,
+        },
+        tx,
+      );
+    }
+  });
   redirect('/admin/discounts');
 }
 
@@ -635,6 +1051,8 @@ export async function cancelOrder(prev: ActionResult, formData: FormData): Promi
   if (!isSuperAdmin(await currentRole())) {
     return { error: 'Ei oikeuksia.' };
   }
+  const actor = await currentActor();
+  if (!actor) return { error: 'Ei oikeuksia.' };
   const id = ((formData.get('id') as string) ?? '').trim();
   if (!id) return { error: 'Tilausta ei löydy.' };
 
@@ -665,6 +1083,19 @@ export async function cancelOrder(prev: ActionResult, formData: FormData): Promi
         }
       }
     }
+
+    await recordAudit(
+      {
+        actor,
+        action: 'order.cancel',
+        entityType: 'order',
+        entityId: id,
+        entityLabel: shortOrderId(id),
+        summary: `Tilaus ${shortOrderId(id)} peruttiin.`,
+        changes: [{ field: 'status', before: order.status, after: 'CANCELLED' }],
+      },
+      tx,
+    );
   });
 
   // Send cancellation email (fire-and-forget via trySendEmail)
@@ -678,6 +1109,8 @@ export async function refundOrder(prev: ActionResult, formData: FormData): Promi
   if (!isSuperAdmin(await currentRole())) {
     return { error: 'Ei oikeuksia.' };
   }
+  const actor = await currentActor();
+  if (!actor) return { error: 'Ei oikeuksia.' };
   const id = ((formData.get('id') as string) ?? '').trim();
   if (!id) return { error: 'Tilausta ei löydy.' };
 
@@ -701,14 +1134,27 @@ export async function refundOrder(prev: ActionResult, formData: FormData): Promi
   const result = await refundOrderPayment(id);
   if (!result.ok) return { error: result.error ?? 'Palautus epäonnistui.' };
 
+  const refundedAt = new Date();
   try {
-    await prisma.$transaction([
-      prisma.order.update({ where: { id }, data: { refundedAt: new Date() } }),
-      prisma.participant.updateMany({
+    await prisma.$transaction(async (tx) => {
+      await tx.order.update({ where: { id }, data: { refundedAt } });
+      await tx.participant.updateMany({
         where: { orderLine: { orderId: id } },
-        data: { refundedAt: new Date() },
-      }),
-    ]);
+        data: { refundedAt },
+      });
+      await recordAudit(
+        {
+          actor,
+          action: 'order.refund',
+          entityType: 'order',
+          entityId: id,
+          entityLabel: shortOrderId(id),
+          summary: `Tilaus ${shortOrderId(id)} hyvitettiin (${formatCents(order.totalCents)}).`,
+          changes: [{ field: 'refundedAt', before: null, after: refundedAt }],
+        },
+        tx,
+      );
+    });
   } catch (error) {
     console.error('Palautuksen kirjaaminen epäonnistui:', error);
     return { error: 'Maksu palautettiin, mutta kirjausta ei voitu tallentaa. Tarkista tilaus.' };
@@ -725,12 +1171,28 @@ export async function cancelRegistrant(
   if (!isSuperAdmin(await currentRole())) {
     return { error: 'Ei oikeuksia.' };
   }
+  const actor = await currentActor();
+  if (!actor) return { error: 'Ei oikeuksia.' };
   const participantId = ((formData.get('participantId') as string) ?? '').trim();
   const orderId = ((formData.get('orderId') as string) ?? '').trim();
   if (!participantId || !orderId) return { error: 'Puuttuvat tiedot.' };
 
   const result = await cancelParticipantRegistration(participantId, { refund: false, orderId });
   if (!result.ok) return { error: result.error ?? 'Peruminen epäonnistui.' };
+
+  try {
+    await recordAudit({
+      actor,
+      action: 'event.registration_cancel',
+      entityType: 'order',
+      entityId: orderId,
+      entityLabel: shortOrderId(orderId),
+      summary: `Ilmoittautuminen peruttiin (${shortOrderId(orderId)}).`,
+      changes: null,
+    });
+  } catch (err) {
+    console.error('Audit event.registration_cancel epäonnistui:', err);
+  }
 
   revalidatePath('/admin/events');
   revalidatePath('/admin');
@@ -744,11 +1206,33 @@ export async function refundRegistrant(
   if (!isSuperAdmin(await currentRole())) {
     return { error: 'Ei oikeuksia.' };
   }
+  const actor = await currentActor();
+  if (!actor) return { error: 'Ei oikeuksia.' };
   const participantId = ((formData.get('participantId') as string) ?? '').trim();
   if (!participantId) return { error: 'Puuttuvat tiedot.' };
 
   const result = await refundParticipantPayment(participantId);
   if (!result.ok) return { error: result.error ?? 'Palautus epäonnistui.' };
+
+  const participant = await prisma.participant.findUnique({
+    where: { id: participantId },
+    select: { orderLine: { select: { orderId: true } } },
+  });
+  const orderId = participant?.orderLine.orderId ?? null;
+
+  try {
+    await recordAudit({
+      actor,
+      action: 'event.registration_refund',
+      entityType: 'order',
+      entityId: orderId,
+      entityLabel: orderId ? shortOrderId(orderId) : null,
+      summary: `Osallistumismaksu palautettiin (${formatCents(result.refundedCents)}).`,
+      changes: [{ field: 'refundedCents', before: 0, after: result.refundedCents }],
+    });
+  } catch (err) {
+    console.error('Audit event.registration_refund epäonnistui:', err);
+  }
 
   revalidatePath('/admin/events');
   revalidatePath('/admin');

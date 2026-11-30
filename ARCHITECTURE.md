@@ -113,6 +113,36 @@ be in the option list. Valid answers are snapshotted onto the order line
 (`OrderLine.answers`), so editing or deleting a question later never rewrites
 history. The snapshot appears in the admin order view and the success page.
 
+## Audit log
+
+`AuditLog` is an append-only trail (GitHub issue #38): one row per sensitive
+action, never updated or deleted. A row carries `actorType`
+(`USER | SYSTEM | STRIPE | CUSTOMER`), `actorEmail` (USER only), a dotted
+`action` code, `entityType`/`entityId`/`entityLabel`, a Finnish `summary`, and
+`changes` (JSON of only the changed fields).
+
+`lib/audit.ts` is pure and client-safe: the action taxonomy, category
+derivation, `fieldLabels`, `buildChanges` (allow-list only — the PII guard) and
+the value formatters. `lib/audit-record.ts` is server-only: `recordAudit(input,
+tx?)` and `currentActor()`.
+
+Instrumented: all sensitive admin actions (refunds, cancellations, role/price
+changes, item visibility, discounts, settings, categories, accounting classes),
+the nightly Workspace role sync (SYSTEM), the Stripe webhook (STRIPE: order
+paid/cancelled, kammi confirmed/cancelled), and customer routes (CUSTOMER:
+checkout order created, event-payment cancellation, kammi booking created,
+receipt email set).
+
+The superadmin-only viewer at `/admin/loki` filters by actor, category, entity
+type and date, expands each row into a before/after diff, and exports the
+current filter set as CSV or XLSX via `lib/spreadsheet.ts`.
+
+Rules: `changes` is built from explicit allow-lists, never whole-entity dumps;
+secrets (e.g. `keycode`) are redacted at write time as `changed`; admin
+mutations write the audit row in the same transaction (fail-closed), while
+webhook, customer and cron writes are best-effort so a logging failure never
+fails a payment.
+
 ## Design tokens
 
 Copied from Klapi's `styles/globals.css` into `styles/globals.css`, light

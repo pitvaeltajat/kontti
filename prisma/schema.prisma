@@ -393,3 +393,26 @@ model KammiSettings {
   /// Free-text instructions appended to the confirmation email.
   instructions      String   @default("")
 }
+
+/// Append-only audit trail. One row per sensitive action; never updated or
+/// deleted. `changes` holds only the changed fields (allow-listed at write
+/// time), never a whole-entity dump; secrets are stored as the literal
+/// "changed". `actorType`/`action`/`entityType` are plain strings so the
+/// taxonomy can grow without an enum migration.
+model AuditLog {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  actorType   String   // USER | SYSTEM | STRIPE | CUSTOMER
+  actorEmail  String?  // only for USER
+  action      String   // e.g. order.refund, user.role_change
+  entityType  String   // order | event | item | category | discount | user | kammi_booking | accounting_class | settings
+  entityId    String?
+  entityLabel String?
+  summary     String
+  changes     Json?
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+  @@index([entityType, createdAt])
+  @@index([actorEmail, createdAt])
+}

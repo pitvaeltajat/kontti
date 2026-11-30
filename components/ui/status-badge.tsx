@@ -3,7 +3,14 @@ import { Shield, ShieldCheck } from 'lucide-react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { cn } from '@/lib/cn';
 
-export type StatusKind = 'order' | 'item' | 'event' | 'user' | 'payout' | 'registrant';
+export type StatusKind =
+  | 'order'
+  | 'item'
+  | 'event'
+  | 'user'
+  | 'payout'
+  | 'registrant'
+  | 'actor';
 
 type BadgeVariant = NonNullable<BadgeProps['variant']>;
 
@@ -58,6 +65,11 @@ export const STATUS_REGISTRY: Record<StatusKind, Record<string, StatusMeta>> = {
     RECEIVED: { label: 'Lasku avoinna', variant: 'warning' },
     CANCELLED: { label: 'Peruutettu', variant: 'secondary' },
     REFUNDED: { label: 'Hyvitetty', variant: 'secondary' },
+  },
+  actor: {
+    SYSTEM: { label: 'Järjestelmä', variant: 'outline' },
+    STRIPE: { label: 'Stripe', variant: 'outline' },
+    CUSTOMER: { label: 'Asiakas', variant: 'secondary' },
   },
 };
 
