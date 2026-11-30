@@ -5,13 +5,14 @@ import { ChevronLeft } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { ItemForm, type ItemFormValues } from '@/components/admin/item-form';
 import { requireEventAdmin } from '@/lib/admin-guard';
+import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 
 export const metadata: Metadata = { title: 'Muokkaa tapahtumaa' };
 
 export default async function EditEventPage({ params }: { params: Promise<{ id: string }> }) {
   await requireEventAdmin();
   const { id } = await params;
-  const [item, accountingClasses, users] = await Promise.all([
+  const [item, accountingClasses, users, invoiceSettings] = await Promise.all([
     prisma.item.findUnique({
       where: { id },
       include: {
@@ -25,6 +26,7 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
       select: { email: true, name: true },
       orderBy: { email: 'asc' },
     }),
+    getInvoiceSettings(),
   ]);
   if (!item || !item.isEvent) notFound();
 
@@ -50,6 +52,9 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
       : null,
     hidden: item.hidden,
     leaderDiscount: item.leaderDiscount,
+    paymentMode: item.paymentMode,
+    invoiceTermDays: item.invoiceTermDays,
+    invoiceDueDate: item.invoiceDueDate ? item.invoiceDueDate.toISOString().slice(0, 10) : null,
     questions: item.questions.map((q) => ({
       id: q.id,
       prompt: q.prompt,
@@ -78,6 +83,7 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
         accountingClasses={accountingClasses}
         notificationUsers={users}
         item={formValues}
+        invoiceSettingsConfigured={isInvoiceSettingsConfigured(invoiceSettings)}
         eventMode
       />
     </div>

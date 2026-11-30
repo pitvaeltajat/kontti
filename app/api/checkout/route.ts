@@ -14,7 +14,14 @@ import {
 } from '@/lib/questions';
 import { loadValidDiscount } from '@/lib/discountCodes';
 import { normalizeCode } from '@/lib/discount';
-import { sendNewOrderAdminEmail, sendOrderReceiptEmail, trySendEmail } from '@/lib/emails';
+import {
+  sendNewOrderAdminEmail,
+  sendOrderReceiptEmail,
+  sendEventInvoiceEmail,
+  trySendEmail,
+} from '@/lib/emails';
+import { getInvoiceSettings } from '@/lib/invoiceSettings';
+import { nextInvoiceNumber, resolveInvoiceTerm } from '@/lib/invoiceTerm';
 
 /**
  * Creates an Order row and a Stripe Checkout Session for the cart. Prices,
@@ -185,6 +192,9 @@ export async function POST(req: Request) {
     orderBy: { sortOrder: 'asc' },
   });
   const eventItemIds = new Set(items.filter((i) => i.isEvent).map((i) => i.id));
+  const eventItems = result.lines
+    .map((line) => items.find((item) => item.id === line.itemId))
+    .filter((item): item is (typeof items)[number] => Boolean(item?.isEvent));
   const invoiceRequested = payload.paymentMethod === 'invoice';
   const deferredEventPayment = payload.paymentMethod === 'deferred_event';
   const eventOnly = result.lines.every((line) => eventItemIds.has(line.itemId));
@@ -197,6 +207,31 @@ export async function POST(req: Request) {
   if (deferredEventPayment && !eventOnly) {
     return NextResponse.json(
       { error: 'Vanhemman maksu-linkki toimii vain tapahtumailmoittautumisissa.' },
+      { status: 400 },
+    );
+  }
+  // The requested flow must match the event's stored payment mode; the client
+  // is never trusted to pick a method the event did not opt into.
+  if (invoiceRequested && eventItems.some((item) => item.paymentMode !== 'INVOICE')) {
+    return NextResponse.json(
+      { error: 'Tapahtuman maksutapa ei vastaa valittua maksutapaa.' },
+      { status: 400 },
+    );
+  }
+  if (deferredEventPayment && eventItems.some((item) => item.paymentMode !== 'INSTANT')) {
+    return NextResponse.json(
+      { error: 'Tapahtuman maksutapa ei vastaa valittua maksutapaa.' },
+      { status: 400 },
+    );
+  }
+  if (
+    !invoiceRequested &&
+    !deferredEventPayment &&
+    result.totalCents > 0 &&
+    eventItems.some((item) => item.paymentMode !== 'INSTANT' && item.paymentMode !== 'FREE')
+  ) {
+    return NextResponse.json(
+      { error: 'Tapahtuman maksutapa ei vastaa valittua maksutapaa.' },
       { status: 400 },
     );
   }
@@ -239,9 +274,13 @@ export async function POST(req: Request) {
     }
   }
 
+  const rawEmail = typeof payload.email === 'string' ? payload.email.trim() : '';
   const email =
-    typeof payload.email === 'string' && payload.email.includes('@')
-      ? payload.email.trim().slice(0, 254)
+    rawEmail.length > 0 &&
+    rawEmail.length <= 254 &&
+    !/[\r\n]/.test(rawEmail) &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
+      ? rawEmail
       : null;
   const name =
     typeof payload.name === 'string' && payload.name.trim()
@@ -299,8 +338,14 @@ export async function POST(req: Request) {
     },
   });
 
+  let createdCustomerId: string | null = null;
+  let createdInvoiceId: string | null = null;
+
   try {
-    if (eventOnly && result.totalCents === 0) {
+    if (
+      eventOnly &&
+      (result.totalCents === 0 || eventItems.every((item) => item.paymentMode === 'FREE'))
+    ) {
       await prisma.$transaction(async (tx) => {
         const lines = await tx.orderLine.findMany({
           where: { orderId: order.id },
@@ -351,6 +396,7 @@ export async function POST(req: Request) {
         },
         { idempotencyKey: `${checkoutKey ?? order.id}:customer` },
       );
+      createdCustomerId = customer.id;
       for (const line of result.lines) {
         await stripe.invoiceItems.create(
           {
@@ -367,36 +413,79 @@ export async function POST(req: Request) {
           { idempotencyKey: `${checkoutKey ?? order.id}:item:${line.itemId}` },
         );
       }
+      // The payment term comes from the event item; when several event lines
+      // disagree, the first one wins.
+      const settings = await getInvoiceSettings();
+      const termItem = result.lines
+        .map((line) => items.find((item) => item.id === line.itemId))
+        .find((item) => item?.isEvent);
+      const term = resolveInvoiceTerm(
+        {
+          invoiceTermDays: termItem?.invoiceTermDays ?? null,
+          invoiceDueDate: termItem?.invoiceDueDate ?? null,
+        },
+        settings ? { termDays: settings.termDays } : null,
+      );
+
       const invoice = await stripe.invoices.create(
         {
           customer: customer.id,
           collection_method: 'send_invoice',
+          auto_advance: false,
           pending_invoice_items_behavior: 'include',
-          days_until_due: 14,
+          ...(term.dueDate
+            ? { due_date: Math.floor(term.dueDate.getTime() / 1000) }
+            : { days_until_due: term.daysUntilDue }),
+          payment_settings: {
+            payment_method_options: {
+              customer_balance: {
+                funding_type: 'bank_transfer',
+                bank_transfer: {
+                  type: 'eu_bank_transfer',
+                  eu_bank_transfer: { country: 'NL' },
+                },
+              },
+            },
+          },
           description: `Pitkäjärven Vaeltajat -tapahtumailmoittautuminen ${order.id.slice(-8).toUpperCase()}`,
           footer: 'Ilmoittautuminen vahvistuu, kun lasku on maksettu.',
           metadata: { orderId: order.id },
         },
         { idempotencyKey: `${checkoutKey ?? order.id}:invoice` },
       );
+      createdInvoiceId = invoice.id;
       const finalized = await stripe.invoices.finalizeInvoice(invoice.id);
-      const sent = await stripe.invoices.sendInvoice(finalized.id);
+
+      // Stripe creates a per-invoice virtual account; the app renders and emails
+      // the PDF itself instead of letting Stripe send the invoice.
+      const funding = await stripe.customers.createFundingInstructions(customer.id, {
+        funding_type: 'bank_transfer',
+        bank_transfer: { type: 'eu_bank_transfer', eu_bank_transfer: { country: 'NL' } },
+        currency: 'eur',
+      });
+      const iban = funding.bank_transfer.financial_addresses.find((address) => address.iban)?.iban;
+      if (!iban) throw new Error('Stripe ei palauttanut laskun virtuaalitilin tietoja.');
+
+      const invoiceNumber = await nextInvoiceNumber(settings?.refPrefix || 'PITVA');
       await prisma.order.update({
         where: { id: order.id },
         data: {
           stripeCustomerId: customer.id,
-          stripeInvoiceId: sent.id,
-          invoiceUrl: sent.hosted_invoice_url,
-          invoicePdfUrl: sent.invoice_pdf,
-          invoiceDueAt: sent.due_date ? new Date(sent.due_date * 1000) : null,
-          invoiceAccessTokenExpiresAt: sent.due_date ? new Date(sent.due_date * 1000) : null,
+          stripeInvoiceId: finalized.id,
+          invoiceUrl: finalized.hosted_invoice_url,
+          invoicePdfUrl: finalized.invoice_pdf,
+          invoiceDueAt: finalized.due_date ? new Date(finalized.due_date * 1000) : null,
+          invoiceAccessTokenExpiresAt: finalized.due_date
+            ? new Date(finalized.due_date * 1000)
+            : null,
+          invoiceNumber,
         },
       });
+      await trySendEmail('event invoice', () => sendEventInvoiceEmail(order.id));
       return NextResponse.json({
         paymentMethod: 'invoice',
+        orderId: order.id,
         invoiceAccessToken: order.invoiceAccessToken,
-        invoiceUrl: sent.hosted_invoice_url,
-        invoicePdfUrl: sent.invoice_pdf,
       });
     }
 
@@ -435,7 +524,22 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     // Roll the order back so an unconfigured/errored Stripe does not litter
-    // the admin with abandoned orders.
+    // the admin with abandoned orders. Clean up the Stripe objects first, each
+    // best-effort so a cleanup failure never masks the original error.
+    if (createdInvoiceId) {
+      try {
+        await getStripe().invoices.voidInvoice(createdInvoiceId);
+      } catch {
+        try {
+          await getStripe().invoices.del(createdInvoiceId);
+        } catch {}
+      }
+    }
+    if (createdCustomerId) {
+      try {
+        await getStripe().customers.del(createdCustomerId);
+      } catch {}
+    }
     await prisma.order.delete({ where: { id: order.id } }).catch(() => {});
     console.error('Checkout-sessionin luonti epäonnistui:', err);
     return NextResponse.json(

@@ -44,6 +44,7 @@ export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
             links: [
               { href: '/admin/accounting-classes', label: 'Kirjanpitoluokat' },
               { href: '/admin/asetukset', label: 'Etusivun banneri' },
+              { href: '/admin/asetukset/laskutus', label: 'Laskutus' },
               { href: '/admin/users', label: 'Käyttäjät' },
             ],
           },
@@ -57,7 +58,10 @@ export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
       : href === '/admin/kammi'
         ? pathname === href ||
           (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/asetukset`))
-        : pathname.startsWith(href);
+        : href === '/admin/asetukset'
+          ? pathname === href ||
+            (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/laskutus`))
+          : pathname.startsWith(href);
 
   return (
     <nav className="flex gap-4 overflow-x-auto pb-1 md:block md:overflow-visible md:pb-0">

@@ -18,6 +18,7 @@ export function AddToCartForm({
   withQuantity = false,
   disabled = false,
   disabledLabel,
+  ctaLabel = 'Lisää ostoskoriin',
   className,
 }: {
   itemId: string;
@@ -28,6 +29,7 @@ export function AddToCartForm({
   withQuantity?: boolean;
   disabled?: boolean;
   disabledLabel?: string;
+  ctaLabel?: string;
   className?: string;
 }) {
   const toast = useToast();
@@ -126,7 +128,7 @@ export function AddToCartForm({
         onClick={handleAdd}
         className="min-w-44"
       >
-        {disabled && disabledLabel ? disabledLabel : 'Lisää ostoskoriin'}
+        {disabled && disabledLabel ? disabledLabel : ctaLabel}
       </Button>
       {hasAdded && (
         <ButtonLink href="/cart" variant="outline">

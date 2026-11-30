@@ -38,6 +38,7 @@ type FetchedItem = {
   imageUrl: string | null;
   stock: number | null;
   isEvent: boolean;
+  paymentMode: 'INSTANT' | 'FREE' | 'INVOICE';
   leaderDiscount: boolean;
   variants: { id: string; name: string | null; priceCents: number }[];
   questions: CheckoutQuestion[];
@@ -104,11 +105,39 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       (item?.variants.length === 1 ? item.variants[0] : undefined);
     return [{ cartItem, item, variant }];
   });
+
+  const totalCents = lines.reduce((sum, { cartItem, variant }) => {
+    return sum + (variant?.priceCents ?? 0) * cartItem.quantity;
+  }, 0);
+
+  // Discount preview (UX only - checkout re-validates against the database).
+  const discountCents = discount
+    ? lines.reduce((sum, { cartItem, item, variant }) => {
+        if (!item || !discountApplies(discount, item)) return sum;
+        const priceCents = variant?.priceCents ?? 0;
+        const saved = priceCents - discountedUnitCents(priceCents, discount.percentOff);
+        return sum + saved * cartItem.quantity;
+      }, 0)
+    : 0;
+
   const eventOnly = lines.length > 0 && lines.every(({ item }) => item?.isEvent === true);
   const hasInvalidVariant = lines.some(({ item, variant }) => item && !variant);
-  const deferredCheckout = eventOnly && paymentMethod === 'deferred';
+  const firstPaymentMode = lines[0]?.item?.paymentMode;
+  const eventPaymentMode: 'INSTANT' | 'FREE' | 'INVOICE' | null =
+    eventOnly &&
+    firstPaymentMode &&
+    lines.every(({ item }) => item?.paymentMode === firstPaymentMode)
+      ? firstPaymentMode
+      : null;
+  const mixedEventPaymentModes = eventOnly && eventPaymentMode === null;
+  const invoiceCheckout =
+    eventOnly && eventPaymentMode === 'INVOICE' && totalCents - discountCents > 0;
+  const deferredCheckout =
+    eventOnly && eventPaymentMode === 'INSTANT' && paymentMethod === 'deferred';
   const hasQuestions = lines.some(({ item }) => item && item.questions.length > 0);
-  const emailInvalid = email.trim() !== '' && !EMAIL_RE.test(email);
+  const emailInvalid = invoiceCheckout
+    ? !EMAIL_RE.test(email.trim())
+    : email.trim() !== '' && !EMAIL_RE.test(email);
   const showEmailError = emailTouched && emailInvalid;
 
   // A signed-in user's details are the convenient default, but only fill empty
@@ -134,27 +163,21 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     participantNamesPrefilled.current = true;
   }, [catalog, catalogLoaded, initialUser.name, lines]);
 
-  const totalCents = lines.reduce((sum, { cartItem, variant }) => {
-    return sum + (variant?.priceCents ?? 0) * cartItem.quantity;
-  }, 0);
-
-  // Discount preview (UX only - checkout re-validates against the database).
-  const discountCents = discount
-    ? lines.reduce((sum, { cartItem, item, variant }) => {
-        if (!item || !discountApplies(discount, item)) return sum;
-        const priceCents = variant?.priceCents ?? 0;
-        const saved = priceCents - discountedUnitCents(priceCents, discount.percentOff);
-        return sum + saved * cartItem.quantity;
-      }, 0)
-    : 0;
   const freeEventRegistration =
-    eventOnly && catalogLoaded && !hasInvalidVariant && totalCents - discountCents === 0;
-  const stickyCtaLabel = deferredCheckout
-    ? 'Ilmoittaudu ja maksa myöhemmin'
-    : freeEventRegistration
-      ? 'Ilmoittaudu (maksuton)'
-      : 'Siirry maksamaan';
-  const showStickyCta = stripeConfigured || deferredCheckout || freeEventRegistration;
+    eventOnly &&
+    !mixedEventPaymentModes &&
+    catalogLoaded &&
+    !hasInvalidVariant &&
+    (eventPaymentMode === 'FREE' || totalCents - discountCents === 0);
+  const ctaLabel = invoiceCheckout
+    ? 'Ilmoittaudu ja laskutetaan'
+    : deferredCheckout
+      ? 'Ilmoittaudu ja maksa myöhemmin'
+      : freeEventRegistration
+        ? 'Ilmoittaudu (maksuton)'
+        : 'Siirry maksamaan';
+  const showStickyCta =
+    stripeConfigured || deferredCheckout || freeEventRegistration || invoiceCheckout;
 
   async function applyCode() {
     const code = normalizeCode(codeInput);
@@ -238,7 +261,22 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
   const goToCheckout = useCallback(async () => {
     setError(null);
     setEmailTouched(true);
-    if (email.trim() !== '' && !EMAIL_RE.test(email)) return;
+    const mixedModes =
+      lines.length > 0 &&
+      lines.every(({ item }) => item?.isEvent === true) &&
+      lines.some(({ item }) => item?.paymentMode !== lines[0]?.item?.paymentMode);
+    if (mixedModes) {
+      setError(
+        'Korissa on tapahtumia, joilla on eri maksutapa. Ilmoittaudu yhteen tapahtumaan kerrallaan.',
+      );
+      return;
+    }
+    const invoice =
+      eventOnly && eventPaymentMode === 'INVOICE' && totalCents - discountCents > 0;
+    const invalidEmail = invoice
+      ? !EMAIL_RE.test(email.trim())
+      : email.trim() !== '' && !EMAIL_RE.test(email);
+    if (invalidEmail) return;
     if (lines.length === 0 || lines.some(({ item }) => !item)) {
       setError('Jokin korin tuotteista ei ole enää myynnissä. Poista se korista.');
       return;
@@ -278,7 +316,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           // address when the parent-payment flow is selected.
           email: deferredCheckout ? undefined : email.trim() || undefined,
           discountCode: discount?.code,
-          paymentMethod: deferredCheckout ? 'deferred_event' : 'card',
+          paymentMethod: invoice ? 'invoice' : deferredCheckout ? 'deferred_event' : 'card',
           requestKey,
         }),
       });
@@ -331,13 +369,17 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     answers,
     deferredCheckout,
     discount,
+    discountCents,
     email,
+    eventOnly,
+    eventPaymentMode,
     initialUser.name,
     items,
     lines,
     hasInvalidVariant,
     missingAnswerMessage,
     router,
+    totalCents,
   ]);
 
   if (items.length === 0) {
@@ -704,11 +746,14 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           <div className="space-y-3 border-t pt-4">
             <Field
               label={
-                deferredCheckout
-                  ? 'Sähköposti (valinnainen, kuitti lähetetään tähän)'
-                  : 'Sähköposti (kuitti lähetetään tähän)'
+                invoiceCheckout
+                  ? 'Sähköposti (lasku lähetetään tähän)'
+                  : deferredCheckout
+                    ? 'Sähköposti (valinnainen, kuitti lähetetään tähän)'
+                    : 'Sähköposti (kuitti lähetetään tähän)'
               }
               htmlFor="email"
+              required={invoiceCheckout}
               error={showEmailError ? 'Anna kelvollinen sähköpostiosoite.' : undefined}
             >
               <Input
@@ -719,42 +764,53 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                 onBlur={() => setEmailTouched(true)}
                 placeholder={deferredCheckout ? 'vanhempi@example.com' : 'etunimi@example.com'}
                 aria-invalid={showEmailError || undefined}
+                aria-required={invoiceCheckout || undefined}
                 aria-describedby={describedBy('email', { error: showEmailError })}
               />
             </Field>
           </div>
 
-          {eventOnly && catalogLoaded && !freeEventRegistration && (
-            <fieldset className="space-y-2 border-t pt-4">
-              <legend className="text-sm font-medium">Maksutapa</legend>
-              <label className="flex cursor-pointer items-start gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="payment-method"
-                  className="mt-0.5 size-4 accent-[hsl(244,51%,24%)]"
-                  checked={paymentMethod === 'card'}
-                  onChange={() => choosePaymentMethod('card')}
-                />
-                <span>
-                  <span className="font-medium">Maksa nyt</span>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="payment-method"
-                  className="mt-0.5 size-4 accent-[hsl(244,51%,24%)]"
-                  checked={paymentMethod === 'deferred'}
-                  onChange={() => choosePaymentMethod('deferred')}
-                />
-                <span>
-                  <span className="font-medium">Maksa myöhemmin</span>
-                  <span className="block text-xs text-muted-foreground">
-                    Saat jaettavan maksulinkin.
+          {eventOnly &&
+            eventPaymentMode === 'INSTANT' &&
+            catalogLoaded &&
+            !freeEventRegistration && (
+              <fieldset className="space-y-2 border-t pt-4">
+                <legend className="text-sm font-medium">Maksutapa</legend>
+                <label className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="payment-method"
+                    className="mt-0.5 size-4 accent-[hsl(244,51%,24%)]"
+                    checked={paymentMethod === 'card'}
+                    onChange={() => choosePaymentMethod('card')}
+                  />
+                  <span>
+                    <span className="font-medium">Maksa nyt</span>
                   </span>
-                </span>
-              </label>
-            </fieldset>
+                </label>
+                <label className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="payment-method"
+                    className="mt-0.5 size-4 accent-[hsl(244,51%,24%)]"
+                    checked={paymentMethod === 'deferred'}
+                    onChange={() => choosePaymentMethod('deferred')}
+                  />
+                  <span>
+                    <span className="font-medium">Maksa myöhemmin</span>
+                    <span className="block text-xs text-muted-foreground">
+                      Saat jaettavan maksulinkin.
+                    </span>
+                  </span>
+                </label>
+              </fieldset>
+            )}
+
+          {mixedEventPaymentModes && (
+            <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              Korissa on tapahtumia, joilla on eri maksutapa. Ilmoittaudu yhteen tapahtumaan
+              kerrallaan.
+            </p>
           )}
 
           {error && (
@@ -763,7 +819,11 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
             </p>
           )}
 
-          {!deferredCheckout && !freeEventRegistration && !stripeConfigured ? (
+          {!deferredCheckout &&
+          !freeEventRegistration &&
+          !invoiceCheckout &&
+          !stripeConfigured &&
+          !mixedEventPaymentModes ? (
             <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
               Verkkomaksaminen ei ole juuri nyt käytössä. Ota yhteyttä ylläpitoon.
               {eventOnly && ' Voit myös valita vanhemman maksaman maksuohjeen.'}
@@ -773,37 +833,33 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
               variant="cta"
               size="lg"
               className="hidden w-full lg:inline-flex"
-              disabled={loading || lines.length === 0}
+              disabled={loading || lines.length === 0 || mixedEventPaymentModes}
               onClick={goToCheckout}
             >
-              {loading ? (
-                <LoadingPill className="bg-current/25" />
-              ) : deferredCheckout ? (
-                'Ilmoittaudu ja maksa myöhemmin'
-              ) : freeEventRegistration ? (
-                'Ilmoittaudu (maksuton)'
-              ) : (
-                'Siirry maksamaan'
-              )}
+              {loading ? <LoadingPill className="bg-current/25" /> : ctaLabel}
             </Button>
           )}
-          <p className="text-center text-xs text-muted-foreground">
-            {freeEventRegistration
-              ? 'Tämä tapahtuma on maksuton. Ilmoittautuminen vahvistetaan heti.'
-              : deferredCheckout
-                ? 'Ilmoittautuminen vahvistuu vasta kun tapahtuma on maksettu.'
-                : eventOnly
-                  ? 'Maksat tapahtuman verkossa. Tapahtumatuotteen ostaminen toimii samalla ilmoittautumisena. Saat kuitin sähköpostiisi.'
-                  : 'Maksat tuotteen verkossa ja noudat sen kokouksessa ryhmänjohtajalta tai erikseen sovittuna aikana kololta. Saat kuitin sähköpostiisi.'}
-          </p>
+          {!mixedEventPaymentModes && (
+            <p className="text-center text-xs text-muted-foreground">
+              {freeEventRegistration
+                ? 'Tämä tapahtuma on maksuton. Ilmoittautuminen vahvistetaan heti.'
+                : invoiceCheckout
+                  ? 'Saat laskun sähköpostiisi PDF-liitteenä. Ilmoittautuminen vahvistuu, kun lasku on maksettu.'
+                  : deferredCheckout
+                    ? 'Ilmoittautuminen vahvistuu vasta kun tapahtuma on maksettu.'
+                    : eventOnly
+                      ? 'Maksat tapahtuman verkossa. Tapahtumatuotteen ostaminen toimii samalla ilmoittautumisena. Saat kuitin sähköpostiisi.'
+                      : 'Maksat tuotteen verkossa ja noudat sen kokouksessa ryhmänjohtajalta tai erikseen sovittuna aikana kololta. Saat kuitin sähköpostiisi.'}
+            </p>
+          )}
         </div>
       </div>
       {showStickyCta && (
         <StickySummaryBar
           totalCents={totalCents - discountCents}
-          ctaLabel={stickyCtaLabel}
+          ctaLabel={ctaLabel}
           onCta={goToCheckout}
-          disabled={loading || lines.length === 0}
+          disabled={loading || lines.length === 0 || mixedEventPaymentModes}
           loading={loading}
           free={freeEventRegistration}
         />

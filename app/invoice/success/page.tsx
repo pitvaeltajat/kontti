@@ -1,12 +1,16 @@
 import type { Metadata } from 'next';
-import { FileText, MailCheck } from 'lucide-react';
+import { Ban, FileText, MailCheck } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
+import { getStripe } from '@/lib/stripe';
 import { formatCents } from '@/lib/money';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { CopyableOrderRef } from '@/components/copyable-order-ref';
 
 export const metadata: Metadata = { title: 'Lasku lähetetty' };
+
+type BankDetails = { accountHolder: string; iban: string; bic: string };
 
 export default async function InvoiceSuccessPage({
   searchParams,
@@ -18,89 +22,161 @@ export default async function InvoiceSuccessPage({
     ? await prisma.order.findFirst({
         where: {
           invoiceAccessToken: token,
-          status: 'RECEIVED',
           invoiceAccessTokenExpiresAt: { gt: new Date() },
         },
         select: {
           id: true,
+          status: true,
           email: true,
           totalCents: true,
-          invoiceUrl: true,
-          invoicePdfUrl: true,
           invoiceDueAt: true,
+          invoiceNumber: true,
+          stripeCustomerId: true,
           lines: { select: { name: true, quantity: true, priceCents: true } },
         },
       })
     : null;
 
+  const paid = order?.status === 'PAID' || order?.status === 'COMPLETED';
+  const cancelled = order?.status === 'CANCELLED';
+
+  // The virtual account is created per invoice by Stripe. Fetch it on demand so
+  // the bank details are never stored in plain text; a Stripe failure just
+  // hides the Maksutiedot block and keeps the order summary.
+  let bankDetails: BankDetails | null = null;
+  if (order && !paid && !cancelled && order.stripeCustomerId) {
+    try {
+      const instructions = await getStripe().customers.createFundingInstructions(
+        order.stripeCustomerId,
+        {
+          funding_type: 'bank_transfer',
+          bank_transfer: {
+            type: 'eu_bank_transfer',
+            eu_bank_transfer: { country: 'NL' },
+          },
+          currency: 'eur',
+        },
+      );
+      const iban = instructions.bank_transfer.financial_addresses.find(
+        (address) => address.iban,
+      )?.iban;
+      if (iban) {
+        bankDetails = {
+          accountHolder: iban.account_holder_name,
+          iban: iban.iban,
+          bic: iban.bic,
+        };
+      }
+    } catch {
+      bankDetails = null;
+    }
+  }
+
   return (
     <div className="container flex justify-center py-12">
       <Card className="w-full max-w-xl">
         <CardHeader className="items-center text-center">
-          <MailCheck className="size-12 text-success" />
-          <CardTitle>Lasku on lähetetty</CardTitle>
+          {cancelled ? (
+            <Ban className="size-12 text-muted-foreground" />
+          ) : (
+            <MailCheck className="size-12 text-success" />
+          )}
+          <CardTitle>{cancelled ? 'Ilmoittautuminen on peruttu' : 'Lasku on lähetetty'}</CardTitle>
+          {paid && <StatusBadge status="PAID" kind="order" />}
         </CardHeader>
         <CardContent className="space-y-4">
           {order ? (
-            <>
+            cancelled ? (
               <p className="text-sm text-muted-foreground">
-                <CopyableOrderRef orderId={order.id} label="Ilmoittautumisnumero" /> on
-                vastaanotettu. Lasku lähetettiin osoitteeseen{' '}
-                <span className="font-medium text-foreground">{order.email}</span>. Ilmoittautuminen
-                vahvistuu, kun lasku on maksettu.
+                Ilmoittautuminen on peruttu. Maksutietoja ei enää näytetä.
               </p>
-              <div className="divide-y rounded-md border">
-                {order.lines.map((line, index) => (
-                  <div
-                    key={`${line.name}-${index}`}
-                    className="flex items-baseline justify-between gap-3 px-4 py-2 text-sm"
-                  >
-                    <span>
-                      {line.name} <span className="text-muted-foreground">× {line.quantity}</span>
-                    </span>
-                    <span className="shrink-0 font-medium">
-                      {formatCents(line.priceCents * line.quantity)}
-                    </span>
+            ) : (
+              <>
+                {paid ? (
+                  <p className="text-sm text-muted-foreground">
+                    Maksu on kirjautunut tilille ja ilmoittautuminen on vahvistettu. Maksutietoja
+                    ei enää näytetä.
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    <CopyableOrderRef orderId={order.id} label="Ilmoittautumisnumero" /> on
+                    vastaanotettu. Lasku lähetettiin osoitteeseen{' '}
+                    <span className="font-medium text-foreground">{order.email}</span>{' '}
+                    PDF-liitteenä. Ilmoittautuminen vahvistuu, kun lasku on maksettu.
+                  </p>
+                )}
+                <div className="divide-y rounded-md border">
+                  {order.lines.map((line, index) => (
+                    <div
+                      key={`${line.name}-${index}`}
+                      className="flex items-baseline justify-between gap-3 px-4 py-2 text-sm"
+                    >
+                      <span>
+                        {line.name}{' '}
+                        <span className="text-muted-foreground">× {line.quantity}</span>
+                      </span>
+                      <span className="shrink-0 font-medium">
+                        {formatCents(line.priceCents * line.quantity)}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex items-baseline justify-between gap-3 px-4 py-2 text-sm font-bold">
+                    <span>Yhteensä</span>
+                    <span>{formatCents(order.totalCents)}</span>
                   </div>
-                ))}
-                <div className="flex items-baseline justify-between gap-3 px-4 py-2 text-sm font-bold">
-                  <span>Yhteensä</span>
-                  <span>{formatCents(order.totalCents)}</span>
                 </div>
-              </div>
-              <div className="flex flex-wrap justify-center gap-3">
-                {order.invoiceUrl && (
-                  <ButtonLink
-                    href={order.invoiceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    variant="cta"
-                  >
-                    Avaa lasku
-                  </ButtonLink>
+
+                {!paid && bankDetails && (
+                  <section className="space-y-3 rounded-md border-2 border-primary/20 bg-primary/5 p-4">
+                    <div>
+                      <h3 className="text-base font-bold">Maksutiedot</h3>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Maksa lasku tilisiirtona alla oleville tiedoille. Tili on varattu tälle
+                        laskulle.
+                      </p>
+                    </div>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                      <dt className="text-muted-foreground">Saaja</dt>
+                      <dd className="font-semibold">{bankDetails.accountHolder}</dd>
+                      <dt className="text-muted-foreground">IBAN</dt>
+                      <dd className="font-mono font-semibold">{bankDetails.iban}</dd>
+                      <dt className="text-muted-foreground">BIC</dt>
+                      <dd className="font-mono font-semibold">{bankDetails.bic}</dd>
+                      <dt className="text-muted-foreground">Viitenumero</dt>
+                      <dd className="font-mono font-semibold">{order.invoiceNumber ?? order.id}</dd>
+                      <dt className="text-muted-foreground">Eräpäivä</dt>
+                      <dd className="font-semibold">
+                        {order.invoiceDueAt?.toLocaleDateString('fi-FI') ?? '—'}
+                      </dd>
+                      <dt className="text-muted-foreground">Summa</dt>
+                      <dd className="font-semibold">{formatCents(order.totalCents)}</dd>
+                    </dl>
+                  </section>
                 )}
-                {order.invoicePdfUrl && (
-                  <ButtonLink
-                    href={order.invoicePdfUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    variant="outline"
-                  >
-                    <FileText className="size-4" /> Lataa PDF
-                  </ButtonLink>
+
+                {!paid && token && (
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <ButtonLink
+                      href={`/api/invoice/${encodeURIComponent(token)}/pdf`}
+                      variant="cta"
+                    >
+                      <FileText className="size-4" /> Lataa lasku (PDF)
+                    </ButtonLink>
+                  </div>
                 )}
-              </div>
-            </>
+              </>
+            )
           ) : (
             <p className="text-sm text-muted-foreground">
               Lasku on luotu. Tarkista vanhemman sähköposti.
             </p>
           )}
-          <div className="rounded-md bg-accent/60 px-4 py-3 text-xs text-muted-foreground">
-            {order?.invoiceDueAt
-              ? `Tarkistathan, että vanhempi maksaa laskun ennen tapahtumaa. Laskun eräpäivä: ${order.invoiceDueAt.toLocaleDateString('fi-FI')}.`
-              : 'Tarkistathan, että vanhempi maksaa laskun ennen tapahtumaa. Laskun eräpäivä on 14 päivän kuluttua.'}
-          </div>
+          {order && !paid && !cancelled && (
+            <div className="rounded-md bg-accent/60 px-4 py-3 text-xs text-muted-foreground">
+              Tarkistathan, että lasku maksetaan ennen tapahtumaa. Ilmoittautuminen vahvistuu
+              automaattisesti, kun maksu on kirjautunut tilille.
+            </div>
+          )}
           <div className="flex justify-center pt-2">
             <ButtonLink href="/" variant="cta">
               Takaisin tuotteisiin

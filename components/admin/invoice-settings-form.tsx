@@ -1,0 +1,300 @@
+'use client';
+
+import { useEffect, useState, useActionState } from 'react';
+import Link from 'next/link';
+import { saveInvoiceSettings } from '@/lib/actions/invoice';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Field, FormError, describedBy } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { LoadingPill } from '@/components/ui/loading-pill';
+import { useToast } from '@/components/ui/toast';
+
+export type InvoiceSettingsValues = {
+  legalName: string;
+  businessId: string;
+  vatStatus: string;
+  address: string;
+  postal: string;
+  email: string;
+  phone: string;
+  website: string;
+  vatNote: string;
+  refPrefix: string;
+  termDays: number;
+  footer: string;
+};
+
+type FormState = Omit<InvoiceSettingsValues, 'termDays'> & { termDays: string };
+
+const VAT_STATUSES = ['Ei ALV-rekisterissä', 'ALV-rekisterissä'];
+
+export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsValues }) {
+  const [state, action, pending] = useActionState(saveInvoiceSettings, undefined);
+  const [values, setValues] = useState<FormState>({
+    ...settings,
+    vatStatus: settings.vatStatus || VAT_STATUSES[0],
+    termDays: String(settings.termDays),
+  });
+  const { success } = useToast();
+
+  useEffect(() => {
+    if (state?.ok) success('Laskutusasetukset tallennettu');
+  }, [state, success]);
+
+  const set =
+    (key: keyof FormState) =>
+    (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+      setValues((current) => ({ ...current, [key]: event.target.value }));
+
+  return (
+    <form action={action}>
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:items-start">
+        <div className="space-y-5">
+          <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
+            <div>
+              <h2 className="text-base font-semibold">Laskuttajan tiedot</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Nämä tiedot tulostuvat jokaisen laskun ylätunnisteeseen.
+              </p>
+            </div>
+
+            <Field label="Yhdistyksen virallinen nimi" htmlFor="legalName" required>
+              <Input
+                id="legalName"
+                name="legalName"
+                value={values.legalName}
+                onChange={set('legalName')}
+                placeholder="Pitkäjärven Vaeltajat ry"
+              />
+            </Field>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Y-tunnus" htmlFor="businessId" required>
+                <Input
+                  id="businessId"
+                  name="businessId"
+                  value={values.businessId}
+                  onChange={set('businessId')}
+                  placeholder="1234567-8"
+                />
+              </Field>
+              <Field label="ALV-tila" htmlFor="vatStatus">
+                <Select
+                  id="vatStatus"
+                  name="vatStatus"
+                  value={values.vatStatus}
+                  onChange={set('vatStatus')}
+                >
+                  {VAT_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+
+            <Field label="Osoite" htmlFor="address">
+              <Input
+                id="address"
+                name="address"
+                value={values.address}
+                onChange={set('address')}
+                placeholder="Katuosoite"
+              />
+            </Field>
+
+            <Field label="Postinumero ja -toimipaikka" htmlFor="postal">
+              <Input
+                id="postal"
+                name="postal"
+                value={values.postal}
+                onChange={set('postal')}
+                placeholder="00000 Kaupunki"
+              />
+            </Field>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Sähköposti" htmlFor="email">
+                <Input
+                  id="email"
+                  name="email"
+                  type="email"
+                  value={values.email}
+                  onChange={set('email')}
+                  placeholder="laskutus@esimerkki.fi"
+                />
+              </Field>
+              <Field label="Puhelin" htmlFor="phone">
+                <Input
+                  id="phone"
+                  name="phone"
+                  value={values.phone}
+                  onChange={set('phone')}
+                  placeholder="040 123 4567"
+                />
+              </Field>
+            </div>
+
+            <Field label="Verkkosivu" htmlFor="website">
+              <Input
+                id="website"
+                name="website"
+                type="url"
+                inputMode="url"
+                spellCheck={false}
+                autoCapitalize="none"
+                value={values.website}
+                onChange={set('website')}
+                placeholder="https://…"
+              />
+            </Field>
+          </section>
+
+          <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
+            <div>
+              <h2 className="text-base font-semibold">ALV-merkintä</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Vapaamuotoinen merkintä, joka tulostuu laskuun ALV-tilan alle.
+              </p>
+            </div>
+            <Field label="ALV-huomautus" htmlFor="vatNote">
+              <Input
+                id="vatNote"
+                name="vatNote"
+                value={values.vatNote}
+                onChange={set('vatNote')}
+                placeholder="Ei arvonlisäveroa (vähäinen toiminta)."
+              />
+            </Field>
+          </section>
+
+          <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
+            <div>
+              <h2 className="text-base font-semibold">Laskun asetukset</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Viitenumeron muoto, maksuaika ja laskun alatunniste.
+              </p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Viitteen etuliite" htmlFor="refPrefix" hint="Esim. PITVA-2026-0001.">
+                <Input
+                  id="refPrefix"
+                  name="refPrefix"
+                  className="font-mono"
+                  value={values.refPrefix}
+                  onChange={set('refPrefix')}
+                  placeholder="PITVA"
+                  aria-describedby={describedBy('refPrefix', { hint: true })}
+                />
+              </Field>
+              <Field
+                label="Maksuaika (päivää)"
+                htmlFor="termDays"
+                hint="Oletus, jos tapahtumalla ei ole omaa maksuaikaa."
+              >
+                <Input
+                  id="termDays"
+                  name="termDays"
+                  inputMode="numeric"
+                  value={values.termDays}
+                  onChange={set('termDays')}
+                  aria-describedby={describedBy('termDays', { hint: true })}
+                />
+              </Field>
+            </div>
+
+            <Field label="Laskun alatunniste / viivästysmerkintä" htmlFor="footer">
+              <Textarea
+                id="footer"
+                name="footer"
+                rows={3}
+                value={values.footer}
+                onChange={set('footer')}
+                placeholder="Maksun viivästyessä perimme korkolain mukaisen viivästyskoron. Lasku on maksettava eräpäivään mennessä."
+              />
+            </Field>
+          </section>
+
+          <FormError className="rounded-md bg-destructive/10 px-3 py-2 text-sm">
+            {state?.error}
+          </FormError>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" disabled={pending}>
+              {pending ? <LoadingPill className="bg-current/25" /> : 'Tallenna laskutusasetukset'}
+            </Button>
+            <Link href="/admin/asetukset" className={buttonVariants({ variant: 'outline' })}>
+              Peruuta
+            </Link>
+          </div>
+        </div>
+
+        <div className="space-y-2 md:sticky md:top-20">
+          <p className="text-[0.68rem] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Esikatselu · laskun ylätunniste
+          </p>
+          <div aria-hidden="true" className="rounded-lg border bg-card p-4 text-xs shadow-sm">
+            <div className="flex flex-wrap justify-between gap-4 border-b-2 border-primary pb-3">
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold">
+                  {values.legalName || 'Yhdistyksen virallinen nimi'}
+                </p>
+                <p className="text-muted-foreground">Y-tunnus {values.businessId || '1234567-8'}</p>
+                <p className="text-muted-foreground">
+                  {values.address || 'Metsätie 1'}, {values.postal || '00000 Esimerkki'}
+                </p>
+                <p className="text-muted-foreground">
+                  {values.email || 'laskutus@esimerkki.fi'} · {values.phone || '040 123 4567'}
+                </p>
+                <p className="text-muted-foreground">{values.website || 'https://esimerkki.fi'}</p>
+              </div>
+              <div className="text-right max-sm:text-left">
+                <p className="text-lg font-extrabold tracking-[0.12em] text-primary">LASKU</p>
+                <p className="text-muted-foreground">
+                  Nro <span className="font-mono">{values.refPrefix || 'PITVA'}</span>-2026-0001
+                </p>
+                <p className="text-muted-foreground">Päiväys 30.11.2026</p>
+                <p className="text-muted-foreground">Eräpäivä 14.12.2026</p>
+              </div>
+            </div>
+            <div className="grid gap-4 py-3 sm:grid-cols-2">
+              <div>
+                <p className="mb-1 text-[0.68rem] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                  Laskutettava
+                </p>
+                <p>Maija Meikäläinen</p>
+                <p className="text-muted-foreground">maija@example.fi</p>
+              </div>
+              <div>
+                <p className="mb-1 text-[0.68rem] font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                  Maksutiedot
+                </p>
+                <p>
+                  Viitenumero <span className="font-mono">1234 5678 9012 3456</span>
+                </p>
+                <p>
+                  IBAN <span className="font-mono">FI00 0000 0000 0000 00</span>
+                </p>
+                <p>
+                  BIC <span className="font-mono">NDEAFIHH</span>
+                </p>
+              </div>
+            </div>
+            {values.vatNote && <p className="mt-1 text-muted-foreground">{values.vatNote}</p>}
+            {values.footer && (
+              <p className="mt-2 border-t pt-2 text-muted-foreground">{values.footer}</p>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            IBAN, BIC ja viitenumero ovat esimerkkejä. Jokaiselle laskulle Stripe luo oman
+            virtuaalitilin, joka täsmäytetään automaattisesti.
+          </p>
+        </div>
+      </div>
+    </form>
+  );
+}

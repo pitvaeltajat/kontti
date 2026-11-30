@@ -21,6 +21,7 @@ import {
 } from '@/lib/event-registration-cancel';
 import { sendOrderCancellationEmail } from '@/lib/emails/orderEmails';
 import { trySendEmail } from '@/lib/emails';
+import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 
 export type ActionResult = { error?: string; ok?: boolean };
 
@@ -130,6 +131,32 @@ export async function saveItem(
   const hidden = formData.get('hidden') === 'on';
   // Leaders' discount is an event-only opt-in (a leaderOnly code discounts it).
   const leaderDiscount = isEvent && formData.get('leaderDiscount') === 'on';
+
+  // Per-event payment mode. Non-events always use the instant online flow.
+  const paymentModeRaw = ((formData.get('paymentMode') as string) ?? '').trim();
+  const paymentMode: 'INSTANT' | 'FREE' | 'INVOICE' =
+    isEvent &&
+    (paymentModeRaw === 'INSTANT' || paymentModeRaw === 'FREE' || paymentModeRaw === 'INVOICE')
+      ? paymentModeRaw
+      : 'INSTANT';
+
+  let invoiceTermDays: number | null = null;
+  let invoiceDueDate: Date | null = null;
+  if (isEvent && paymentMode === 'INVOICE') {
+    const termDaysRaw = ((formData.get('invoiceTermDays') as string) ?? '').trim();
+    if (termDaysRaw) {
+      const parsed = Number(termDaysRaw);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        return { error: 'Anna maksuaika kokonaislukuna.' };
+      }
+      invoiceTermDays = parsed;
+    }
+    invoiceDueDate = parseDate((formData.get('invoiceDueDate') as string) ?? '');
+    const settings = await getInvoiceSettings();
+    if (!isInvoiceSettingsConfigured(settings)) {
+      return { error: 'Täytä ensin laskutusasetukset (Asetukset → Laskutus).' };
+    }
+  }
 
   // Events live in Tapahtumat; a non-event takes the category the form chose.
   const categoryId = isEvent
@@ -246,13 +273,28 @@ export async function saveItem(
       const variantPrice = parseEurosInput(
         typeof candidate.price === 'string' ? candidate.price : '',
       );
-      if (variantPrice === null) {
+      if (variantPrice === null && paymentMode !== 'FREE') {
         return { error: `Anna hinta${variantName ? ` variaatiolle "${variantName}"` : ''}.` };
       }
-      variantRows.push({ name: variantName, priceCents: variantPrice, sortOrder: index });
+      variantRows.push({
+        name: variantName,
+        priceCents: variantPrice ?? 0,
+        sortOrder: index,
+      });
     }
   }
   if (variantRows.length === 0) return { error: 'Tuotteella on oltava vähintään yksi hinta.' };
+
+  // A free event never persists a price; the variant rows still have to exist.
+  if (paymentMode === 'FREE') {
+    for (const variant of variantRows) variant.priceCents = 0;
+  }
+
+  // An invoiced event with no price would issue a €0 invoice and dead-end the
+  // registration; require at least one priced variant.
+  if (paymentMode === 'INVOICE' && variantRows.every((variant) => variant.priceCents === 0)) {
+    return { error: 'Laskutettavalla tapahtumalla on oltava hinta.' };
+  }
 
   const data = {
     name,
@@ -273,6 +315,9 @@ export async function saveItem(
     registrationDeadline,
     hidden,
     leaderDiscount,
+    paymentMode,
+    invoiceTermDays,
+    invoiceDueDate,
   };
 
   if (id) {

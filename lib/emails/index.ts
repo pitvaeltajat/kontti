@@ -13,6 +13,7 @@ export {
   renderNewOrderAdminEmail,
   sendNewOrderAdminEmail,
   sendEventPaymentLinkEmail,
+  sendEventInvoiceEmail,
   type OrderEmailData,
 } from './orderEmails';
 export {
@@ -28,6 +29,7 @@ export {
   type KammiEmailData,
 } from './kammiBooking';
 export { SUBJECT_PREFIX } from './ses-client';
+export type { EmailAttachment } from './ses-client';
 export type { EmailContent } from './layout';
 
 /**

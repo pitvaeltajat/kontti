@@ -48,6 +48,7 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
       imageUrl: true,
       stock: true,
       isEvent: true,
+      paymentMode: true,
       startsAt: true,
       endsAt: true,
       registrationDeadline: true,
@@ -76,6 +77,28 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
       : item.endsAt != null && item.endsAt.getTime() < now.getTime());
   const role = await adminRole();
   const canEdit = item.isEvent ? isEventAdmin(role) : isSuperAdmin(role);
+
+  const priceCents =
+    item.variants.length > 1
+      ? Math.min(...item.variants.map((variant) => variant.priceCents))
+      : (item.variants[0]?.priceCents ?? 0);
+  const isFreeEvent = item.isEvent && item.paymentMode === 'FREE';
+  const isInvoiceEvent = item.isEvent && item.paymentMode === 'INVOICE';
+  const showFreePrice = item.isEvent && (isFreeEvent || priceCents === 0);
+  const ctaLabel =
+    item.isEvent && item.paymentMode !== 'INSTANT' ? 'Ilmoittaudu' : 'Lisää ostoskoriin';
+  const infoTitle = !item.isEvent
+    ? 'Nouto'
+    : isInvoiceEvent
+      ? 'Ilmoittautuminen ja laskutus'
+      : 'Ilmoittautuminen';
+  const infoBody = !item.isEvent
+    ? 'Maksat tuotteen verkossa ja noudat sen kokouksessa ryhmänjohtajalta tai erikseen sovittuna aikana kololta. Saat kuitin sähköpostiisi.'
+    : isFreeEvent
+      ? 'Tämä tapahtuma on maksuton. Ilmoittautuminen vahvistetaan heti, eikä maksuvälinettä tarvita.'
+      : isInvoiceEvent
+        ? 'Ilmoittaudu ja saat laskun sähköpostiisi. Ilmoittautuminen vahvistuu, kun lasku on maksettu.'
+        : 'Maksat tapahtuman verkossa. Tapahtumatuotteen ostaminen toimii samalla ilmoittautumisena. Saat kuitin sähköpostiisi.';
 
   return (
     <div className="container py-8">
@@ -115,17 +138,14 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
               <CalendarDays className="size-4" /> {eventDates}
             </p>
           )}
-          <p className="mt-3 text-3xl font-bold">
-            {(() => {
-              const priceCents =
-                item.variants.length > 1
-                  ? Math.min(...item.variants.map((variant) => variant.priceCents))
-                  : (item.variants[0]?.priceCents ?? 0);
-              return item.isEvent && priceCents === 0
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <p className="text-3xl font-bold">
+              {showFreePrice
                 ? 'Maksuton ilmoittautuminen'
-                : `${item.variants.length > 1 ? 'Alkaen ' : ''}${formatCents(priceCents)}`;
-            })()}
-          </p>
+                : `${item.variants.length > 1 ? 'Alkaen ' : ''}${formatCents(priceCents)}`}
+            </p>
+            {isInvoiceEvent && <Badge variant="secondary">Laskutus</Badge>}
+          </div>
 
           {registrationClosed && (
             <p className="mt-3 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
@@ -157,20 +177,15 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
               stock={item.stock}
               isEvent={item.isEvent}
               withQuantity
+              ctaLabel={ctaLabel}
               disabled={soldOut || registrationClosed}
               disabledLabel={registrationClosed ? 'Ilmoittautuminen päättynyt' : undefined}
             />
           </div>
 
           <Card className="mt-8 p-5 text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">
-              {item.isEvent ? 'Ilmoittautuminen' : 'Nouto'}
-            </p>
-            <p className="mt-2">
-              {item.isEvent
-                ? 'Maksat tapahtuman verkossa. Tapahtumatuotteen ostaminen toimii samalla ilmoittautumisena. Saat kuitin sähköpostiisi.'
-                : 'Maksat tuotteen verkossa ja noudat sen kokouksessa ryhmänjohtajalta tai erikseen sovittuna aikana kololta. Saat kuitin sähköpostiisi.'}
-            </p>
+            <p className="font-medium text-foreground">{infoTitle}</p>
+            <p className="mt-2">{infoBody}</p>
             {item.isEvent && item.registrationDeadline && (
               <p className="mt-3 border-t pt-3">
                 Ilmoittautuminen tapahtumiin, retkille ja leireille on sitova. Ilmoittautumisen voi

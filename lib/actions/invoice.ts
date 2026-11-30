@@ -1,0 +1,57 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { prisma } from '@/lib/prisma';
+import { auth } from '@/lib/auth';
+import { getUserRole, isSuperAdmin } from '@/lib/admin';
+import type { ActionResult } from '@/lib/actions/admin';
+
+async function requireSuper(): Promise<boolean> {
+  const session = await auth();
+  return isSuperAdmin(await getUserRole(session?.user?.email ?? null));
+}
+
+export async function saveInvoiceSettings(
+  _prev: ActionResult | undefined,
+  formData: FormData,
+): Promise<ActionResult> {
+  if (!(await requireSuper())) return { error: 'Ei käyttöoikeutta.' };
+
+  const text = (name: string) => ((formData.get(name) as string) ?? '').trim();
+
+  const rawTermDays = text('termDays');
+  const termDays = rawTermDays === '' ? 14 : Number(rawTermDays);
+  if (!Number.isInteger(termDays) || termDays < 1) {
+    return { error: 'Maksuajan on oltava vähintään 1 päivä.' };
+  }
+
+  const legalName = text('legalName');
+  const businessId = text('businessId');
+  if (!legalName || !businessId) {
+    return { error: 'Anna yhdistyksen virallinen nimi ja Y-tunnus.' };
+  }
+
+  const data = {
+    legalName,
+    businessId,
+    vatStatus: text('vatStatus'),
+    address: text('address'),
+    postal: text('postal'),
+    email: text('email'),
+    phone: text('phone'),
+    website: text('website'),
+    vatNote: text('vatNote'),
+    refPrefix: text('refPrefix'),
+    termDays,
+    footer: text('footer'),
+  };
+
+  await prisma.invoiceSettings.upsert({
+    where: { id: 'singleton' },
+    create: { id: 'singleton', ...data },
+    update: data,
+  });
+
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}

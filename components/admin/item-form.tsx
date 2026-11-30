@@ -12,6 +12,7 @@ import {
   QUESTION_TYPES,
   type QuestionType,
 } from '@/lib/questions';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FormError, describedBy } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -46,6 +47,10 @@ export type ItemFormValues = {
   registrationDeadline: string | null;
   hidden: boolean;
   leaderDiscount: boolean;
+  paymentMode: 'INSTANT' | 'FREE' | 'INVOICE';
+  invoiceTermDays: number | null;
+  /** "YYYY-MM-DD" for the native date input, or null. */
+  invoiceDueDate: string | null;
   questions: {
     id: string;
     prompt: string;
@@ -65,6 +70,41 @@ type QuestionDraft = {
 };
 
 type VariantDraft = { key: string; name: string; price: string };
+
+const PAYMENT_MODE_OPTIONS: {
+  value: ItemFormValues['paymentMode'];
+  title: string;
+  description: string;
+  badge: string | null;
+}[] = [
+  {
+    value: 'INSTANT',
+    title: 'Verkkomaksu heti',
+    description:
+      'Asiakas maksaa verkossa heti (kortti, MobilePay tai verkkopankki). Ilmoittautuminen vahvistuu heti maksun jälkeen.',
+    badge: 'Oletus',
+  },
+  {
+    value: 'FREE',
+    title: 'Maksuton ilmoittautuminen',
+    description:
+      'Ilmoittautuminen ilman maksua. Ilmoittautuminen vahvistuu heti, eikä maksuvälinettä tarvita.',
+    badge: null,
+  },
+  {
+    value: 'INVOICE',
+    title: 'Lasku sähköpostiin',
+    description:
+      'Lähetämme asiakkaalle PDF-laskun sähköpostiin. Ilmoittautuminen vahvistuu, kun lasku on maksettu.',
+    badge: null,
+  },
+];
+
+const INVOICE_TERM_OPTIONS: { value: 'default' | 'days' | 'date'; label: string }[] = [
+  { value: 'default', label: 'Oletus (14 pv)' },
+  { value: 'days', label: 'Maksuaika päivinä' },
+  { value: 'date', label: 'Kiinteä eräpäivä' },
+];
 
 function draftFromQuestion(question: ItemFormValues['questions'][number]): QuestionDraft {
   return {
@@ -95,6 +135,7 @@ export function ItemForm({
   creatorEmail,
   item,
   eventMode = false,
+  invoiceSettingsConfigured = true,
   returnHref = eventMode ? '/admin/events' : '/admin/items',
 }: {
   categories: Category[];
@@ -105,6 +146,9 @@ export function ItemForm({
   /** Events-only form (used by event admins): locks isEvent on, hides the
    * category picker (events go to Tapahtumat automatically). */
   eventMode?: boolean;
+  /** Whether the invoice settings have the seller details needed to email a
+   * PDF invoice; when false the INVOICE mode cannot be saved. */
+  invoiceSettingsConfigured?: boolean;
   returnHref?: string;
 }) {
   const [state, action, pending] = useActionState(saveItem, undefined);
@@ -132,6 +176,14 @@ export function ItemForm({
   const [stock, setStock] = useState(item?.stock?.toString() ?? '');
   const [touched, setTouched] = useState({ name: false, stock: false });
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [paymentMode, setPaymentMode] = useState<ItemFormValues['paymentMode']>(
+    item?.paymentMode ?? 'INSTANT',
+  );
+  const [invoiceTermMode, setInvoiceTermMode] = useState<'default' | 'days' | 'date'>(
+    item?.invoiceDueDate ? 'date' : item?.invoiceTermDays != null ? 'days' : 'default',
+  );
+  const [invoiceTermDays, setInvoiceTermDays] = useState(item?.invoiceTermDays?.toString() ?? '');
+  const [invoiceDueDate, setInvoiceDueDate] = useState(item?.invoiceDueDate ?? '');
   const [imageUrl, setImageUrl] = useState(item?.imageUrl ?? '');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -139,6 +191,7 @@ export function ItemForm({
 
   const nameInvalid = !name.trim();
   const stockInvalid = !isEvent && stock.trim() !== '' && !/^\d+$/.test(stock.trim());
+  const invoiceBlocked = isEvent && paymentMode === 'INVOICE' && !invoiceSettingsConfigured;
   const nameError =
     (touched.name || submitAttempted) && nameInvalid ? 'Anna tuotteelle nimi.' : undefined;
   const stockError =
@@ -146,14 +199,18 @@ export function ItemForm({
       ? 'Anna varastomäärä kokonaislukuna tai jätä kenttä tyhjäksi, jos määrää ei rajoiteta.'
       : undefined;
   const formError =
-    submitAttempted && (nameInvalid || stockInvalid) ? 'Tarkista merkityt kentät.' : undefined;
+    submitAttempted && (nameInvalid || stockInvalid || invoiceBlocked)
+      ? 'Tarkista merkityt kentät.'
+      : undefined;
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     setTouched({ name: true, stock: true });
     setSubmitAttempted(true);
-    if (nameInvalid || stockInvalid) {
+    if (nameInvalid || stockInvalid || invoiceBlocked) {
       event.preventDefault();
-      document.getElementById(nameInvalid ? 'item-name' : 'item-stock')?.focus();
+      if (!invoiceBlocked) {
+        document.getElementById(nameInvalid ? 'item-name' : 'item-stock')?.focus();
+      }
       return;
     }
     if (!event.currentTarget.reportValidity()) {
@@ -314,6 +371,164 @@ export function ItemForm({
             endsAt={item?.endsAt ?? null}
             registrationDeadline={item?.registrationDeadline ?? null}
           />
+        </section>
+      )}
+
+      {isEvent && (
+        <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
+          <div>
+            <h2 id="payment-mode-heading" className="text-base font-semibold">
+              Maksutapa
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Valitse, miten tapahtuman ilmoittautuminen maksetaan.
+            </p>
+          </div>
+
+          <fieldset
+            aria-labelledby="payment-mode-heading"
+            className="m-0 flex flex-col gap-3 border-0 p-0"
+          >
+            {PAYMENT_MODE_OPTIONS.map((mode) => (
+              <label
+                key={mode.value}
+                className="flex cursor-pointer items-start gap-3 rounded-md border bg-card p-3.5 transition-colors hover:border-primary/40 has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:checked]:shadow-[0_0_0_1px_hsl(var(--primary))] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+              >
+                <input
+                  type="radio"
+                  name="paymentMode"
+                  value={mode.value}
+                  checked={paymentMode === mode.value}
+                  onChange={() => setPaymentMode(mode.value)}
+                  className="peer sr-only"
+                  aria-labelledby={`payment-mode-${mode.value.toLowerCase()}-title`}
+                  aria-describedby={`payment-mode-${mode.value.toLowerCase()}-desc`}
+                />
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 grid size-[1.1rem] shrink-0 place-items-center rounded-full border-2 border-input bg-card after:size-2 after:rounded-full after:bg-primary after:opacity-0 peer-checked:border-primary peer-checked:after:opacity-100"
+                />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span
+                      id={`payment-mode-${mode.value.toLowerCase()}-title`}
+                      className="text-sm font-semibold"
+                    >
+                      {mode.title}
+                    </span>
+                    {mode.badge && <Badge variant="secondary">{mode.badge}</Badge>}
+                  </span>
+                  <span
+                    id={`payment-mode-${mode.value.toLowerCase()}-desc`}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {mode.description}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+
+          {paymentMode === 'INSTANT' && (
+            <div className="rounded-md border bg-background p-3.5">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Verkkomaksu heti
+              </p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Asiakas maksaa verkossa heti. Ilmoittautuminen vahvistuu automaattisesti maksun
+                jälkeen, ja kuitti lähetetään sähköpostiin.
+              </p>
+            </div>
+          )}
+
+          {paymentMode === 'FREE' && (
+            <div className="rounded-md border bg-background p-3.5">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Maksuton ilmoittautuminen
+              </p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Hinta on <span className="font-semibold text-foreground">Variaatiot ja hinnat</span>{' '}
+                -kohdassa. Maksuttomassa tapahtumassa se on pois käytöstä ja tallennetaan aina
+                arvona <span className="font-semibold text-foreground">0 €</span>.
+              </p>
+            </div>
+          )}
+
+          {paymentMode === 'INVOICE' && (
+            <div className="space-y-3 rounded-md border bg-background p-3.5">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Lasku sähköpostiin
+              </p>
+              <div className="space-y-2">
+                <p id="invoice-term-legend" className="text-sm font-medium">
+                  Maksuaika
+                </p>
+                <div
+                  role="group"
+                  aria-labelledby="invoice-term-legend"
+                  className="inline-flex flex-wrap gap-0.5 rounded-md border border-input bg-muted p-0.5"
+                >
+                  {INVOICE_TERM_OPTIONS.map((term) => (
+                    <label
+                      key={term.value}
+                      className="inline-flex cursor-pointer items-center rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground has-[:checked]:bg-card has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                    >
+                      <input
+                        type="radio"
+                        name="invoiceTermMode"
+                        value={term.value}
+                        checked={invoiceTermMode === term.value}
+                        onChange={() => setInvoiceTermMode(term.value)}
+                        className="sr-only"
+                        aria-labelledby={`invoice-term-${term.value}`}
+                      />
+                      <span id={`invoice-term-${term.value}`}>{term.label}</span>
+                    </label>
+                  ))}
+                </div>
+                {invoiceTermMode === 'days' && (
+                  <Field label="Maksuaika (päivää)" htmlFor="invoice-term-days">
+                    <Input
+                      id="invoice-term-days"
+                      name="invoiceTermDays"
+                      inputMode="numeric"
+                      placeholder="14 (oletus)"
+                      value={invoiceTermDays}
+                      onChange={(event) => setInvoiceTermDays(event.target.value)}
+                    />
+                  </Field>
+                )}
+                {invoiceTermMode === 'date' && (
+                  <Field label="Kiinteä eräpäivä" htmlFor="invoice-due-date">
+                    <Input
+                      id="invoice-due-date"
+                      name="invoiceDueDate"
+                      type="date"
+                      value={invoiceDueDate}
+                      onChange={(event) => setInvoiceDueDate(event.target.value)}
+                    />
+                  </Field>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Oletus tulee laskutusasetuksista (14 pv). Kiinteä eräpäivä ohittaa päivät, ja
+                  päivät ohittavat oletuksen.
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Lasku lähetetään sähköpostiin PDF-liitteenä. Ilmoittautuminen vahvistuu, kun maksu
+                on kirjautunut tilille. Laskuttajan tiedot tulevat{' '}
+                <Link href="/admin/asetukset/laskutus" className="text-primary underline">
+                  laskutusasetuksista
+                </Link>
+                .
+              </p>
+              <FormError className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm">
+                {invoiceBlocked
+                  ? 'Täytä ensin laskutusasetukset (Asetukset → Laskutus).'
+                  : undefined}
+              </FormError>
+            </div>
+          )}
         </section>
       )}
 
@@ -692,6 +907,7 @@ export function ItemForm({
                   ),
                 )
               }
+              disabled={paymentMode === 'FREE'}
               required
               inputMode="decimal"
               pattern="[0-9]+([.,][0-9]{1,2})?"
@@ -736,6 +952,7 @@ export function ItemForm({
                         ),
                       )
                     }
+                    disabled={paymentMode === 'FREE'}
                     inputMode="decimal"
                     placeholder="40,00"
                   />
@@ -873,7 +1090,7 @@ export function ItemForm({
         >
           Peruuta
         </Link>
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" disabled={pending || invoiceBlocked}>
           {pending ? (
             <LoadingPill className="bg-current/25" />
           ) : item ? (

@@ -46,6 +46,9 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
     registrationDeadline: null,
     hidden: item.hidden,
     leaderDiscount: item.leaderDiscount,
+    paymentMode: 'INSTANT',
+    invoiceTermDays: null,
+    invoiceDueDate: null,
     questions: item.questions.map((q) => ({
       id: q.id,
       prompt: q.prompt,

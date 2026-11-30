@@ -1,4 +1,4 @@
-import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
+import { SESClient, SendEmailCommand, SendRawEmailCommand } from '@aws-sdk/client-ses';
 
 // Mirrors klapi's utils/emails/ses-client.ts. In local dev (USE_LOCAL_SES=true)
 // it points at aws-ses-v2-local so no real mail is sent; in production it uses
@@ -24,7 +24,77 @@ const ses = new SESClient({
 /** Every kontti mail subject carries this tag, applied in one place. */
 export const SUBJECT_PREFIX = '[PitVa] ';
 
-export async function sendEmail(to: string | string[], subject: string, html: string) {
+/** The SES hard limit for a raw (MIME) message, including attachments. */
+const SES_MAX_RAW_BYTES = 10 * 1024 * 1024;
+
+export type EmailAttachment = { filename: string; content: Buffer; contentType: string };
+
+function wrapBase64(base64: string): string {
+  return base64.match(/.{1,76}/g)?.join('\r\n') ?? '';
+}
+
+/** RFC 2047 B-encoding so Finnish characters survive in the subject header. */
+function encodeSubject(subject: string): string {
+  return `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`;
+}
+
+function safeFilename(filename: string): string {
+  return filename.replace(/["\r\n]/g, '');
+}
+
+/**
+ * Build a `multipart/mixed` MIME message: one base64 HTML part plus one base64
+ * part per attachment. Kept pure (no SES client) so it can be unit-tested.
+ */
+export function buildRawEmail(opts: {
+  from: string;
+  to: string[];
+  subject: string;
+  html: string;
+  attachments?: EmailAttachment[];
+}): string {
+  const boundary = `----=_Kontti_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+  // Header injection guard: a stored address must never smuggle CR/LF into the
+  // raw MIME headers. Strip them and drop any address that still has one.
+  const from = opts.from.replace(/[\r\n]/g, '');
+  const to = opts.to
+    .map((address) => address.replace(/[\r\n]/g, ''))
+    .filter((address) => address.length > 0 && !/[\r\n]/.test(address));
+  const lines: string[] = [
+    `From: ${from}`,
+    `To: ${to.join(', ')}`,
+    `Subject: ${encodeSubject(opts.subject)}`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/mixed; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapBase64(Buffer.from(opts.html, 'utf8').toString('base64')),
+  ];
+
+  for (const attachment of opts.attachments ?? []) {
+    lines.push(
+      `--${boundary}`,
+      `Content-Type: ${attachment.contentType}; name="${safeFilename(attachment.filename)}"`,
+      `Content-Disposition: attachment; filename="${safeFilename(attachment.filename)}"`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      wrapBase64(attachment.content.toString('base64')),
+    );
+  }
+
+  lines.push(`--${boundary}--`, '');
+  return lines.join('\r\n');
+}
+
+export async function sendEmail(
+  to: string | string[],
+  subject: string,
+  html: string,
+  attachments?: EmailAttachment[],
+) {
   const toAddresses = (Array.isArray(to) ? to : [to]).filter(Boolean);
   if (toAddresses.length === 0) return;
 
@@ -32,6 +102,21 @@ export async function sendEmail(to: string | string[], subject: string, html: st
   if (!from) throw new Error('KAUPPA_SES_FROM_EMAIL is not set');
 
   const taggedSubject = subject.startsWith(SUBJECT_PREFIX) ? subject : `${SUBJECT_PREFIX}${subject}`;
+
+  if (attachments && attachments.length > 0) {
+    const raw = Buffer.from(
+      buildRawEmail({ from, to: toAddresses, subject: taggedSubject, html, attachments }),
+    );
+    if (raw.byteLength > SES_MAX_RAW_BYTES) {
+      throw new Error('Email attachments exceed the SES 10 MB raw-message limit');
+    }
+    const rawCommand = new SendRawEmailCommand({
+      RawMessage: { Data: raw },
+      Source: from,
+      Destinations: toAddresses,
+    });
+    return ses.send(rawCommand);
+  }
 
   const command = new SendEmailCommand({
     Destination: { ToAddresses: toAddresses },

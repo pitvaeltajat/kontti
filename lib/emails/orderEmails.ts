@@ -1,6 +1,9 @@
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
 import { formatEventDates } from '@/lib/catalog';
+import { getStripe } from '@/lib/stripe';
+import { renderInvoicePdf } from '@/lib/invoicePdf';
+import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail } from './ses-client';
 
@@ -262,4 +265,129 @@ export async function sendEventPaymentLinkEmail(orderId: string, recipient: stri
     ${renderButton(link, 'Avaa maksuohjeet')}
   `);
   await sendEmail(recipient, `Maksuohje: ${eventName}`, html);
+}
+
+function formatInvoiceDate(date: Date): string {
+  return new Intl.DateTimeFormat('fi-FI', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(date);
+}
+
+/**
+ * Email a PDF invoice for an event registration, repeating the virtual-account
+ * details inline in the body. No-op without a buyer email and a Stripe customer
+ * (the funding instructions need one).
+ */
+export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      totalCents: true,
+      stripeCustomerId: true,
+      invoiceNumber: true,
+      invoiceDueAt: true,
+      lines: { select: { name: true, quantity: true, priceCents: true } },
+    },
+  });
+  if (!order?.email || !order.stripeCustomerId) return;
+
+  const settings = await prisma.invoiceSettings.findUnique({ where: { id: 'singleton' } });
+
+  const funding = await getStripe().customers.createFundingInstructions(order.stripeCustomerId, {
+    funding_type: 'bank_transfer',
+    bank_transfer: { type: 'eu_bank_transfer', eu_bank_transfer: { country: 'NL' } },
+    currency: 'eur',
+  });
+  const iban = funding.bank_transfer.financial_addresses.find((address) => address.iban)?.iban;
+
+  const now = new Date();
+  const term = resolveInvoiceTerm(
+    { invoiceTermDays: null, invoiceDueDate: null },
+    settings ? { termDays: settings.termDays } : null,
+    now,
+  );
+  const dueDate =
+    order.invoiceDueAt ??
+    new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
+
+  const invoiceNumber = order.invoiceNumber ?? orderNumber(order.id);
+  const seller = {
+    legalName: settings?.legalName ?? '',
+    businessId: settings?.businessId ?? '',
+    vatStatus: settings?.vatStatus ?? '',
+    address: settings?.address ?? '',
+    postal: settings?.postal ?? '',
+    email: settings?.email ?? '',
+    phone: settings?.phone ?? '',
+    website: settings?.website ?? '',
+    vatNote: settings?.vatNote ?? '',
+    footer: settings?.footer ?? '',
+  };
+  const lines = order.lines.map((line) => ({
+    name: line.name,
+    quantity: line.quantity,
+    unitCents: line.priceCents,
+    totalCents: line.priceCents * line.quantity,
+  }));
+  const payment = {
+    accountHolder: iban?.account_holder_name ?? seller.legalName,
+    iban: iban?.iban ?? '',
+    bic: iban?.bic ?? '',
+    reference: invoiceNumber,
+    amountCents: order.totalCents,
+    dueDate,
+  };
+
+  const pdf = await renderInvoicePdf({
+    seller,
+    invoiceNumber,
+    issuedAt: now,
+    dueDate,
+    billTo: { name: order.name, email: order.email },
+    lines,
+    totalCents: order.totalCents,
+    payment,
+  });
+
+  const greeting = order.name ? `Hei ${escapeHtml(order.name)},` : 'Hei,';
+  const html = renderEmail(`
+    <h1>Lasku ${escapeHtml(invoiceNumber)}</h1>
+    <p>${greeting}</p>
+    <p>kiitos ilmoittautumisesta. Lasku on liitteenä (PDF). Voit maksaa sen tilisiirtona:</p>
+    ${renderLinesTable({
+      id: order.id,
+      name: order.name,
+      email: order.email,
+      totalCents: order.totalCents,
+      lines: order.lines.map((line) => ({
+        name: line.name,
+        quantity: line.quantity,
+        priceCents: line.priceCents,
+        answers: [],
+      })),
+    })}
+    <div class="info-box">
+      <strong>Maksutiedot</strong><br>
+      Saaja: ${escapeHtml(payment.accountHolder)}<br>
+      IBAN: ${escapeHtml(payment.iban)}<br>
+      BIC: ${escapeHtml(payment.bic)}<br>
+      Viitenumero: ${escapeHtml(payment.reference)}<br>
+      Eräpäivä: ${formatInvoiceDate(dueDate)}<br>
+      Summa: ${formatCents(order.totalCents)}
+    </div>
+    ${renderButton(publicUrl(), 'Takaisin Konttiin')}
+  `);
+
+  await sendEmail(order.email, `Lasku ${invoiceNumber}`, html, [
+    {
+      filename: `lasku-${invoiceNumber}.pdf`,
+      content: Buffer.from(pdf),
+      contentType: 'application/pdf',
+    },
+  ]);
 }

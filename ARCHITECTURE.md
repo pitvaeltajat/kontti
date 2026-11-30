@@ -26,14 +26,17 @@ Category 1──n Item 1──n OrderLine n──1 Order
 2. `POST /api/checkout` re-fetches the items from Postgres and validates every
    line with `buildCheckout` (`lib/checkout.ts`): active item, stock, quantity
    cap, and a total recomputed from DB prices. It creates the `Order`
-   (RECEIVED) with its lines, then a Stripe PaymentIntent for the validated
-   total. `metadata.orderId` links the two. If creating the intent fails, the
-   order row is rolled back.
-3. The browser mounts Stripe's localized Payment Element in the cart and
-   confirms the PaymentIntent inline. Event registrations can instead choose a
-   parent invoice: the server creates Stripe invoice items and a `send_invoice`
-   invoice with a 14-day due date, then shows hosted-invoice and PDF links on
-   the confirmation page. The cart is cleared after either flow is accepted.
+   (RECEIVED) with its lines. The requested flow must match the event's stored
+   `paymentMode`; the client cannot pick a method the event did not opt into.
+   If creating the payment fails, the order row is rolled back.
+3. `INSTANT` events and normal products mount Stripe's localized Payment
+   Element (Checkout Session, `ui_mode: 'elements'`) and confirm inline.
+   `FREE` events skip payment: the order is marked PAID and stock decremented
+   immediately. `INVOICE` events create a Stripe invoice with a virtual bank
+   account and email a custom PDF (see "Event payment modes"). Event
+   registrations can also choose a parent payment link (`deferred_event`),
+   which emails the parent a tokenized link instead of paying now. The cart is
+   cleared after the flow is accepted.
 4. `POST /api/webhooks/stripe` (signature-verified):
    - `checkout.session.completed` (when already paid),
      `checkout.session.async_payment_succeeded` (bank redirects settle later),
@@ -47,6 +50,34 @@ Category 1──n Item 1──n OrderLine n──1 Order
      stock.
 5. `payment_intent` on `/success` resolves the order for the thank-you page.
    Stripe emails the receipt; the admin sees the same data under `/admin`.
+
+## Event payment modes
+
+`Item.paymentMode` (`INSTANT | FREE | INVOICE`, default `INSTANT`) is only
+meaningful for events (`isEvent`).
+
+- `INSTANT`: the normal Stripe Checkout Elements flow (card, MobilePay,
+  verkkopankki).
+- `FREE`: registration only. The order is confirmed PAID immediately and stock
+  is decremented; no payment is taken.
+- `INVOICE`: registration only. The app creates a Stripe invoice with a virtual
+  bank account (`customer_balance` + `eu_bank_transfer`, country `NL`), fetches
+  the funding instructions (IBAN/BIC) via
+  `stripe.customers.createFundingInstructions`, renders a custom PDF with
+  `pdf-lib` (`lib/invoicePdf.ts`), and emails it as an SES attachment
+  (`SendRawEmailCommand` in `lib/emails/ses-client.ts`). The existing
+  `invoice.paid` webhook reconciles the bank transfer to PAID.
+
+Payment term resolution (`lib/invoiceTerm.ts`): a fixed `Item.invoiceDueDate`
+wins over `Item.invoiceTermDays`, which wins over the global
+`InvoiceSettings.termDays` (14). The `InvoiceSettings` singleton (id
+`"singleton"`) is superadmin-only and edited at `/admin/asetukset/laskutus`.
+The tokenized PDF route `/api/invoice/[token]/pdf` serves the invoice to a
+bearer `invoiceAccessToken` until its expiry.
+
+Deliberate simplification: the virtual IBAN is a Stripe-issued SEPA account
+(country `NL`; Stripe does not offer a Finnish VBAN), and the invoice number
+doubles as the bank-transfer reference.
 
 ## Admin
 
@@ -94,11 +125,14 @@ If the brand tokens move in the other apps, move them here too.
 
 - No item variants/sizes. The huppari sizes are currently handled by noting
   the size choice at pickup. A future `options` field on Item would carry them.
-- No custom email (SES). Stripe sends the receipt; order emails can follow the
-  Klapi SES pattern later.
+- SES sends order and invoice emails (following the Klapi pattern); Stripe
+  still sends its own payment receipts.
 - No product photo upload. `imageUrl` is a URL text field; S3 upload is a
   follow-up.
 - `price_data` for Checkout means no Stripe-side product catalog to keep in
   sync; fine until prices are managed outside the app.
 - Overbooking is possible: stock is decremented on the paid webhook, not
   reserved at checkout. Acceptable for a scout store.
+- Event invoices use a Stripe-issued SEPA virtual account (country `NL`; no
+  Finnish VBAN) and the invoice number as the transfer reference. The app
+  renders and emails the PDF itself instead of using Stripe's hosted invoice.

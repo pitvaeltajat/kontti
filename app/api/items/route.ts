@@ -30,6 +30,7 @@ export async function GET(req: Request) {
       imageUrl: true,
       stock: true,
       isEvent: true,
+      paymentMode: true,
       leaderDiscount: true,
       variants: {
         where: { active: true },
@@ -51,6 +52,7 @@ export async function GET(req: Request) {
       imageUrl: item.imageUrl,
       stock: item.stock,
       isEvent: item.isEvent,
+      paymentMode: item.paymentMode,
       leaderDiscount: item.leaderDiscount,
       variants: item.variants,
       questions: withEventQuestions(

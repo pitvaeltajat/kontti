@@ -93,6 +93,14 @@ model Item {
   /// This event opts into the "leaders' discount": a DiscountCode with
   /// `leaderOnly` (e.g. JOHTAJA) only discounts lines whose item has this set.
   leaderDiscount Boolean        @default(false)
+  /// How a registration for this event is paid: online immediately, free, or
+  /// by emailed PDF invoice. Only meaningful for `isEvent` items.
+  paymentMode    EventPaymentMode @default(INSTANT)
+  /// Per-event invoice term override in days; NULL falls back to the global
+  /// InvoiceSettings.termDays (14).
+  invoiceTermDays Int?
+  /// Per-event fixed due date; when set it wins over invoiceTermDays.
+  invoiceDueDate DateTime?
   /// Shown in the front-page "Nostot" section and first within its category.
   featured       Boolean        @default(false)
   featuredOrder  Int            @default(0)
@@ -169,6 +177,14 @@ enum QuestionType {
   CHECKBOX
 }
 
+/// How an event registration is paid. INSTANT is the default online payment,
+/// FREE skips payment entirely, INVOICE emails a PDF invoice.
+enum EventPaymentMode {
+  INSTANT
+  FREE
+  INVOICE
+}
+
 /// A reusable discount code the buyer types in the cart. Percentage off,
 /// optionally expiring. `leaderOnly` is the one scope switch: a leaderOnly code
 /// (e.g. JOHTAJA, 50 %) discounts only lines whose Item has `leaderDiscount`;
@@ -208,6 +224,8 @@ model Order {
   invoiceUrl          String?
   invoicePdfUrl       String?
   invoiceDueAt        DateTime?
+  /// Sequential invoice number for an emailed PDF invoice (e.g. PITVA-2026-0001).
+  invoiceNumber       String?     @unique
   paidAt              DateTime?
   refundedAt          DateTime?
   lines               OrderLine[]
@@ -328,6 +346,26 @@ model SiteSettings {
   bannerImageUrl String?
   /// CSS background-position for the banner image, e.g. "50% 50%".
   bannerPosition String @default("50% 50%")
+}
+
+/// Singleton invoice settings (exactly one row, id "singleton"), edited by a
+/// superadmin under /admin/asetukset/laskutus. The seller details print on every
+/// emailed PDF invoice; `termDays` is the fallback payment term.
+model InvoiceSettings {
+  id         String   @id @default("singleton")
+  updatedAt  DateTime @updatedAt
+  legalName  String   @default("")
+  businessId String   @default("")
+  vatStatus  String   @default("")
+  address    String   @default("")
+  postal     String   @default("")
+  email      String   @default("")
+  phone      String   @default("")
+  website    String   @default("")
+  vatNote    String   @default("")
+  refPrefix  String   @default("")
+  termDays   Int      @default(14)
+  footer     String   @default("")
 }
 
 /// Singleton settings for the kammi rental (exactly one row, id "singleton"),

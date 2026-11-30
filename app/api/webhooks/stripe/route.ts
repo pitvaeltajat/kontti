@@ -176,7 +176,16 @@ export async function POST(req: Request) {
     }
     case 'invoice.paid': {
       const invoice = event.data.object;
-      const orderId = invoice.metadata?.orderId;
+      let orderId = invoice.metadata?.orderId;
+      if (!orderId) {
+        // Older invoices may not carry the orderId metadata; fall back to the
+        // stored Stripe invoice id. markOrderPaid is idempotent either way.
+        const order = await prisma.order.findUnique({
+          where: { stripeInvoiceId: invoice.id },
+          select: { id: true },
+        });
+        orderId = order?.id;
+      }
       if (orderId) {
         const newlyPaid = await markOrderPaid(orderId, invoice);
         if (newlyPaid) {

@@ -5,19 +5,21 @@ import { ItemForm } from '@/components/admin/item-form';
 import { requireEventAdmin } from '@/lib/admin-guard';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
+import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 
 export const metadata: Metadata = { title: 'Uusi tapahtuma' };
 
 export default async function NewEventPage() {
   await requireEventAdmin();
   const session = await auth();
-  const [accountingClasses, users] = await Promise.all([
+  const [accountingClasses, users, invoiceSettings] = await Promise.all([
     prisma.accountingClass.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
     prisma.user.findMany({
       where: { deletedAt: null },
       select: { email: true, name: true },
       orderBy: { email: 'asc' },
     }),
+    getInvoiceSettings(),
   ]);
   return (
     <div>
@@ -33,6 +35,7 @@ export default async function NewEventPage() {
         accountingClasses={accountingClasses}
         notificationUsers={users}
         creatorEmail={session?.user?.email?.trim().toLowerCase() ?? null}
+        invoiceSettingsConfigured={isInvoiceSettingsConfigured(invoiceSettings)}
         eventMode
       />
     </div>
