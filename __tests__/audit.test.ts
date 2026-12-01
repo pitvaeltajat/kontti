@@ -235,10 +235,10 @@ describe('entityHref', () => {
 
   it('resolves settings targets from the action code', () => {
     expect(entityHref('settings', null, 'settings.invoice_update')).toBe(
-      '/admin/asetukset/laskutus',
+      '/admin/settings/laskutus',
     );
-    expect(entityHref('settings', null, 'kammi.settings_update')).toBe('/admin/kammi/asetukset');
-    expect(entityHref('settings', null, 'settings.site_update')).toBe('/admin/asetukset');
+    expect(entityHref('settings', null, 'kammi.settings_update')).toBe('/admin/kammi/settings');
+    expect(entityHref('settings', null, 'settings.site_update')).toBe('/admin/settings');
   });
 
   it('returns null without an id', () => {

@@ -142,7 +142,7 @@ export function RecentActivityList({ rows }: { rows: ActivityRow[] }) {
     <ListCard
       id="recent-activity-heading"
       title="Viimeaikainen toiminta"
-      href="/admin/loki"
+      href="/admin/audit"
       linkLabel="Näytä koko loki"
     >
       {rows.length === 0 ? (
@@ -153,7 +153,7 @@ export function RecentActivityList({ rows }: { rows: ActivityRow[] }) {
           return (
             <Link
               key={row.id}
-              href="/admin/loki"
+              href="/admin/audit"
               className="grid grid-cols-1 gap-x-3 gap-y-0.5 border-b px-5 py-3 transition-colors last:border-b-0 hover:bg-muted/40 sm:grid-cols-[8.5rem_1fr]"
             >
               <span className="whitespace-nowrap text-xs text-muted-foreground">

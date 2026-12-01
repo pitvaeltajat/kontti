@@ -517,7 +517,7 @@ export function ItemForm({
               <p className="text-xs text-muted-foreground">
                 Lasku lähetetään sähköpostiin PDF-liitteenä. Ilmoittautuminen vahvistuu, kun maksu
                 on kirjautunut tilille. Laskuttajan tiedot tulevat{' '}
-                <Link href="/admin/asetukset/laskutus" className="text-primary underline">
+                <Link href="/admin/settings/laskutus" className="text-primary underline">
                   laskutusasetuksista
                 </Link>
                 .

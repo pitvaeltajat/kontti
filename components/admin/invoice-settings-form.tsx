@@ -227,7 +227,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
             <Button type="submit" disabled={pending}>
               {pending ? <LoadingPill className="bg-current/25" /> : 'Tallenna laskutusasetukset'}
             </Button>
-            <Link href="/admin/asetukset" className={buttonVariants({ variant: 'outline' })}>
+            <Link href="/admin/settings" className={buttonVariants({ variant: 'outline' })}>
               Peruuta
             </Link>
           </div>

@@ -349,7 +349,7 @@ model SiteSettings {
 }
 
 /// Singleton invoice settings (exactly one row, id "singleton"), edited by a
-/// superadmin under /admin/asetukset/laskutus. The seller details print on every
+/// superadmin under /admin/settings/laskutus. The seller details print on every
 /// emailed PDF invoice; `termDays` is the fallback payment term.
 model InvoiceSettings {
   id         String   @id @default("singleton")

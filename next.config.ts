@@ -15,6 +15,23 @@ const nextConfig: NextConfig = {
       ...(photosHost ? [{ protocol: 'https' as const, hostname: photosHost }] : []),
     ],
   },
+  async redirects() {
+    return [
+      { source: '/admin/asetukset', destination: '/admin/settings', permanent: true },
+      {
+        source: '/admin/asetukset/:path*',
+        destination: '/admin/settings/:path*',
+        permanent: true,
+      },
+      {
+        source: '/admin/kammi/asetukset',
+        destination: '/admin/kammi/settings',
+        permanent: true,
+      },
+      { source: '/admin/loki', destination: '/admin/audit', permanent: true },
+      { source: '/admin/loki/:path*', destination: '/admin/audit/:path*', permanent: true },
+    ];
+  },
   async headers() {
     return [
       {

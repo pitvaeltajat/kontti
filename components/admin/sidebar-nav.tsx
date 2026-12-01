@@ -40,17 +40,17 @@ export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
             label: 'Kammi',
             links: [
               { href: '/admin/kammi', label: 'Varaukset' },
-              { href: '/admin/kammi/asetukset', label: 'Asetukset' },
+              { href: '/admin/kammi/settings', label: 'Asetukset' },
             ],
           },
           {
             label: 'Ylläpito',
             links: [
               { href: '/admin/accounting-classes', label: 'Kirjanpitoluokat' },
-              { href: '/admin/asetukset', label: 'Etusivun banneri' },
-              { href: '/admin/asetukset/laskutus', label: 'Laskutus' },
+              { href: '/admin/settings', label: 'Etusivun banneri' },
+              { href: '/admin/settings/laskutus', label: 'Laskutus' },
               { href: '/admin/users', label: 'Käyttäjät' },
-              { href: '/admin/loki', label: 'Loki' },
+              { href: '/admin/audit', label: 'Loki' },
             ],
           },
         ]
@@ -62,8 +62,8 @@ export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
       ? pathname === '/admin'
       : href === '/admin/kammi'
         ? pathname === href ||
-          (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/asetukset`))
-        : href === '/admin/asetukset'
+          (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/settings`))
+        : href === '/admin/settings'
           ? pathname === href ||
             (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/laskutus`))
           : pathname.startsWith(href);

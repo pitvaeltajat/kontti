@@ -240,9 +240,9 @@ export function entityHref(
   action: string,
 ): string | null {
   if (entityType === 'settings') {
-    if (action === 'settings.invoice_update') return '/admin/asetukset/laskutus';
-    if (action === 'kammi.settings_update') return '/admin/kammi/asetukset';
-    return '/admin/asetukset';
+    if (action === 'settings.invoice_update') return '/admin/settings/laskutus';
+    if (action === 'kammi.settings_update') return '/admin/kammi/settings';
+    return '/admin/settings';
   }
   if (!entityId) return null;
 

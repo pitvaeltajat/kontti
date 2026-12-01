@@ -71,7 +71,7 @@ meaningful for events (`isEvent`).
 Payment term resolution (`lib/invoiceTerm.ts`): a fixed `Item.invoiceDueDate`
 wins over `Item.invoiceTermDays`, which wins over the global
 `InvoiceSettings.termDays` (14). The `InvoiceSettings` singleton (id
-`"singleton"`) is superadmin-only and edited at `/admin/asetukset/laskutus`.
+`"singleton"`) is superadmin-only and edited at `/admin/settings/laskutus`.
 The tokenized PDF route `/api/invoice/[token]/pdf` serves the invoice to a
 bearer `invoiceAccessToken` until its expiry.
 
@@ -158,7 +158,7 @@ paid/cancelled, kammi confirmed/cancelled), and customer routes (CUSTOMER:
 checkout order created, event-payment cancellation, kammi booking created,
 receipt email set).
 
-The superadmin-only viewer at `/admin/loki` filters by actor, category, entity
+The superadmin-only viewer at `/admin/audit` filters by actor, category, entity
 type and date, expands each row into a before/after diff, and exports the
 current filter set as CSV or XLSX via `lib/spreadsheet.ts`.
 

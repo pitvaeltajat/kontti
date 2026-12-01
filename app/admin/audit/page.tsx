@@ -137,7 +137,7 @@ export default async function AdminAuditLogPage({
       if (value) search.set(key, value);
     }
     const qs = search.toString();
-    return qs ? `/admin/loki?${qs}` : '/admin/loki';
+    return qs ? `/admin/audit?${qs}` : '/admin/audit';
   }
 
   const sortHrefs: Record<string, string> = {};
@@ -156,7 +156,7 @@ export default async function AdminAuditLogPage({
     if (to) search.set('to', to);
     search.set('sort', sortKey);
     search.set('dir', dir);
-    return `/admin/loki/export?${search.toString()}`;
+    return `/admin/audit/export?${search.toString()}`;
   }
 
   const empty = hasFilters ? (
@@ -166,7 +166,7 @@ export default async function AdminAuditLogPage({
       title="Ei tuloksia"
       description="Kokeile toista hakusanaa tai tyhjennä suodattimet."
       action={
-        <ButtonLink href="/admin/loki" variant="outline">
+        <ButtonLink href="/admin/audit" variant="outline">
           Tyhjennä suodattimet
         </ButtonLink>
       }
@@ -232,7 +232,7 @@ export default async function AdminAuditLogPage({
           hrefFor: (value) => hrefWith({ category: value || undefined, page: undefined }),
         }}
         resultCount={total}
-        clearHref="/admin/loki"
+        clearHref="/admin/audit"
       />
 
       <form
