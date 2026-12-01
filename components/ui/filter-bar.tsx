@@ -30,7 +30,7 @@ export type FilterBarProps = {
 
 function chipClassName(active: boolean): string {
   return cn(
-    'inline-flex items-center rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+    'tap-target inline-flex items-center rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
     active
       ? 'bg-primary text-primary-foreground'
       : 'bg-secondary text-secondary-foreground hover:bg-secondary/70',
@@ -179,12 +179,15 @@ export function FilterBar({
             <button
               type="button"
               onClick={onClear}
-              className="text-sm font-medium text-primary hover:underline"
+              className="tap-target text-sm font-medium text-primary hover:underline"
             >
               Tyhjennä suodattimet
             </button>
           ) : clearHref ? (
-            <Link href={clearHref} className="text-sm font-medium text-primary hover:underline">
+            <Link
+              href={clearHref}
+              className="tap-target text-sm font-medium text-primary hover:underline"
+            >
               Tyhjennä suodattimet
             </Link>
           ) : null)}

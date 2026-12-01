@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useId, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -34,12 +34,18 @@ export type DataTableProps<T> = {
   renderExpandedRow?: (row: T) => ReactNode;
   isRowExpanded?: (row: T) => boolean;
   expandedRowId?: (row: T) => string;
+  /** Minimum table width in px. Default 640. Pass 0 to disable the floor. */
+  minWidth?: number;
 };
 
 export type DataTableBaseProps<T> = DataTableProps<T> & {
   mode?: 'server' | 'client';
   onSort?: (key: string) => void;
 };
+
+export function resolveTableMinWidth(minWidth?: number): number {
+  return minWidth ?? 640;
+}
 
 function sortValue<T>(row: T, column: Column<T>): string | number {
   if (column.sortValue) return column.sortValue(row) ?? '';
@@ -73,18 +79,28 @@ export function DataTableBase<T>({
   renderExpandedRow,
   isRowExpanded,
   expandedRowId,
+  minWidth,
   mode = 'server',
   onSort,
 }: DataTableBaseProps<T>) {
+  const captionId = useId();
   return (
     <div
+      role="region"
+      aria-labelledby={captionId}
+      tabIndex={0}
       className={cn(
         'rounded-lg border bg-card shadow-sm',
         stickyHeader ? 'max-h-[70vh] overflow-auto' : 'overflow-x-auto',
       )}
     >
-      <table className="w-full min-w-[640px] text-left text-sm">
-        <caption className="sr-only">{caption}</caption>
+      <table
+        className="w-full text-left text-sm"
+        style={{ minWidth: resolveTableMinWidth(minWidth) }}
+      >
+        <caption id={captionId} className="sr-only">
+          {caption}
+        </caption>
         <thead>
           <tr className="border-b text-xs uppercase text-muted-foreground">
             {columns.map((column) => {

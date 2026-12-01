@@ -192,11 +192,13 @@ export default async function AdminReportsPage({
             title="Myynti kategorioittain"
             caption="Myynti kategorioittain"
             rows={categoryRows}
+            minWidth={0}
           />
           <ReportTable
             title="Myynti tuotteittain"
             caption="Myynti tuotteittain"
             rows={itemRows}
+            minWidth={0}
           />
         </div>
       )}

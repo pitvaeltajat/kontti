@@ -135,21 +135,43 @@ export default async function InvoiceSuccessPage({
                         laskulle.
                       </p>
                     </div>
-                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-                      <dt className="text-muted-foreground">Saaja</dt>
-                      <dd className="font-semibold">{bankDetails.accountHolder}</dd>
-                      <dt className="text-muted-foreground">IBAN</dt>
-                      <dd className="font-mono font-semibold">{bankDetails.iban}</dd>
-                      <dt className="text-muted-foreground">BIC</dt>
-                      <dd className="font-mono font-semibold">{bankDetails.bic}</dd>
-                      <dt className="text-muted-foreground">Viitenumero</dt>
-                      <dd className="font-mono font-semibold">{order.invoiceNumber ?? order.id}</dd>
-                      <dt className="text-muted-foreground">Eräpäivä</dt>
-                      <dd className="font-semibold">
-                        {order.invoiceDueAt?.toLocaleDateString('fi-FI') ?? '—'}
-                      </dd>
-                      <dt className="text-muted-foreground">Summa</dt>
-                      <dd className="font-semibold">{formatCents(order.totalCents)}</dd>
+                    <dl className="grid gap-2.5 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-4 sm:gap-y-1">
+                      <div className="grid gap-0.5 sm:contents">
+                        <dt className="text-muted-foreground">Saaja</dt>
+                        <dd className="break-words font-semibold [overflow-wrap:anywhere]">
+                          {bankDetails.accountHolder}
+                        </dd>
+                      </div>
+                      <div className="grid gap-0.5 sm:contents">
+                        <dt className="text-muted-foreground">IBAN</dt>
+                        <dd className="break-words font-mono font-semibold [overflow-wrap:anywhere]">
+                          {bankDetails.iban}
+                        </dd>
+                      </div>
+                      <div className="grid gap-0.5 sm:contents">
+                        <dt className="text-muted-foreground">BIC</dt>
+                        <dd className="break-words font-mono font-semibold [overflow-wrap:anywhere]">
+                          {bankDetails.bic}
+                        </dd>
+                      </div>
+                      <div className="grid gap-0.5 sm:contents">
+                        <dt className="text-muted-foreground">Viitenumero</dt>
+                        <dd className="break-words font-mono font-semibold [overflow-wrap:anywhere]">
+                          {order.invoiceNumber ?? order.id}
+                        </dd>
+                      </div>
+                      <div className="grid gap-0.5 sm:contents">
+                        <dt className="text-muted-foreground">Eräpäivä</dt>
+                        <dd className="break-words font-semibold [overflow-wrap:anywhere]">
+                          {order.invoiceDueAt?.toLocaleDateString('fi-FI') ?? '—'}
+                        </dd>
+                      </div>
+                      <div className="grid gap-0.5 sm:contents">
+                        <dt className="text-muted-foreground">Summa</dt>
+                        <dd className="break-words font-semibold [overflow-wrap:anywhere]">
+                          {formatCents(order.totalCents)}
+                        </dd>
+                      </div>
                     </dl>
                   </section>
                 )}

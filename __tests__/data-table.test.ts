@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareRows, type Column } from '@/components/ui/data-table-base';
+import { compareRows, resolveTableMinWidth, type Column } from '@/components/ui/data-table-base';
 import { pageItems } from '@/components/ui/pagination';
 
 type Row = { name: string; count: number };
@@ -40,6 +40,18 @@ describe('compareRows', () => {
   it('falls back to the row property when no sortValue is given', () => {
     const column: Column<Row> = { key: 'name', header: 'Nimi', cell: (row) => row.name };
     expect(compareRows({ name: 'a', count: 0 }, { name: 'b', count: 0 }, column)).toBeLessThan(0);
+  });
+});
+
+describe('resolveTableMinWidth', () => {
+  it('defaults to the 640 px floor when no minWidth is given', () => {
+    expect(resolveTableMinWidth()).toBe(640);
+    expect(resolveTableMinWidth(undefined)).toBe(640);
+  });
+
+  it('honours an explicit minWidth, including 0 to disable the floor', () => {
+    expect(resolveTableMinWidth(0)).toBe(0);
+    expect(resolveTableMinWidth(480)).toBe(480);
   });
 });
 

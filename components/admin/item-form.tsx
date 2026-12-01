@@ -1018,20 +1018,30 @@ export function ItemForm({
         )}
         {questions.map((q, index) => (
           <div key={q.key} className="space-y-2 rounded-md border bg-card p-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground">{index + 1}.</span>
-              <Input
-                aria-label={`Kysymyksen ${index + 1} teksti`}
-                value={q.prompt}
-                onChange={(e) => updateQuestion(q.key, { prompt: e.target.value })}
-                placeholder="Kysymysteksti, esim. Hupparin koko"
-                className="flex-1"
-              />
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex flex-1 items-center gap-2">
+                <span className="text-xs font-medium text-muted-foreground">{index + 1}.</span>
+                <Input
+                  aria-label={`Kysymyksen ${index + 1} teksti`}
+                  value={q.prompt}
+                  onChange={(e) => updateQuestion(q.key, { prompt: e.target.value })}
+                  placeholder="Kysymysteksti, esim. Hupparin koko"
+                  className="flex-1"
+                />
+                <button
+                  type="button"
+                  aria-label="Poista kysymys"
+                  className="tap-target text-muted-foreground transition-colors hover:text-destructive"
+                  onClick={() => setQuestions((prev) => prev.filter((x) => x.key !== q.key))}
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </div>
               <Select
                 aria-label={`Kysymyksen ${index + 1} tyyppi`}
                 value={q.type}
                 onChange={(e) => updateQuestion(q.key, { type: e.target.value as QuestionType })}
-                className="w-40"
+                className="w-full sm:w-40"
               >
                 {QUESTION_TYPES.map((type) => (
                   <option key={type} value={type}>
@@ -1045,14 +1055,6 @@ export function ItemForm({
                   </option>
                 ))}
               </Select>
-              <button
-                type="button"
-                aria-label="Poista kysymys"
-                className="text-muted-foreground transition-colors hover:text-destructive"
-                onClick={() => setQuestions((prev) => prev.filter((x) => x.key !== q.key))}
-              >
-                <Trash2 className="size-4" />
-              </button>
             </div>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-2 text-sm">

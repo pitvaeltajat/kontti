@@ -38,7 +38,7 @@ function withPerPage(href: string, name: string, value: number): string {
 }
 
 const itemClassName =
-  'inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-sm font-medium';
+  'tap-target inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-sm font-medium';
 
 export function Pagination({
   page,

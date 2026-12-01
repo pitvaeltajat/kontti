@@ -464,11 +464,11 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                       </>
                     )}
                     <div className="mt-2 flex items-center gap-3">
-                      <div className="flex h-8 items-center rounded-md border border-input bg-background">
+                      <div className="flex h-11 items-center rounded-md border border-input bg-background sm:h-8">
                         <button
                           type="button"
                           aria-label="Vähennä"
-                          className="tap-target flex h-full w-8 items-center justify-center text-muted-foreground hover:text-foreground"
+                          className="tap-target flex h-full w-11 items-center justify-center text-muted-foreground hover:text-foreground sm:w-8"
                           onClick={() =>
                             cartStore.setQuantity(
                               cartItem.id,
@@ -489,7 +489,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                             !item?.isEvent && stock !== null ? stockHintId : undefined
                           }
                           disabled={atStock}
-                          className="tap-target flex h-full w-8 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground"
+                          className="tap-target flex h-full w-11 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground sm:w-8"
                           onClick={() =>
                             cartStore.setQuantity(
                               cartItem.id,

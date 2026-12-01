@@ -125,7 +125,10 @@ function ToastViewport({
   const assertive = toasts.filter((toast) => toast.variant === 'error');
 
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[min(92vw,22rem)] flex-col gap-2 max-sm:inset-x-3 max-sm:bottom-3 max-sm:w-auto">
+    <div
+      data-toast-viewport
+      className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[min(92vw,22rem)] flex-col gap-2 max-sm:inset-x-3 max-sm:bottom-3 max-sm:w-auto"
+    >
       <div role="status" aria-live="polite" className="flex flex-col gap-2">
         {polite.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />

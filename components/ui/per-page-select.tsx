@@ -24,7 +24,7 @@ export function PerPageSelect({ value, options, name, hrefs, label }: PerPageSel
           const href = hrefs[Number(event.target.value)];
           if (href) router.push(href);
         }}
-        className="h-8 w-auto"
+        className="tap-target h-8 w-auto"
         aria-label={label}
       >
         {options.map((option) => (

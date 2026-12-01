@@ -9,7 +9,7 @@ export function CartButton() {
   return (
     <Link
       href="/cart"
-      className="relative inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-header-foreground/10 px-3 text-sm font-medium text-header-foreground transition-colors hover:bg-header-foreground/20"
+      className="relative inline-flex h-11 shrink-0 items-center gap-2 rounded-md bg-header-foreground/10 px-3 text-sm font-medium text-header-foreground transition-colors hover:bg-header-foreground/20 sm:h-9"
       aria-label={`Ostoskori${count > 0 ? `, ${count} tuotetta` : ''}`}
     >
       <ShoppingCart className="size-4" />

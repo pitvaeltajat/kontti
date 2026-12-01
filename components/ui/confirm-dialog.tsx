@@ -74,7 +74,7 @@ export function ConfirmDialog({
         if (event.target === dialogRef.current) requestClose();
       }}
       onClose={() => onOpenChange(false)}
-      className="fixed inset-0 m-auto w-[min(92vw,28rem)] rounded-lg border bg-card p-5 text-card-foreground shadow-lg backdrop:bg-black/40"
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[min(92vw,28rem)] overflow-y-auto rounded-lg border bg-card p-5 text-card-foreground shadow-lg backdrop:bg-black/40"
     >
       <h2 id={titleId} className="text-lg font-bold">
         {title}

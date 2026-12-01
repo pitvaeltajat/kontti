@@ -3,87 +3,28 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/cn';
-
-type AdminLink = { href: string; label: string };
+import { adminNavSections, isAdminNavActive } from '@/components/admin/admin-nav-sections';
 
 export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
   const pathname = usePathname();
-  const sections: { label: string; links: AdminLink[] }[] = [
-    {
-      label: 'Yleiskatsaus',
-      links: [{ href: '/admin', label: 'Yleiskatsaus' }],
-    },
-    {
-      label: 'Sisältö',
-      links: [
-        { href: '/admin/events', label: 'Tapahtumat' },
-        ...(superadmin
-          ? [
-              { href: '/admin/items', label: 'Tuotteet' },
-              { href: '/admin/categories', label: 'Kategoriat' },
-            ]
-          : []),
-      ],
-    },
-    ...(superadmin
-      ? [
-          {
-            label: 'Kauppa',
-            links: [
-              { href: '/admin/orders', label: 'Tilaukset' },
-              { href: '/admin/discounts', label: 'Alennuskoodit' },
-              { href: '/admin/payouts', label: 'Tilitykset' },
-              { href: '/admin/reports', label: 'Raportit' },
-            ],
-          },
-          {
-            label: 'Kammi',
-            links: [
-              { href: '/admin/kammi', label: 'Varaukset' },
-              { href: '/admin/kammi/settings', label: 'Asetukset' },
-            ],
-          },
-          {
-            label: 'Ylläpito',
-            links: [
-              { href: '/admin/accounting-classes', label: 'Kirjanpitoluokat' },
-              { href: '/admin/settings', label: 'Etusivun banneri' },
-              { href: '/admin/settings/laskutus', label: 'Laskutus' },
-              { href: '/admin/users', label: 'Käyttäjät' },
-              { href: '/admin/audit', label: 'Loki' },
-            ],
-          },
-        ]
-      : []),
-  ];
-
-  const isActive = (href: string) =>
-    href === '/admin'
-      ? pathname === '/admin'
-      : href === '/admin/kammi'
-        ? pathname === href ||
-          (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/settings`))
-        : href === '/admin/settings'
-          ? pathname === href ||
-            (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/laskutus`))
-          : pathname.startsWith(href);
+  const sections = adminNavSections(superadmin);
 
   return (
-    <nav className="flex gap-4 overflow-x-auto pb-1 md:block md:overflow-visible md:pb-0">
+    <nav className="block">
       {sections.map((section, sectionIndex) => (
-        <div key={`${section.label}-${sectionIndex}`} className="shrink-0 md:mb-4 last:mb-0">
-          <h2 className="mb-1 hidden px-3 text-[0.68rem] font-bold uppercase tracking-[0.14em] text-muted-foreground md:block">
+        <div key={`${section.label}-${sectionIndex}`} className="mb-4 last:mb-0">
+          <h2 className="mb-1 px-3 text-[0.68rem] font-bold uppercase tracking-[0.14em] text-muted-foreground">
             {section.label}
           </h2>
-          <div className="flex gap-1 md:flex-col md:gap-0.5">
+          <div className="flex flex-col gap-0.5">
             {section.links.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
-                aria-current={isActive(link.href) ? 'page' : undefined}
+                aria-current={isAdminNavActive(link.href, pathname) ? 'page' : undefined}
                 className={cn(
-                  'shrink-0 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                  isActive(link.href)
+                  'rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                  isAdminNavActive(link.href, pathname)
                     ? 'bg-primary text-primary-foreground'
                     : 'text-foreground/70 hover:bg-muted hover:text-foreground',
                 )}

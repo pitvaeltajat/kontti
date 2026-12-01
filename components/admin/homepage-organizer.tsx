@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
-import { ArrowRight, GripVertical, Plus } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, GripVertical, Plus } from 'lucide-react';
 import { reorderHomepageItems } from '@/lib/actions/admin';
 import { ItemCard, type ItemCardData } from '@/components/item-card';
 import { ButtonLink } from '@/components/ui/button-link';
@@ -98,6 +98,34 @@ export function HomepageOrganizer({
     setDragged(null);
   }
 
+  function moveItem(item: OrganizerItem, direction: -1 | 1, inFeatured: boolean) {
+    if (!canDrag(item)) return;
+    if (inFeatured) {
+      const index = featured.findIndex((candidate) => candidate.id === item.id);
+      const target = index + direction;
+      if (index < 0 || target < 0 || target >= featured.length) return;
+      const nextFeatured = [...featured];
+      [nextFeatured[index], nextFeatured[target]] = [nextFeatured[target], nextFeatured[index]];
+      setFeatured(nextFeatured);
+      const sourceCategory = groups.find((category) => category.id === item.categoryId);
+      if (sourceCategory) save(sourceCategory.id, sourceCategory.items, nextFeatured);
+      return;
+    }
+    const category = groups.find((candidate) => candidate.id === item.categoryId);
+    if (!category) return;
+    const index = category.items.findIndex((candidate) => candidate.id === item.id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= category.items.length) return;
+    const nextItems = [...category.items];
+    [nextItems[index], nextItems[target]] = [nextItems[target], nextItems[index]];
+    setGroups(
+      groups.map((candidate) =>
+        candidate.id === category.id ? { ...candidate, items: nextItems } : candidate,
+      ),
+    );
+    save(category.id, nextItems, featured);
+  }
+
   function renderItem(
     item: OrganizerItem,
     onDrop: () => void,
@@ -105,6 +133,12 @@ export function HomepageOrganizer({
     listOnMobile = false,
   ) {
     const draggable = canDrag(item);
+    const list = featuredCard
+      ? featured
+      : (groups.find((category) => category.id === item.categoryId)?.items ?? []);
+    const index = list.findIndex((candidate) => candidate.id === item.id);
+    const canMoveUp = draggable && index > 0;
+    const canMoveDown = draggable && index >= 0 && index < list.length - 1;
     return (
       <div
         key={item.id}
@@ -129,7 +163,7 @@ export function HomepageOrganizer({
         {draggable && (
           <div
             className={cn(
-              'pointer-events-none absolute top-2 z-10 rounded bg-card/90 p-1 text-muted-foreground shadow-sm',
+              'pointer-only pointer-events-none absolute top-2 z-10 rounded bg-card/90 p-1 text-muted-foreground shadow-sm',
               listOnMobile ? 'left-2 sm:left-auto sm:right-2' : 'right-2',
             )}
           >
@@ -137,6 +171,28 @@ export function HomepageOrganizer({
           </div>
         )}
         <ItemCard item={item} featured={featuredCard} listOnMobile={listOnMobile} />
+        {draggable && (
+          <div className="touch-only mt-2 gap-2">
+            <button
+              type="button"
+              aria-label={`Siirrä ${item.name} ylös`}
+              disabled={pending || !canMoveUp}
+              onClick={() => moveItem(item, -1, featuredCard)}
+              className="flex min-h-11 flex-1 items-center justify-center gap-1 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
+              <ArrowUp className="size-4" aria-hidden="true" /> Siirrä ylös
+            </button>
+            <button
+              type="button"
+              aria-label={`Siirrä ${item.name} alas`}
+              disabled={pending || !canMoveDown}
+              onClick={() => moveItem(item, 1, featuredCard)}
+              className="flex min-h-11 flex-1 items-center justify-center gap-1 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
+              <ArrowDown className="size-4" aria-hidden="true" /> Siirrä alas
+            </button>
+          </div>
+        )}
       </div>
     );
   }

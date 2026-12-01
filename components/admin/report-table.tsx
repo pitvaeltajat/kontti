@@ -37,10 +37,12 @@ export function ReportTable({
   title,
   rows,
   caption = title,
+  minWidth,
 }: {
   title: string;
   rows: ReportRow[];
   caption?: string;
+  minWidth?: number;
 }) {
   return (
     <div>
@@ -51,6 +53,7 @@ export function ReportTable({
         rows={rows}
         getRowKey={(row) => row.key}
         defaultSort={{ key: 'revenueCents', direction: 'desc' }}
+        minWidth={minWidth}
       />
     </div>
   );

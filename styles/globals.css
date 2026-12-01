@@ -384,6 +384,24 @@
   }
 }
 
+.touch-only {
+  display: none;
+}
+
+.pointer-only {
+  display: flex;
+}
+
+@media (pointer: coarse) {
+  .touch-only {
+    display: flex;
+  }
+
+  .pointer-only {
+    display: none;
+  }
+}
+
 .react-datepicker-wrapper {
   display: block;
 }
