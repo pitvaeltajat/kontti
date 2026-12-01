@@ -2,10 +2,12 @@ import type { Metadata } from 'next';
 import { ChartColumn, SearchX } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { periodWindow, refundForOrder } from '@/lib/dashboard';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { ButtonLink } from '@/components/ui/button-link';
 import { EmptyState } from '@/components/ui/empty-state';
 import { FilterBar } from '@/components/ui/filter-bar';
+import { KpiTile } from '@/components/ui/kpi-tile';
 import { ReportTable, type ReportRow } from '@/components/admin/report-table';
 
 export const metadata: Metadata = { title: 'Myyntiraportti' };
@@ -28,24 +30,6 @@ function first(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function periodWindow(period: Period): { gte?: Date; lt?: Date } {
-  const now = new Date();
-  switch (period) {
-    case 'month':
-      return { gte: new Date(now.getFullYear(), now.getMonth(), 1) };
-    case 'year':
-      return { gte: new Date(now.getFullYear(), 0, 1) };
-    case 'prev-year':
-      return {
-        gte: new Date(now.getFullYear() - 1, 0, 1),
-        lt: new Date(now.getFullYear(), 0, 1),
-      };
-    case 'all':
-    default:
-      return {};
-  }
-}
-
 export default async function AdminReportsPage({
   searchParams,
 }: {
@@ -56,25 +40,50 @@ export default async function AdminReportsPage({
   const periodParam = first(params.period);
   const period: Period = PERIODS.includes(periodParam as Period)
     ? (periodParam as Period)
-    : 'all';
+    : 'month';
   const window = periodWindow(period);
 
-  const lines = await prisma.orderLine.findMany({
-    where: {
-      order: {
+  const [lines, refundOrders] = await Promise.all([
+    prisma.orderLine.findMany({
+      where: {
+        order: {
+          status: { in: ['PAID', 'COMPLETED'] },
+          ...(window.gte || window.lt ? { createdAt: window } : {}),
+        },
+      },
+      select: {
+        orderId: true,
+        itemId: true,
+        name: true,
+        priceCents: true,
+        quantity: true,
+        item: { select: { category: { select: { name: true } } } },
+      },
+    }),
+    prisma.order.findMany({
+      where: {
+        // Refunds must share the gross scope: a fully refunded order is
+        // CANCELLED, so without this it would subtract from a gross that never
+        // counted it. Only participant-level refunds on still-paid orders count.
         status: { in: ['PAID', 'COMPLETED'] },
         ...(window.gte || window.lt ? { createdAt: window } : {}),
+        OR: [
+          { refundedAt: { not: null } },
+          { lines: { some: { participants: { some: { refundedAt: { not: null } } } } } },
+        ],
       },
-    },
-    select: {
-      orderId: true,
-      itemId: true,
-      name: true,
-      priceCents: true,
-      quantity: true,
-      item: { select: { category: { select: { name: true } } } },
-    },
-  });
+      select: {
+        totalCents: true,
+        refundedAt: true,
+        lines: {
+          select: {
+            priceCents: true,
+            participants: { where: { refundedAt: { not: null } }, select: { refundedAt: true } },
+          },
+        },
+      },
+    }),
+  ]);
 
   // Aggregate in JS: line revenue is priceCents × quantity, which the DB cannot
   // sum directly. The data volume (a troop store) makes this trivial.
@@ -102,6 +111,8 @@ export default async function AdminReportsPage({
     byCategory.set(categoryName, cat);
   }
 
+  const refundsCents = refundOrders.reduce((sum, order) => sum + refundForOrder(order), 0);
+
   const itemRows: ReportRow[] = [...byItem.values()]
     .sort((a, b) => b.revenueCents - a.revenueCents)
     .map((item) => ({
@@ -119,7 +130,7 @@ export default async function AdminReportsPage({
     }))
     .sort((a, b) => b.revenueCents - a.revenueCents);
 
-  const hasFilter = period !== 'all';
+  const hasFilter = period !== 'month';
   const empty = hasFilter ? (
     <EmptyState
       variant="filtered"
@@ -149,10 +160,10 @@ export default async function AdminReportsPage({
       <FilterBar
         chips={{
           name: 'period',
-          value: period === 'all' ? '' : period,
+          value: period === 'month' ? '' : period,
           options: PERIODS.map((value) => ({
             label: PERIOD_LABEL[value],
-            value: value === 'all' ? '' : value,
+            value: value === 'month' ? '' : value,
           })),
           hrefFor: (value) => (value ? `/admin/reports?period=${value}` : '/admin/reports'),
         }}
@@ -162,10 +173,15 @@ export default async function AdminReportsPage({
       />
 
       {/* Summary tiles */}
-      <div className="mb-8 grid gap-4 sm:grid-cols-3">
-        <SummaryTile label="Myynti yhteensä" value={formatCents(revenueCents)} />
-        <SummaryTile label="Tilauksia" value={String(orderIds.size)} />
-        <SummaryTile label="Myytyjä tuotteita" value={`${unitsSold} kpl`} />
+      <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <KpiTile label="Myynti yhteensä" value={formatCents(revenueCents)} />
+        <KpiTile
+          label="Palautukset"
+          value={refundsCents > 0 ? `−${formatCents(refundsCents)}` : formatCents(refundsCents)}
+        />
+        <KpiTile label="Nettomyynti" value={formatCents(revenueCents - refundsCents)} />
+        <KpiTile label="Tilauksia" value={String(orderIds.size)} />
+        <KpiTile label="Myytyjä tuotteita" value={`${unitsSold} kpl`} />
       </div>
 
       {lines.length === 0 ? (
@@ -184,15 +200,6 @@ export default async function AdminReportsPage({
           />
         </div>
       )}
-    </div>
-  );
-}
-
-function SummaryTile({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border bg-card p-4 shadow-sm">
-      <p className="text-sm text-muted-foreground">{label}</p>
-      <p className="mt-1 text-2xl font-bold">{value}</p>
     </div>
   );
 }

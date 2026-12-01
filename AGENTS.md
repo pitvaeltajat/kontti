@@ -3,6 +3,8 @@
 See `CLAUDE.md` for the full conventions. The short version:
 
 - **UI in Finnish, code in English.**
+- **URL slugs are in English** (e.g. `/admin/orders`), even though UI copy is
+  Finnish.
 - Run `pnpm type-check`, `pnpm lint` and `pnpm test` before finishing; build
   with `pnpm build` when touching pages/routes.
 - Money is integer cents; format with `lib/money.ts`.

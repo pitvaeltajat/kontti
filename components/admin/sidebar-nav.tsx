@@ -10,6 +10,10 @@ export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
   const pathname = usePathname();
   const sections: { label: string; links: AdminLink[] }[] = [
     {
+      label: 'Yleiskatsaus',
+      links: [{ href: '/admin', label: 'Yleiskatsaus' }],
+    },
+    {
       label: 'Sisältö',
       links: [
         { href: '/admin/events', label: 'Tapahtumat' },
@@ -26,7 +30,7 @@ export function AdminSidebarNav({ superadmin }: { superadmin: boolean }) {
           {
             label: 'Kauppa',
             links: [
-              { href: '/admin', label: 'Tilaukset' },
+              { href: '/admin/orders', label: 'Tilaukset' },
               { href: '/admin/discounts', label: 'Alennuskoodit' },
               { href: '/admin/payouts', label: 'Tilitykset' },
               { href: '/admin/reports', label: 'Raportit' },

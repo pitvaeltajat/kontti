@@ -248,7 +248,7 @@ export function entityHref(
 
   switch (entityType) {
     case 'order':
-      return '/admin';
+      return '/admin/orders';
     case 'event':
       return `/admin/events/${entityId}`;
     case 'item':

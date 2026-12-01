@@ -4,6 +4,7 @@ import { Package, Plus, SearchX } from 'lucide-react';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { cn } from '@/lib/cn';
 import { hideItem, restoreItem } from '@/lib/actions/admin';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { ButtonLink } from '@/components/ui/button-link';
@@ -37,6 +38,8 @@ export default async function AdminItemsPage({
   const q = first(params.q)?.trim() ?? '';
   const statusParam = first(params.status);
   const status = statusParam === 'active' || statusParam === 'hidden' ? statusParam : undefined;
+  const stockParam = first(params.stock);
+  const lowStock = stockParam === 'low';
   const sortParam = first(params.sort);
   const sortKey = SORT_KEYS.includes(sortParam as SortKey) ? (sortParam as SortKey) : undefined;
   const dir: 'asc' | 'desc' = first(params.dir) === 'desc' ? 'desc' : 'asc';
@@ -48,6 +51,7 @@ export default async function AdminItemsPage({
   const conditions: Prisma.ItemWhereInput[] = [{ isEvent: false }];
   if (status === 'active') conditions.push({ active: true });
   if (status === 'hidden') conditions.push({ active: false });
+  if (lowStock) conditions.push({ active: true, stock: { lte: 5 } });
   if (q) {
     conditions.push({
       OR: [
@@ -90,12 +94,13 @@ export default async function AdminItemsPage({
     },
   });
 
-  const hasFilters = Boolean(q || status);
+  const hasFilters = Boolean(q || status || lowStock);
 
   function hrefWith(overrides: Record<string, string | undefined>): string {
     const merged: Record<string, string | undefined> = {
       q: q || undefined,
       status,
+      stock: lowStock ? 'low' : undefined,
       sort: sortKey,
       dir: sortKey ? dir : undefined,
       perPage: perPage !== DEFAULT_PER_PAGE ? String(perPage) : undefined,
@@ -238,6 +243,7 @@ export default async function AdminItemsPage({
             sort: sortKey,
             dir: sortKey ? dir : undefined,
             perPage: perPage !== DEFAULT_PER_PAGE ? String(perPage) : undefined,
+            stock: lowStock ? 'low' : undefined,
           },
         }}
         chips={{
@@ -248,11 +254,31 @@ export default async function AdminItemsPage({
             { label: 'Näkyvät', value: 'active' },
             { label: 'Piilotetut', value: 'hidden' },
           ],
-          hrefFor: (value) => hrefWith({ status: value || undefined, page: undefined }),
+          hrefFor: (value) =>
+            hrefWith({ status: value || undefined, stock: undefined, page: undefined }),
         }}
         resultCount={total}
         clearHref="/admin/items"
       />
+
+      <nav aria-label="Varastosuodatin" className="mb-6 flex flex-wrap gap-2">
+        <Link
+          href={hrefWith({
+            stock: lowStock ? undefined : 'low',
+            status: undefined,
+            page: undefined,
+          })}
+          aria-current={lowStock ? 'page' : undefined}
+          className={cn(
+            'inline-flex items-center rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+            lowStock
+              ? 'bg-primary text-primary-foreground'
+              : 'bg-secondary text-secondary-foreground hover:bg-secondary/70',
+          )}
+        >
+          Vähissä olevat (≤5)
+        </Link>
+      </nav>
 
       <DataTable
         caption="Kaupan tuotteet"

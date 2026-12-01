@@ -1102,6 +1102,7 @@ export async function cancelOrder(prev: ActionResult, formData: FormData): Promi
   trySendEmail('order cancellation', () => sendOrderCancellationEmail(id));
 
   revalidatePath('/admin');
+  revalidatePath('/admin/orders');
   return { ok: true };
 }
 
@@ -1161,6 +1162,7 @@ export async function refundOrder(prev: ActionResult, formData: FormData): Promi
   }
 
   revalidatePath('/admin');
+  revalidatePath('/admin/orders');
   return { ok: true };
 }
 
@@ -1196,6 +1198,7 @@ export async function cancelRegistrant(
 
   revalidatePath('/admin/events');
   revalidatePath('/admin');
+  revalidatePath('/admin/orders');
   return { ok: true };
 }
 
@@ -1236,5 +1239,6 @@ export async function refundRegistrant(
 
   revalidatePath('/admin/events');
   revalidatePath('/admin');
+  revalidatePath('/admin/orders');
   return { ok: true };
 }

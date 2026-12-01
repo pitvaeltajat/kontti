@@ -102,6 +102,31 @@ when it is empty; an item is hidden rather than deleted once it exists. Items
 carry 0..n checkout questions (TEXT / NUMBER / RADIO / CHECKBOX), edited in the
 item form and asked in the cart before payment.
 
+## Admin dashboard
+
+`/admin` is a role-aware dashboard (GitHub issue #37): a server component that
+branches on the role from `requireEventAdmin()`. A superadmin sees the full KPI
+dashboard, an event admin an event-focused one; the orders list moved to
+`/admin/orders`.
+
+Superadmin KPIs: net revenue (gross − refunds over a period — Kuluva kuukausi /
+Kuluva vuosi / Kaikki), open orders (`RECEIVED`), unpaid invoices (`RECEIVED`
+with an issued invoice, overdue highlighted), upcoming events, low stock
+(`stock ≤ 5`), plus recent activity from the audit log. Event-admin KPIs:
+upcoming events, registrations (last 7 days), total registrations, plus recent
+registrations.
+
+`lib/dashboard.ts` holds the pure helpers (`periodWindow`, `refundForOrder`,
+`participantCount`); `lib/dashboard-data.ts` the server loaders
+(`loadSuperadminDashboard`, `loadEventAdminDashboard`). The role branch means the
+superadmin queries never run for an event admin. Both dashboards share
+`components/ui/kpi-tile.tsx`, also used by `/admin/reports`, which gained a
+**Palautukset** line and a net total.
+
+Refund rule: a fully-refunded order is `CANCELLED` and excluded from both gross
+and refunds (net contribution 0); only participant-level refunds on still-paid
+orders are subtracted.
+
 ## Checkout questions
 
 A question row exists per item (`ItemQuestion`). At checkout the cart page

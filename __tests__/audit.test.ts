@@ -219,7 +219,7 @@ describe('formatAuditValue', () => {
 
 describe('entityHref', () => {
   it('links entities that have an admin page', () => {
-    expect(entityHref('order', 'order1', 'order.refund')).toBe('/admin');
+    expect(entityHref('order', 'order1', 'order.refund')).toBe('/admin/orders');
     expect(entityHref('item', 'item1', 'item.update')).toBe('/admin/items/item1');
     expect(entityHref('event', 'event1', 'event.update')).toBe('/admin/events/event1');
     expect(entityHref('kammi_booking', 'booking1', 'kammi.booking_confirmed')).toBe(

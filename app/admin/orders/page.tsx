@@ -123,7 +123,7 @@ export default async function AdminOrdersPage({
       if (value) search.set(key, value);
     }
     const qs = search.toString();
-    return qs ? `/admin?${qs}` : '/admin';
+    return qs ? `/admin/orders?${qs}` : '/admin/orders';
   }
 
   const empty = hasFilters ? (
@@ -133,7 +133,7 @@ export default async function AdminOrdersPage({
       title="Ei tuloksia"
       description="Kokeile toista hakusanaa tai tyhjennä suodattimet."
       action={
-        <ButtonLink href="/admin" variant="outline">
+        <ButtonLink href="/admin/orders" variant="outline">
           Tyhjennä suodattimet
         </ButtonLink>
       }
@@ -175,7 +175,7 @@ export default async function AdminOrdersPage({
           hrefFor: (value) => hrefWith({ status: value || undefined, page: undefined }),
         }}
         resultCount={total}
-        clearHref="/admin"
+        clearHref="/admin/orders"
       />
 
       {orders.length === 0 ? (

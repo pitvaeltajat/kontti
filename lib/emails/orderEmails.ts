@@ -103,7 +103,7 @@ export function renderNewOrderAdminEmail(data: OrderEmailData): EmailContent {
     <h1>Uusi tilaus ${orderNumber(data.id)}</h1>
     <p>${escapeHtml(buyer)}</p>
     ${renderLinesTable(data)}
-    ${renderButton(`${publicUrl()}/admin`, 'Avaa hallinta')}
+    ${renderButton(`${publicUrl()}/admin/orders`, 'Avaa hallinta')}
   `);
   return { subject: `Uusi tilaus ${orderNumber(data.id)}`, html };
 }
