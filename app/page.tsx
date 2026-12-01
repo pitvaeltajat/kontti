@@ -1,17 +1,17 @@
+import { Pencil } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
-import { getUserRole, isEventAdmin, isSuperAdmin } from '@/lib/admin';
+import { getUserRole, isEventAdmin } from '@/lib/admin';
 import { getSession } from '@/lib/session';
 import { ItemCard } from '@/components/item-card';
 import { SiteBanner } from '@/components/site-banner';
-import { listedItemWhere, lowestVariantPrice } from '@/lib/catalog';
+import { ButtonLink } from '@/components/ui/button-link';
+import { groupCatalog, listedItemWhere, lowestVariantPrice } from '@/lib/catalog';
 import { getSiteSettings } from '@/lib/siteSettings';
-import { HomepageOrganizer } from '@/components/admin/homepage-organizer';
 
 export default async function HomePage() {
   const session = await getSession();
   const role = await getUserRole(session?.user?.email ?? null);
   const eventAdmin = isEventAdmin(role);
-  const canReorderProducts = isSuperAdmin(role);
   const listed = listedItemWhere();
   const [categories, items, settings] = await Promise.all([
     prisma.category.findMany({
@@ -45,65 +45,56 @@ export default async function HomePage() {
     priceCents: lowestVariantPrice(item.variants),
   }));
 
-  const grouped = categories
-    .map((category) => ({
-      ...category,
-      items: catalogItems.filter((item) => item.categoryId === category.id),
-    }))
-    .sort((a, b) => {
-      const aEvent = a.items.some((item) => item.isEvent);
-      const bEvent = b.items.some((item) => item.isEvent);
-      if (aEvent && !bEvent) return -1;
-      if (!aEvent && bEvent) return 1;
-      return 0;
-    });
-  const visibleCategories = grouped.filter((category) => category.items.length > 0);
+  const visibleCategories = groupCatalog(categories, catalogItems).filter(
+    (category) => category.items.length > 0,
+  );
 
   return (
     <div>
       <SiteBanner imageUrl={settings?.bannerImageUrl} imagePosition={settings?.bannerPosition} />
 
       <div className="container">
-        {eventAdmin ? (
-          <HomepageOrganizer categories={grouped} canReorderProducts={canReorderProducts} />
-        ) : (
-          <>
-            {catalogItems.some((item) => item.featured) && (
-              <section className="border-t py-8">
-                <h2 className="mb-4 text-xl font-bold">Nostot</h2>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  {catalogItems
-                    .filter((item) => item.featured)
-                    .sort((a, b) => a.featuredOrder - b.featuredOrder)
-                    .map((item) => (
-                      <ItemCard key={item.id} item={item} featured />
-                    ))}
-                </div>
-              </section>
-            )}
-            <section className="space-y-10 pb-8">
-              {visibleCategories.map((category) => {
-                const isEventCategory = category.items.some((item) => item.isEvent);
-                return (
-                  <div key={category.id}>
-                    <h2 className="mb-4 text-xl font-bold">{category.name}</h2>
-                    <div
-                      className={
-                        isEventCategory
-                          ? 'grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4'
-                          : 'grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4'
-                      }
-                    >
-                      {category.items.map((item) => (
-                        <ItemCard key={item.id} item={item} listOnMobile={isEventCategory} />
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
-          </>
+        {eventAdmin && (
+          <div className="flex justify-end pt-4">
+            <ButtonLink href="/admin/storefront" variant="outline" size="sm">
+              <Pencil /> Muokkaa etusivua
+            </ButtonLink>
+          </div>
         )}
+        {catalogItems.some((item) => item.featured) && (
+          <section className="border-t py-8">
+            <h2 className="mb-4 text-xl font-bold">Nostot</h2>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {catalogItems
+                .filter((item) => item.featured)
+                .sort((a, b) => a.featuredOrder - b.featuredOrder)
+                .map((item) => (
+                  <ItemCard key={item.id} item={item} featured />
+                ))}
+            </div>
+          </section>
+        )}
+        <section className="space-y-10 pb-8">
+          {visibleCategories.map((category) => {
+            const isEventCategory = category.items.some((item) => item.isEvent);
+            return (
+              <div key={category.id}>
+                <h2 className="mb-4 text-xl font-bold">{category.name}</h2>
+                <div
+                  className={
+                    isEventCategory
+                      ? 'grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4'
+                      : 'grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4'
+                  }
+                >
+                  {category.items.map((item) => (
+                    <ItemCard key={item.id} item={item} listOnMobile={isEventCategory} />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </section>
       </div>
     </div>
   );

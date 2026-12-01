@@ -651,9 +651,9 @@ export async function setEventHidden(formData: FormData): Promise<void> {
 }
 
 /** Persist the visual order of one homepage category after an admin drag. */
-export async function reorderHomepageItems(formData: FormData): Promise<void> {
+export async function reorderHomepageItems(formData: FormData): Promise<boolean> {
   const role = await currentRole();
-  if (!isEventAdmin(role)) return;
+  if (!isEventAdmin(role)) return false;
 
   const categoryId = ((formData.get('categoryId') as string) ?? '').trim();
   let ids: unknown;
@@ -662,7 +662,7 @@ export async function reorderHomepageItems(formData: FormData): Promise<void> {
     ids = JSON.parse((formData.get('itemIds') as string) ?? '[]');
     featuredIds = JSON.parse((formData.get('featuredItemIds') as string) ?? '[]');
   } catch {
-    return;
+    return false;
   }
   if (
     !categoryId ||
@@ -671,33 +671,33 @@ export async function reorderHomepageItems(formData: FormData): Promise<void> {
     !Array.isArray(featuredIds) ||
     featuredIds.some((id) => typeof id !== 'string')
   ) {
-    return;
+    return false;
   }
   const itemIds = ids as string[];
   const featuredItemIds = featuredIds as string[];
-  if (new Set(itemIds).size !== itemIds.length) return;
-  if (new Set(featuredItemIds).size !== featuredItemIds.length) return;
+  if (new Set(itemIds).size !== itemIds.length) return false;
+  if (new Set(featuredItemIds).size !== featuredItemIds.length) return false;
 
   const items = await prisma.item.findMany({
     where: { id: { in: [...new Set([...itemIds, ...featuredItemIds])] } },
     select: { id: true, isEvent: true, featured: true },
   });
-  if (items.length !== new Set([...itemIds, ...featuredItemIds]).size) return;
+  if (items.length !== new Set([...itemIds, ...featuredItemIds]).size) return false;
   if (
     role !== 'SUPERADMIN' &&
     items.some((item) => !item.isEvent && (!item.featured || !featuredItemIds.includes(item.id)))
   ) {
-    return;
+    return false;
   }
 
   const categoryItems = await prisma.item.findMany({
     where: { id: { in: itemIds }, categoryId },
     select: { id: true },
   });
-  if (categoryItems.length !== itemIds.length) return;
+  if (categoryItems.length !== itemIds.length) return false;
 
   const actor = await currentActor();
-  if (!actor) return;
+  if (!actor) return false;
   await prisma.$transaction(async (tx) => {
     for (const [index, itemId] of itemIds.entries()) {
       await tx.item.update({ where: { id: itemId }, data: { sortOrder: index } });
@@ -725,8 +725,10 @@ export async function reorderHomepageItems(formData: FormData): Promise<void> {
     );
   });
   revalidatePath('/');
+  revalidatePath('/admin/storefront');
   revalidatePath('/admin/items');
   revalidatePath('/admin/events');
+  return true;
 }
 
 // --- Categories -----------------------------------------------------------

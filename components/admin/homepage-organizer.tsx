@@ -6,6 +6,7 @@ import { ArrowDown, ArrowRight, ArrowUp, GripVertical, Plus } from 'lucide-react
 import { reorderHomepageItems } from '@/lib/actions/admin';
 import { ItemCard, type ItemCardData } from '@/components/item-card';
 import { ButtonLink } from '@/components/ui/button-link';
+import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 
 type OrganizerItem = ItemCardData & {
@@ -37,6 +38,7 @@ export function HomepageOrganizer({
   const [dragged, setDragged] = useState<OrganizerItem | null>(null);
   const [draggedFrom, setDraggedFrom] = useState<'featured' | 'category' | null>(null);
   const [pending, startTransition] = useTransition();
+  const { success, error } = useToast();
   const eventCategoryId =
     categories.find((category) => category.items.some((item) => item.isEvent))?.id ??
     categories.find((category) => category.slug === 'tapahtumat')?.id;
@@ -50,7 +52,11 @@ export function HomepageOrganizer({
     formData.set('categoryId', categoryId);
     formData.set('itemIds', JSON.stringify(items.map((item) => item.id)));
     formData.set('featuredItemIds', JSON.stringify(nextFeatured.map((item) => item.id)));
-    startTransition(() => void reorderHomepageItems(formData));
+    startTransition(async () => {
+      const ok = await reorderHomepageItems(formData);
+      if (ok) success('Järjestys tallennettu', { id: 'storefront-saved' });
+      else error('Järjestyksen tallennus epäonnistui');
+    });
   }
 
   function dropOnFeatured(targetId?: string) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { listedItemWhere, isEventOver, formatEventDates } from '@/lib/catalog';
+import { groupCatalog, listedItemWhere, isEventOver, formatEventDates } from '@/lib/catalog';
 
 const NOW = new Date('2026-11-06T12:00:00Z');
 
@@ -38,5 +38,68 @@ describe('formatEventDates', () => {
   });
   it('is empty without dates', () => {
     expect(formatEventDates(null, null)).toBe('');
+  });
+});
+
+describe('groupCatalog', () => {
+  const categories = [
+    { id: 'a', name: 'A' },
+    { id: 'b', name: 'B' },
+    { id: 'c', name: 'C' },
+  ];
+
+  it('groups items under their category', () => {
+    const items = [
+      { id: '1', categoryId: 'a' },
+      { id: '2', categoryId: 'b' },
+      { id: '3', categoryId: 'a' },
+    ];
+    const grouped = groupCatalog(categories, items);
+    expect(grouped.map((category) => category.id)).toEqual(['a', 'b', 'c']);
+    expect(grouped[0].items.map((item) => item.id)).toEqual(['1', '3']);
+    expect(grouped[1].items.map((item) => item.id)).toEqual(['2']);
+  });
+
+  it('sorts categories containing an event first, stably otherwise', () => {
+    const items = [
+      { id: '1', categoryId: 'a' },
+      { id: '2', categoryId: 'b', isEvent: true },
+      { id: '3', categoryId: 'c' },
+    ];
+    const grouped = groupCatalog(categories, items);
+    expect(grouped.map((category) => category.id)).toEqual(['b', 'a', 'c']);
+  });
+
+  it('keeps empty categories for callers to filter out', () => {
+    const items = [{ id: '1', categoryId: 'a' }];
+    const grouped = groupCatalog(categories, items);
+    expect(grouped).toHaveLength(3);
+    expect(grouped.find((category) => category.id === 'b')?.items).toEqual([]);
+    expect(grouped.filter((category) => category.items.length > 0).map((c) => c.id)).toEqual(['a']);
+  });
+
+  it('silently drops items whose categoryId matches no category', () => {
+    const items = [
+      { id: '1', categoryId: 'a' },
+      { id: '2', categoryId: 'missing' },
+    ];
+    const grouped = groupCatalog(categories, items);
+    expect(grouped.flatMap((category) => category.items.map((item) => item.id))).toEqual(['1']);
+  });
+
+  it('sorts multiple event categories first, preserving their relative order', () => {
+    const items = [
+      { id: '1', categoryId: 'a', isEvent: true },
+      { id: '2', categoryId: 'b' },
+      { id: '3', categoryId: 'c', isEvent: true },
+    ];
+    const grouped = groupCatalog(categories, items);
+    expect(grouped.map((category) => category.id)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('yields all categories with empty item lists for an empty items array', () => {
+    const grouped = groupCatalog(categories, []);
+    expect(grouped.map((category) => category.id)).toEqual(['a', 'b', 'c']);
+    expect(grouped.every((category) => category.items.length === 0)).toBe(true);
   });
 });

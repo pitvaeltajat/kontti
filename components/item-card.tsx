@@ -56,19 +56,9 @@ export function ItemCard({
           featured ? 'min-w-0 flex-1 p-4 sm:p-5' : list ? 'min-w-0 flex-1 p-3 sm:p-4' : 'p-4'
         }
       >
-        <div
-          className={cn(
-            'flex gap-2',
-            featured || list
-              ? 'items-baseline justify-between'
-              : 'flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between',
-          )}
-        >
+        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2">
           <h3
-            className={cn(
-              'min-w-0 text-sm font-semibold',
-              featured ? 'truncate' : 'line-clamp-2 sm:line-clamp-none sm:truncate',
-            )}
+            className="line-clamp-2 min-w-0 text-sm font-semibold sm:line-clamp-none sm:truncate"
             title={item.name}
           >
             {item.name}

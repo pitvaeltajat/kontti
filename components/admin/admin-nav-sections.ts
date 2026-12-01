@@ -12,6 +12,7 @@ export function adminNavSections(superadmin: boolean): AdminNavSection[] {
       label: 'Sisältö',
       links: [
         { href: '/admin/events', label: 'Tapahtumat' },
+        { href: '/admin/storefront', label: 'Etusivun järjestys' },
         ...(superadmin
           ? [
               { href: '/admin/items', label: 'Tuotteet' },

@@ -25,6 +25,30 @@ export function listedItemWhere(now: Date = new Date()): Prisma.ItemWhereInput {
   };
 }
 
+/**
+ * Group items under their category, keeping the category order except that
+ * categories containing an event sort first. Empty categories are kept here;
+ * callers filter `.filter((category) => category.items.length > 0)` for the
+ * visible set.
+ */
+export function groupCatalog<
+  C extends { id: string },
+  I extends { categoryId: string; isEvent?: boolean },
+>(categories: C[], items: I[]): (C & { items: I[] })[] {
+  return categories
+    .map((category) => ({
+      ...category,
+      items: items.filter((item) => item.categoryId === category.id),
+    }))
+    .sort((a, b) => {
+      const aEvent = a.items.some((item) => item.isEvent);
+      const bEvent = b.items.some((item) => item.isEvent);
+      if (aEvent && !bEvent) return -1;
+      if (!aEvent && bEvent) return 1;
+      return 0;
+    });
+}
+
 /** True once an event ended more than a week ago (auto-hidden from listings). */
 export function isEventOver(endsAt: Date | null | undefined, now: Date = new Date()): boolean {
   return endsAt != null && endsAt.getTime() < now.getTime() - EVENT_GRACE_MS;

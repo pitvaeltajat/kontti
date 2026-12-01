@@ -35,6 +35,7 @@ export type ToastApi = {
 
 type ToastRecord = {
   id: string;
+  nonce: number;
   variant: ToastVariant;
   title: string;
   description?: string;
@@ -72,6 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   // Portals need the DOM, so render the viewport only after hydration.
   const mounted = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
   const counter = useRef(0);
+  const nonce = useRef(0);
 
   const dismiss = useCallback((id: string) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
@@ -82,7 +84,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const duration = options?.duration ?? DEFAULT_DURATION[variant];
     setToasts((current) => {
       const next = current.filter((toast) => toast.id !== id);
-      next.push({ id, variant, title, description: options?.description, duration });
+      next.push({
+        id,
+        nonce: ++nonce.current,
+        variant,
+        title,
+        description: options?.description,
+        duration,
+      });
       return next.slice(-MAX_TOASTS);
     });
     return id;
@@ -131,12 +140,12 @@ function ToastViewport({
     >
       <div role="status" aria-live="polite" className="flex flex-col gap-2">
         {polite.map((toast) => (
-          <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
+          <ToastItem key={`${toast.id}-${toast.nonce}`} toast={toast} onDismiss={onDismiss} />
         ))}
       </div>
       <div role="alert" aria-live="assertive" className="flex flex-col gap-2">
         {assertive.map((toast) => (
-          <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
+          <ToastItem key={`${toast.id}-${toast.nonce}`} toast={toast} onDismiss={onDismiss} />
         ))}
       </div>
     </div>
