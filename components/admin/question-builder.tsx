@@ -671,8 +671,8 @@ export function QuestionBuilder({
 
   return (
     <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="space-y-3">
+        <div className="min-w-0 break-words">
           <h2 className="text-base font-semibold">Ilmoittautumisen kysymykset</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Kysymykset kysytään jokaiselta osallistujalta ilmoittautumisen yhteydessä. Vastaukset
@@ -804,12 +804,12 @@ export function QuestionBuilder({
                     value={section.title}
                     onChange={(event) => updateSection(section.key, { title: event.target.value })}
                     placeholder="Osion otsikko"
-                    className="h-9 min-w-[8rem] flex-1 font-semibold"
+                    className="h-9 min-w-0 flex-1 font-semibold"
                   />
                   <span className="whitespace-nowrap text-xs text-muted-foreground">
                     {sectionQuestions.length} kysymystä
                   </span>
-                  <div className="flex items-center gap-0.5">
+                  <div className="flex flex-wrap items-center gap-0.5">
                     <Button
                       type="button"
                       size="icon"
@@ -870,7 +870,7 @@ export function QuestionBuilder({
                               key={question.key}
                               className="space-y-3 rounded-lg border bg-card p-3 shadow-sm"
                             >
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
                                   {questionIndex + 1}
                                 </span>
@@ -879,7 +879,7 @@ export function QuestionBuilder({
                                     Oletus
                                   </span>
                                 )}
-                                <div className="ml-auto flex items-center gap-0.5">
+                                <div className="ml-auto flex flex-wrap items-center gap-0.5">
                                   <Button
                                     type="button"
                                     size="icon"
@@ -1093,7 +1093,7 @@ export function QuestionBuilder({
 
                               {isChoice && (
                                 <div className="space-y-2 border-t border-dashed pt-3">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                                       Vaihtoehdot
                                     </span>
