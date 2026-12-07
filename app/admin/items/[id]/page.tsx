@@ -3,16 +3,22 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronLeft } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
+import { normalizeOptions, toStoredCondition } from '@/lib/questions';
+import { requireSuperAdmin } from '@/lib/admin-guard';
+import { isSuperAdmin } from '@/lib/admin';
+import { loadQuestionTemplates } from '@/lib/questionTemplates';
 import { ItemForm, type ItemFormValues } from '@/components/admin/item-form';
 
 export const metadata: Metadata = { title: 'Muokkaa tuotetta' };
 
 export default async function EditItemPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [item, categories, accountingClasses] = await Promise.all([
+  const role = await requireSuperAdmin();
+  const [item, categories, accountingClasses, templates] = await Promise.all([
     prisma.item.findUnique({
       where: { id },
       include: {
+        sections: { orderBy: { sortOrder: 'asc' } },
         questions: { orderBy: { sortOrder: 'asc' } },
         variants: { orderBy: { sortOrder: 'asc' } },
       },
@@ -22,6 +28,7 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
     }),
     prisma.accountingClass.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+    loadQuestionTemplates(),
   ]);
   if (!item) notFound();
   if (item.isEvent) notFound();
@@ -49,12 +56,25 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
     paymentMode: 'INSTANT',
     invoiceTermDays: null,
     invoiceDueDate: null,
+    questionsInitialized: item.questionsInitialized,
+    sections: item.sections.map((section) => ({
+      id: section.id,
+      title: section.title,
+      description: section.description,
+      sortOrder: section.sortOrder,
+    })),
     questions: item.questions.map((q) => ({
       id: q.id,
       prompt: q.prompt,
       type: q.type,
       required: q.required,
-      options: q.options as string[],
+      options: normalizeOptions(q.options),
+      helpText: q.helpText,
+      minSelections: q.minSelections,
+      maxSelections: q.maxSelections,
+      showIf: toStoredCondition(q.showIf),
+      sectionId: q.sectionId,
+      defaultKey: q.defaultKey,
     })),
     variants: item.variants.map((variant) => ({
       id: variant.id,
@@ -72,7 +92,13 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
         <ChevronLeft className="size-4" /> Tuotteet
       </Link>
       <h1 className="mb-6 text-2xl font-bold">Muokkaa tuotetta</h1>
-      <ItemForm categories={categories} accountingClasses={accountingClasses} item={formValues} />
+      <ItemForm
+        categories={categories}
+        accountingClasses={accountingClasses}
+        item={formValues}
+        templates={templates}
+        canManageTemplates={isSuperAdmin(role)}
+      />
     </div>
   );
 }

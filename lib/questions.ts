@@ -2,11 +2,34 @@
 //
 //  - validateAndBuildAnswers → buyer answers from the cart against the item's
 //    questions, producing the snapshot stored on the order line.
-//  - parseQuestionDrafts → the JSON the admin item form sends, into rows that
-//    can be written to the database.
+//  - parseQuestionDrafts → the JSON the legacy admin item form sends, into rows
+//    that can be written to the database (deprecated; Phase 3 replaces it).
+//  - parseQuestionSchema / remapTemplatePayload → the sectioned question schema
+//    the Phase 3 admin builder and template library use.
 
-export const QUESTION_TYPES = ['TEXT', 'NUMBER', 'RADIO', 'CHECKBOX'] as const;
+export const QUESTION_TYPES = ['TEXT', 'NUMBER', 'RADIO', 'CHECKBOX', 'DIETARY'] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
+
+export type QuestionOption = { label: string; description?: string };
+
+export type ConditionOp =
+  | 'equals'
+  | 'notEquals'
+  | 'includes'
+  | 'notIncludes'
+  | 'answered'
+  | 'empty';
+
+export const CONDITION_OPS: readonly ConditionOp[] = [
+  'equals',
+  'notEquals',
+  'includes',
+  'notIncludes',
+  'answered',
+  'empty',
+];
+
+export type StoredCondition = { questionId: string; op: ConditionOp; value?: string };
 
 /** The parts of an ItemQuestion the validation needs. */
 export type ItemQuestionLike = {
@@ -14,53 +37,41 @@ export type ItemQuestionLike = {
   prompt: string;
   type: string;
   required: boolean;
-  options: string[];
+  options?: unknown;
+  helpText?: string | null;
+  minSelections?: number | null;
+  maxSelections?: number | null;
+  showIf?: StoredCondition | null;
+  sectionId?: string | null;
+  defaultKey?: string | null;
 };
 
-/**
- * Every event (isEvent) asks for the participant's name at checkout, always
- * required and always first - injected server-side (not a DB row) so it can't
- * be deleted and needs no backfill. The reserved id never collides with a cuid.
- */
-export const PARTICIPANT_NAME_QUESTION: ItemQuestionLike = {
-  id: 'osallistujan-nimi',
-  prompt: 'Osallistujan nimi',
-  type: 'TEXT',
-  required: true,
-  options: [],
+export type QuestionSectionLike = {
+  id: string;
+  title: string;
+  description?: string | null;
+  sortOrder: number;
 };
 
-/** Every event also asks for dietary restrictions and allergies. */
-export const DIETARY_REQUIREMENTS_QUESTION: ItemQuestionLike = {
-  id: 'erityisruokavaliot-ja-allergiat',
-  prompt: 'Erityisruokavaliot ja allergiat',
-  type: 'TEXT',
-  required: false,
-  options: [],
-};
-
-/** Prepends the mandatory participant-name question for events, else unchanged.
- * The cart renders every question once per unit of quantity. */
-export function withEventQuestions<T extends ItemQuestionLike>(
-  isEvent: boolean,
-  questions: T[],
-): (T | ItemQuestionLike)[] {
-  return isEvent
-    ? [PARTICIPANT_NAME_QUESTION, DIETARY_REQUIREMENTS_QUESTION, ...questions]
-    : questions;
-}
-
-export type AnswerValue = string | string[];
+export type DietaryAnswer = { chips: string[]; text: string };
+export type AnswerValue = string | string[] | DietaryAnswer;
 /** Browser input can be a scalar for the original one-answer format, or an
- * array with one answer per unit in the cart. CHECKBOX uses string[] per unit. */
-export type AnswerInput = string | string[] | Array<string | string[]>;
+ * array with one answer per unit in the cart. CHECKBOX uses string[] per unit
+ * and DIETARY a { chips, text } object per unit. */
+export type AnswerInput =
+  | string
+  | string[]
+  | DietaryAnswer
+  | Array<string | string[] | DietaryAnswer>;
 export type AnswersByItem = Record<string, Record<string, AnswerInput>>;
 
 export type AnswerSnapshot = {
   questionId: string;
   prompt: string;
   type: string;
-  answer: string | string[];
+  answer: AnswerValue;
+  defaultKey?: string | null;
+  sectionId?: string | null;
 };
 
 export type ParticipantAnswerRow = {
@@ -68,83 +79,276 @@ export type ParticipantAnswerRow = {
   answers: AnswerSnapshot[];
 };
 
+/**
+ * Every legacy event (isEvent without seeded questions) asks for the
+ * participant's name at checkout, always required and always first - injected
+ * server-side (not a DB row) so it can't be deleted and needs no backfill. The
+ * reserved id never collides with a cuid.
+ */
+export const PARTICIPANT_NAME_QUESTION: ItemQuestionLike = {
+  id: 'osallistujan-nimi',
+  prompt: 'Osallistujan nimi',
+  type: 'TEXT',
+  required: true,
+  options: [],
+  defaultKey: 'participantName',
+};
+
+/** Every legacy event also asks for dietary restrictions and allergies. */
+export const DIETARY_REQUIREMENTS_QUESTION: ItemQuestionLike = {
+  id: 'erityisruokavaliot-ja-allergiat',
+  prompt: 'Erityisruokavaliot ja allergiat',
+  type: 'DIETARY',
+  required: false,
+  options: [],
+  defaultKey: 'dietary',
+};
+
+/** Chips shown beside a DIETARY question's free-text field. */
+export const DIETARY_CHIP_OPTIONS = [
+  'Ei erityisruokavaliota',
+  'Kasvis',
+  'Vegaaninen',
+  'Gluteeniton',
+  'Laktoositon',
+  'Pähkinätön',
+  'Muu',
+] as const;
+
+/**
+ * Prepends the mandatory participant-name and dietary questions for a legacy
+ * event whose questions were never seeded. An event whose questions have been
+ * initialized (seeded or deliberately emptied by an admin) is returned as-is.
+ */
+export function resolveEventQuestions(
+  isEvent: boolean,
+  questionsInitialized: boolean,
+  rows: ItemQuestionLike[],
+): ItemQuestionLike[] {
+  if (isEvent && !questionsInitialized) {
+    return [PARTICIPANT_NAME_QUESTION, DIETARY_REQUIREMENTS_QUESTION, ...rows];
+  }
+  return rows;
+}
+
+/** Accepts legacy `string[]` and `{ label, description? }[]`, trims labels,
+ * drops empties and de-dupes labels. */
+export function normalizeOptions(raw: unknown): QuestionOption[] {
+  if (!Array.isArray(raw)) return [];
+  const options: QuestionOption[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    let label = '';
+    let description: string | undefined;
+    if (typeof entry === 'string') {
+      label = entry.trim();
+    } else if (entry && typeof entry === 'object') {
+      const candidate = entry as { label?: unknown; description?: unknown; desc?: unknown };
+      label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
+      const rawDescription =
+        typeof candidate.description === 'string'
+          ? candidate.description
+          : typeof candidate.desc === 'string'
+            ? candidate.desc
+            : undefined;
+      if (rawDescription !== undefined) {
+        const trimmed = rawDescription.trim();
+        if (trimmed) description = trimmed;
+      }
+    }
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    options.push(description ? { label, description } : { label });
+  }
+  return options;
+}
+
+/** Coerce a Prisma JSON value into a StoredCondition, or null when malformed. */
+export function toStoredCondition(value: unknown): StoredCondition | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const candidate = value as { questionId?: unknown; op?: unknown; value?: unknown };
+  if (typeof candidate.questionId !== 'string' || typeof candidate.op !== 'string') return null;
+  if (!CONDITION_OPS.includes(candidate.op as ConditionOp)) return null;
+  return {
+    questionId: candidate.questionId,
+    op: candidate.op as ConditionOp,
+    value: typeof candidate.value === 'string' ? candidate.value : undefined,
+  };
+}
+
+function isNonEmptyAnswer(answer: AnswerValue | undefined): boolean {
+  if (answer === undefined || answer === null) return false;
+  if (typeof answer === 'string') return answer.trim() !== '';
+  if (Array.isArray(answer)) return answer.length > 0;
+  return answer.chips.length > 0 || answer.text.trim() !== '';
+}
+
+function answerMatchesValue(answer: AnswerValue | undefined, value: string): boolean {
+  if (answer === undefined || answer === null) return value === '';
+  if (typeof answer === 'string') return answer === value;
+  if (Array.isArray(answer)) return answer.includes(value);
+  return answer.chips.includes(value);
+}
+
+function answerIncludesValue(answer: AnswerValue | undefined, value: string): boolean {
+  if (Array.isArray(answer)) return answer.includes(value);
+  if (answer && typeof answer === 'object') return answer.chips.includes(value);
+  return false;
+}
+
+/**
+ * Evaluates a question's `showIf` against one participant's prior answers.
+ * `equals`/`notEquals` compare a scalar or array membership consistently;
+ * `includes`/`notIncludes` operate on string[] or dietary chips; `answered`/
+ * `empty` share one non-empty check. A missing condition is always visible.
+ */
+export function evaluateCondition(
+  condition: StoredCondition | null | undefined,
+  answersForParticipant: Record<string, AnswerValue>,
+): boolean {
+  if (!condition) return true;
+  const answer = answersForParticipant[condition.questionId];
+  const value = condition.value ?? '';
+  switch (condition.op) {
+    case 'answered':
+      return isNonEmptyAnswer(answer);
+    case 'empty':
+      return !isNonEmptyAnswer(answer);
+    case 'equals':
+      return answerMatchesValue(answer, value);
+    case 'notEquals':
+      return !answerMatchesValue(answer, value);
+    case 'includes':
+      return answerIncludesValue(answer, value);
+    case 'notIncludes':
+      return !answerIncludesValue(answer, value);
+    default:
+      return true;
+  }
+}
+
+/** Shared display formatter for a stored answer. */
+export function formatAnswer(answer: AnswerValue): string {
+  if (typeof answer === 'string') return answer;
+  if (Array.isArray(answer)) return answer.join(', ');
+  const chips = answer.chips.join(', ');
+  const text = answer.text.trim();
+  if (chips && text) return `${chips} — ${text}`;
+  return chips || text;
+}
+
 /** Split an event line's snapshot into one row per purchased participant. */
 export function splitParticipantAnswers(
   quantity: number,
   snapshots: AnswerSnapshot[],
 ): ParticipantAnswerRow[] {
   const count = Math.max(1, quantity);
-  const participantSnapshot = snapshots.find(
-    (snapshot) => snapshot.questionId === PARTICIPANT_NAME_QUESTION.id,
-  );
-  const names = participantSnapshot
-    ? Array.isArray(participantSnapshot.answer)
-      ? participantSnapshot.answer
-      : [participantSnapshot.answer]
-    : [];
+  const isNameSnapshot = (snapshot: AnswerSnapshot) =>
+    snapshot.defaultKey === 'participantName' ||
+    snapshot.questionId === PARTICIPANT_NAME_QUESTION.id;
+  const nameSnapshots = snapshots.filter(isNameSnapshot);
+  const otherSnapshots = snapshots.filter((snapshot) => !isNameSnapshot(snapshot));
+
+  const names: string[] = [];
+  const legacyNames = nameSnapshots.find((snapshot) => Array.isArray(snapshot.answer));
+  if (legacyNames && Array.isArray(legacyNames.answer)) {
+    for (let index = 0; index < count; index++) {
+      const value = legacyNames.answer[index];
+      names[index] = typeof value === 'string' ? value : '';
+    }
+  } else {
+    for (const snapshot of nameSnapshots) {
+      const suffix = snapshot.prompt.match(/ (\d+)$/);
+      const index = suffix ? Number(suffix[1]) - 1 : 0;
+      if (index < 0 || index >= count) continue;
+      names[index] = typeof snapshot.answer === 'string' ? snapshot.answer : '';
+    }
+  }
 
   return Array.from({ length: count }, (_, participantIndex) => {
     const suffix = ` ${participantIndex + 1}`;
-    const answers = snapshots
-      .filter((snapshot) => snapshot !== participantSnapshot)
-      .flatMap((snapshot) => {
-        if (count === 1) return [snapshot];
-        if (snapshot.prompt.endsWith(suffix)) {
-          return [{ ...snapshot, prompt: snapshot.prompt.slice(0, -suffix.length) }];
-        }
-        return snapshot.prompt.match(/ \d+$/) ? [] : participantIndex === 0 ? [snapshot] : [];
-      });
+    const answers = otherSnapshots.flatMap((snapshot) => {
+      if (count === 1) return [snapshot];
+      if (snapshot.prompt.endsWith(suffix)) {
+        return [{ ...snapshot, prompt: snapshot.prompt.slice(0, -suffix.length) }];
+      }
+      return snapshot.prompt.match(/ \d+$/) ? [] : participantIndex === 0 ? [snapshot] : [];
+    });
 
     return {
-      name: names[participantIndex] ?? `Osallistuja ${participantIndex + 1}`,
+      name: names[participantIndex] || `Osallistuja ${participantIndex + 1}`,
       answers,
     };
   });
 }
 
 export type BuildSnapshotsResult =
-  { ok: true; snapshotsByItem: Record<string, AnswerSnapshot[]> } | { ok: false; error: string };
+  | { ok: true; snapshotsByItem: Record<string, AnswerSnapshot[]> }
+  | { ok: false; error: string };
 
 function isChoiceType(type: string): type is 'RADIO' | 'CHECKBOX' {
   return type === 'RADIO' || type === 'CHECKBOX';
 }
 
-export type ParticipantResult =
-  { ok: true; snapshot: AnswerSnapshot | null } | { ok: false; error: string };
-
-/**
- * One participant name per unit bought (quantity) for an event line, all
- * required. Returns the snapshot to prepend to the line's answers, or null for
- * a non-event. `raw` is whatever the cart sent for the participant field.
- */
-export function buildParticipantNames(
-  isEvent: boolean,
+function rawForParticipant(
+  raw: AnswerInput | undefined,
+  participantIndex: number,
   quantity: number,
-  raw: unknown,
-): ParticipantResult {
-  if (!isEvent) return { ok: true, snapshot: null };
-  const list = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
-  const names: string[] = [];
-  for (let i = 0; i < quantity; i++) {
-    const name = typeof list[i] === 'string' ? (list[i] as string).trim() : '';
-    if (!name) return { ok: false, error: 'Anna jokaisen osallistujan nimi.' };
-    names.push(name.slice(0, 200));
+  type: string,
+): unknown {
+  if (raw === undefined) return undefined;
+  if (quantity === 1) {
+    if (!Array.isArray(raw)) return raw;
+    // The cart always sends one answer slot per unit, so a single unit arrives
+    // as a one-element array (CHECKBOX as an array of option arrays, DIETARY as
+    // an array of objects). Unwrap it instead of handing the array to the
+    // scalar validation.
+    if (raw.some(Array.isArray)) return raw[0];
+    if (type === 'CHECKBOX') return raw;
+    if (type === 'DIETARY') return raw[0];
+    return typeof raw[0] === 'string' ? raw[0] : '';
   }
-  return {
-    ok: true,
-    snapshot: {
-      questionId: PARTICIPANT_NAME_QUESTION.id,
-      prompt: PARTICIPANT_NAME_QUESTION.prompt,
-      type: 'TEXT',
-      answer: names,
-    },
+  if (!Array.isArray(raw)) return undefined;
+  return raw[participantIndex];
+}
+
+function normalizeDietaryAnswer(raw: unknown): DietaryAnswer {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { chips: [], text: '' };
+  }
+  const candidate = raw as { chips?: unknown; text?: unknown };
+  const chips = Array.isArray(candidate.chips)
+    ? candidate.chips
+        .filter((chip): chip is string => typeof chip === 'string')
+        .map((chip) => chip.trim())
+        .filter(Boolean)
+    : [];
+  const text = typeof candidate.text === 'string' ? candidate.text.trim().slice(0, 500) : '';
+  return { chips: [...new Set(chips)], text };
+}
+
+function buildSnapshot(
+  question: ItemQuestionLike,
+  answer: AnswerValue,
+  participantLabel: string,
+): AnswerSnapshot {
+  const snapshot: AnswerSnapshot = {
+    questionId: question.id,
+    prompt: `${question.prompt}${participantLabel}`,
+    type: question.type,
+    answer,
   };
+  if (question.defaultKey) snapshot.defaultKey = question.defaultKey;
+  if (question.sectionId) snapshot.sectionId = question.sectionId;
+  return snapshot;
 }
 
 /**
  * Validates the buyer's answers for a set of items and builds the per-item
- * answer snapshots. Choice questions always require an answer; TEXT and NUMBER
- * only when `required`. Optional empty answers are dropped from the snapshot.
+ * answer snapshots. Questions are walked in order per participant; a question
+ * hidden by `showIf` is skipped entirely (no validation, no snapshot). `required`
+ * applies to every type, CHECKBOX additionally honours min/max selections, and
+ * optional empty answers are dropped from the snapshot.
  */
 export function validateAndBuildAnswers(
   questionsByItem: Record<string, ItemQuestionLike[]>,
@@ -160,47 +364,110 @@ export function validateAndBuildAnswers(
     const quantity = Math.max(1, quantityByItem[itemId] ?? 1);
 
     for (let participantIndex = 0; participantIndex < quantity; participantIndex++) {
+      const participantLabel = quantity > 1 ? ` ${participantIndex + 1}` : '';
+      const answerMap: Record<string, AnswerValue> = {};
+
       for (const question of questions) {
-        const raw = answerForParticipant(
-          question.type,
+        if (!evaluateCondition(question.showIf, answerMap)) continue;
+
+        const raw = rawForParticipant(
           itemAnswers[question.id],
           participantIndex,
           quantity,
+          question.type,
         );
-        const participantLabel = quantity > 1 ? ` ${participantIndex + 1}` : '';
+        const optionLabels = normalizeOptions(question.options).map((option) => option.label);
 
-        if (isChoiceType(question.type)) {
-          let value: AnswerValue;
-          if (question.type === 'RADIO') {
-            value = Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '');
-          } else {
-            value = Array.isArray(raw)
-              ? raw.map(String)
-              : raw === undefined || raw === ''
-                ? []
-                : [String(raw)];
-          }
-          const values = Array.isArray(value) ? value : [value];
-          if (values.length === 0 || values.some((v) => v === '')) {
-            return {
-              ok: false,
-              error: `Valitse vastaus kysymykseen "${question.prompt}"${participantLabel}.`,
-            };
-          }
-          for (const v of values) {
-            if (!question.options.includes(v)) {
+        if (question.type === 'RADIO') {
+          const value = typeof raw === 'string' ? raw.trim() : '';
+          if (value === '') {
+            if (question.required) {
               return {
                 ok: false,
-                error: `"${v}" ei ole kelvollinen vastaus kysymykseen "${question.prompt}"${participantLabel}.`,
+                error: `Valitse vastaus kysymykseen "${question.prompt}"${participantLabel}.`,
+              };
+            }
+            answerMap[question.id] = '';
+            continue;
+          }
+          if (!optionLabels.includes(value)) {
+            return {
+              ok: false,
+              error: `"${value}" ei ole kelvollinen vastaus kysymykseen "${question.prompt}"${participantLabel}.`,
+            };
+          }
+          answerMap[question.id] = value;
+          snapshots.push(buildSnapshot(question, value, participantLabel));
+          continue;
+        }
+
+        if (question.type === 'CHECKBOX') {
+          const values = Array.isArray(raw)
+            ? raw
+                .filter((entry): entry is string => typeof entry === 'string')
+                .map((entry) => entry.trim())
+                .filter(Boolean)
+            : typeof raw === 'string' && raw.trim() !== ''
+              ? [raw.trim()]
+              : [];
+          const min = question.minSelections ?? 0;
+          const max = question.maxSelections ?? null;
+          if (values.length === 0) {
+            if (min > 0) {
+              return {
+                ok: false,
+                error: `Valitse vähintään ${min} vaihtoehtoa kysymykseen "${question.prompt}"${participantLabel}.`,
+              };
+            }
+            if (question.required) {
+              return {
+                ok: false,
+                error: `Valitse vastaus kysymykseen "${question.prompt}"${participantLabel}.`,
+              };
+            }
+            answerMap[question.id] = [];
+            continue;
+          }
+          if (min > 0 && values.length < min) {
+            return {
+              ok: false,
+              error: `Valitse vähintään ${min} vaihtoehtoa kysymykseen "${question.prompt}"${participantLabel}.`,
+            };
+          }
+          if (max !== null && values.length > max) {
+            return {
+              ok: false,
+              error: `Valitse enintään ${max} vaihtoehtoa kysymykseen "${question.prompt}"${participantLabel}.`,
+            };
+          }
+          for (const value of values) {
+            if (!optionLabels.includes(value)) {
+              return {
+                ok: false,
+                error: `"${value}" ei ole kelvollinen vastaus kysymykseen "${question.prompt}"${participantLabel}.`,
               };
             }
           }
-          snapshots.push({
-            questionId: question.id,
-            prompt: `${question.prompt}${participantLabel}`,
-            type: question.type,
-            answer: question.type === 'RADIO' ? values[0] : values,
-          });
+          answerMap[question.id] = values;
+          snapshots.push(buildSnapshot(question, values, participantLabel));
+          continue;
+        }
+
+        if (question.type === 'DIETARY') {
+          const dietary = normalizeDietaryAnswer(raw);
+          const empty = dietary.chips.length === 0 && dietary.text === '';
+          if (empty) {
+            if (question.required) {
+              return {
+                ok: false,
+                error: `Vastaa kysymykseen "${question.prompt}"${participantLabel}.`,
+              };
+            }
+            answerMap[question.id] = dietary;
+            continue;
+          }
+          answerMap[question.id] = dietary;
+          snapshots.push(buildSnapshot(question, dietary, participantLabel));
           continue;
         }
 
@@ -212,6 +479,7 @@ export function validateAndBuildAnswers(
               error: `Vastaa kysymykseen "${question.prompt}"${participantLabel}.`,
             };
           }
+          answerMap[question.id] = '';
           continue;
         }
         if (question.type === 'NUMBER') {
@@ -223,12 +491,8 @@ export function validateAndBuildAnswers(
             };
           }
         }
-        snapshots.push({
-          questionId: question.id,
-          prompt: `${question.prompt}${participantLabel}`,
-          type: question.type,
-          answer: value,
-        });
+        answerMap[question.id] = value;
+        snapshots.push(buildSnapshot(question, value, participantLabel));
       }
     }
 
@@ -236,30 +500,6 @@ export function validateAndBuildAnswers(
   }
 
   return { ok: true, snapshotsByItem };
-}
-
-function answerForParticipant(
-  type: string,
-  raw: AnswerInput | undefined,
-  participantIndex: number,
-  quantity: number,
-): AnswerValue {
-  if (quantity === 1) {
-    if (raw === undefined) return '';
-    // The cart always sends one answer slot per unit, so a single unit arrives
-    // as a one-element array (CHECKBOX as an array of option arrays). Unwrap it
-    // instead of handing the array to the scalar TEXT/NUMBER validation.
-    if (!Array.isArray(raw)) return raw;
-    if (raw.some(Array.isArray)) return (raw[0] as AnswerValue | undefined) ?? [];
-    if (type === 'CHECKBOX') return raw as string[];
-    return typeof raw[0] === 'string' ? raw[0] : '';
-  }
-
-  if (!Array.isArray(raw)) return '';
-  if (type === 'CHECKBOX') {
-    return Array.isArray(raw[participantIndex]) ? raw[participantIndex] : [];
-  }
-  return typeof raw[participantIndex] === 'string' ? raw[participantIndex] : '';
 }
 
 export type ParsedQuestion = {
@@ -273,9 +513,11 @@ export type ParseDraftsResult =
   { ok: true; questions: ParsedQuestion[] } | { ok: false; error: string };
 
 /**
- * Parses the `questions` JSON field the admin item form posts:
+ * Parses the `questions` JSON field the legacy admin item form posts:
  * [{ prompt, type, required, optionsText }]. optionsText is one option per
  * line and only used by RADIO/CHECKBOX.
+ *
+ * @deprecated Phase 3 replaces this with parseQuestionSchema.
  */
 export function parseQuestionDrafts(rawJson: string): ParseDraftsResult {
   let raw: unknown;
@@ -323,4 +565,417 @@ export function parseQuestionDrafts(rawJson: string): ParseDraftsResult {
     questions.push({ prompt, type: type as QuestionType, required, options });
   }
   return { ok: true, questions };
+}
+
+export type DraftOption = { label: string; description?: string };
+export type DraftCondition = { questionKey: string; op: ConditionOp; value?: string };
+export type DraftQuestion = {
+  key: string;
+  prompt: string;
+  type: QuestionType;
+  required: boolean;
+  helpText?: string;
+  options: DraftOption[];
+  minSelections?: number | null;
+  maxSelections?: number | null;
+  showIf?: DraftCondition | null;
+  sectionKey?: string | null;
+  defaultKey?: string | null;
+};
+export type DraftSection = {
+  key: string;
+  title: string;
+  description?: string;
+  defaultKey?: string | null;
+};
+export type QuestionSchemaDraft = {
+  sections: DraftSection[];
+  questions: DraftQuestion[];
+};
+export type TemplatePayload = QuestionSchemaDraft;
+
+export type ParseSchemaResult =
+  | { ok: true; schema: QuestionSchemaDraft }
+  | { ok: false; error: string };
+
+export type SchemaValidationResult = { ok: true } | { ok: false; problems: string[] };
+
+/**
+ * Validates a sectioned question schema in isolation: unique keys, non-empty
+ * titles/prompts, choice questions with options, sane min/max bounds, section
+ * references that exist, and `showIf` references to an earlier question (which
+ * also rejects cycles). Returns every problem so the admin builder can show a
+ * summary; `parseQuestionSchema` surfaces the first one as its error.
+ */
+export function validateQuestionSchema(schema: QuestionSchemaDraft): SchemaValidationResult {
+  const problems: string[] = [];
+
+  const sectionKeys = new Set<string>();
+  for (const section of schema.sections) {
+    const key = section.key.trim();
+    if (!key) {
+      problems.push('Osiolta puuttuu tunniste.');
+      continue;
+    }
+    if (sectionKeys.has(key)) {
+      problems.push(`Osion tunniste "${key}" on käytössä kahdesti.`);
+      continue;
+    }
+    sectionKeys.add(key);
+    if (!section.title.trim()) problems.push('Osiolla on oltava otsikko.');
+  }
+
+  if (schema.questions.length > 0 && schema.sections.length === 0) {
+    problems.push('Kysymyksille tarvitaan vähintään yksi osio.');
+  }
+
+  const questionKeys = new Set<string>();
+  const earlierKeys = new Set<string>();
+  for (const question of schema.questions) {
+    const key = question.key.trim();
+    if (!key) {
+      problems.push('Kysymykseltä puuttuu tunniste.');
+      continue;
+    }
+    if (questionKeys.has(key)) {
+      problems.push(`Kysymyksen tunniste "${key}" on käytössä kahdesti.`);
+      continue;
+    }
+    questionKeys.add(key);
+
+    const prompt = question.prompt.trim();
+    if (!prompt) {
+      problems.push('Kysymyksellä on oltava kysymysteksti.');
+      continue;
+    }
+    if (!QUESTION_TYPES.includes(question.type)) {
+      problems.push(`Tuntematon kysymystyyppi "${question.type}".`);
+      continue;
+    }
+    const options = normalizeOptions(question.options);
+    if ((question.type === 'RADIO' || question.type === 'CHECKBOX') && options.length === 0) {
+      problems.push(`Valintakysymykselle "${prompt}" tarvitaan vähintään yksi vaihtoehto.`);
+    }
+    const min = question.minSelections ?? null;
+    const max = question.maxSelections ?? null;
+    if (min !== null && min < 0) {
+      problems.push(`Kysymyksen "${prompt}" vähimmäismäärä ei voi olla negatiivinen.`);
+    }
+    if (max !== null && max < 0) {
+      problems.push(`Kysymyksen "${prompt}" enimmäismäärä ei voi olla negatiivinen.`);
+    }
+    if (min !== null && max !== null && min > max) {
+      problems.push(`Kysymyksen "${prompt}" vähimmäismäärä on suurempi kuin enimmäismäärä.`);
+    }
+    if (question.type === 'CHECKBOX' && min !== null && min > options.length) {
+      problems.push(
+        `Kysymyksen "${prompt}" vähimmäismäärä on suurempi kuin vaihtoehtojen määrä.`,
+      );
+    }
+    if (!question.sectionKey) {
+      problems.push(`Kysymykselle "${prompt}" on valittava osio.`);
+    } else if (!sectionKeys.has(question.sectionKey)) {
+      problems.push(`Kysymyksen "${prompt}" osiota ei löydy.`);
+    }
+    if (question.showIf) {
+      if (!CONDITION_OPS.includes(question.showIf.op)) {
+        problems.push(`Tuntematon ehto "${question.showIf.op}".`);
+      } else if (!question.showIf.questionKey || !earlierKeys.has(question.showIf.questionKey)) {
+        problems.push(
+          `Kysymyksen "${prompt}" ehto viittaa tuntemattomaan tai myöhempään kysymykseen.`,
+        );
+      }
+    }
+    earlierKeys.add(key);
+  }
+
+  return problems.length > 0 ? { ok: false, problems } : { ok: true };
+}
+
+/**
+ * Parses and validates the sectioned question schema the Phase 3 admin builder
+ * posts. Keys must be unique, choice questions need option labels, min ≤ max,
+ * and a `showIf` must reference an earlier question by key (which also rejects
+ * cycles).
+ */
+export function parseQuestionSchema(rawJson: string): ParseSchemaResult {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: 'Kysymysten tiedot ovat virheelliset.' };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Kysymysten tiedot ovat virheelliset.' };
+  }
+  const candidate = raw as { sections?: unknown; questions?: unknown };
+  const rawSections = Array.isArray(candidate.sections) ? candidate.sections : [];
+  const rawQuestions = Array.isArray(candidate.questions) ? candidate.questions : [];
+
+  const sections: DraftSection[] = [];
+  for (const entry of rawSections) {
+    if (!entry || typeof entry !== 'object') {
+      return { ok: false, error: 'Osion tiedot ovat virheelliset.' };
+    }
+    const section = entry as {
+      key?: unknown;
+      title?: unknown;
+      description?: unknown;
+      defaultKey?: unknown;
+    };
+    sections.push({
+      key: typeof section.key === 'string' ? section.key.trim() : '',
+      title: typeof section.title === 'string' ? section.title.trim() : '',
+      description: typeof section.description === 'string' ? section.description.trim() : '',
+      defaultKey: typeof section.defaultKey === 'string' ? section.defaultKey : null,
+    });
+  }
+
+  const questions: DraftQuestion[] = [];
+  for (const entry of rawQuestions) {
+    if (!entry || typeof entry !== 'object') {
+      return { ok: false, error: 'Kysymyksen tiedot ovat virheelliset.' };
+    }
+    const question = entry as {
+      key?: unknown;
+      prompt?: unknown;
+      type?: unknown;
+      required?: unknown;
+      helpText?: unknown;
+      options?: unknown;
+      minSelections?: unknown;
+      maxSelections?: unknown;
+      showIf?: unknown;
+      sectionKey?: unknown;
+      defaultKey?: unknown;
+    };
+    const minSelections =
+      typeof question.minSelections === 'number' && Number.isInteger(question.minSelections)
+        ? question.minSelections
+        : null;
+    const maxSelections =
+      typeof question.maxSelections === 'number' && Number.isInteger(question.maxSelections)
+        ? question.maxSelections
+        : null;
+    let showIf: DraftCondition | null = null;
+    if (question.showIf && typeof question.showIf === 'object' && !Array.isArray(question.showIf)) {
+      const condition = question.showIf as {
+        questionKey?: unknown;
+        op?: unknown;
+        value?: unknown;
+      };
+      showIf = {
+        questionKey: typeof condition.questionKey === 'string' ? condition.questionKey.trim() : '',
+        op: (typeof condition.op === 'string' ? condition.op : '') as ConditionOp,
+        value: typeof condition.value === 'string' ? condition.value : undefined,
+      };
+    }
+    questions.push({
+      key: typeof question.key === 'string' ? question.key.trim() : '',
+      prompt: typeof question.prompt === 'string' ? question.prompt.trim() : '',
+      type: (typeof question.type === 'string' ? question.type : '') as QuestionType,
+      required: question.required === true,
+      helpText: typeof question.helpText === 'string' ? question.helpText.trim() : undefined,
+      options: normalizeOptions(question.options),
+      minSelections,
+      maxSelections,
+      showIf,
+      sectionKey:
+        typeof question.sectionKey === 'string' && question.sectionKey.trim()
+          ? question.sectionKey.trim()
+          : null,
+      defaultKey: typeof question.defaultKey === 'string' ? question.defaultKey : null,
+    });
+  }
+
+  const validation = validateQuestionSchema({ sections, questions });
+  if (!validation.ok) return { ok: false, error: validation.problems[0] };
+  return { ok: true, schema: { sections, questions } };
+}
+
+const DEFAULT_NAME_HELP = 'Nimi näkyy ilmoittautumisessa ja osallistujalistassa.';
+const DEFAULT_DIETARY_HELP = 'Valitse sopivat vaihtoehdot tai kirjoita tarkemmin.';
+
+/** The two seeded event defaults, as builder drafts (sectionKey filled in later). */
+export function defaultQuestionDrafts(): DraftQuestion[] {
+  return [
+    {
+      key: 'default-participantName',
+      prompt: 'Osallistujan nimi',
+      type: 'TEXT',
+      required: true,
+      helpText: DEFAULT_NAME_HELP,
+      options: [],
+      minSelections: null,
+      maxSelections: null,
+      showIf: null,
+      sectionKey: null,
+      defaultKey: 'participantName',
+    },
+    {
+      key: 'default-dietary',
+      prompt: 'Erityisruokavaliot ja allergiat',
+      type: 'DIETARY',
+      required: false,
+      helpText: DEFAULT_DIETARY_HELP,
+      options: [],
+      minSelections: null,
+      maxSelections: null,
+      showIf: null,
+      sectionKey: null,
+      defaultKey: 'dietary',
+    },
+  ];
+}
+
+const RESERVED_DEFAULT_IDS: Record<string, string> = {
+  participantName: PARTICIPANT_NAME_QUESTION.id,
+  dietary: DIETARY_REQUIREMENTS_QUESTION.id,
+};
+
+/** Reorder a draft's flat question list to match section order, preserving the
+ * relative order within each section. */
+export function orderQuestionsBySection(schema: QuestionSchemaDraft): QuestionSchemaDraft {
+  const ordered: DraftQuestion[] = [];
+  for (const section of schema.sections) {
+    for (const question of schema.questions) {
+      if (question.sectionKey === section.key) ordered.push(question);
+    }
+  }
+  for (const question of schema.questions) {
+    if (!schema.sections.some((section) => section.key === question.sectionKey)) {
+      ordered.push(question);
+    }
+  }
+  return { ...schema, questions: ordered };
+}
+
+/**
+ * Builds the initial builder draft for an item. A new (or never-seeded) event
+ * gets the two editable defaults in a "Perustiedot" section; an initialized
+ * event keeps exactly its rows (the admin may have removed the defaults); a
+ * product never gets defaults. Unsectioned rows land in a trailing "Muut
+ * tiedot" section, or a single "Kysymykset" section when there are no sections.
+ */
+export function buildInitialQuestionSchema(input: {
+  isEvent: boolean;
+  questionsInitialized: boolean;
+  sections: { id: string; title: string; description?: string | null; sortOrder: number }[];
+  questions: ItemQuestionLike[];
+}): QuestionSchemaDraft {
+  const { isEvent, questionsInitialized, sections, questions } = input;
+
+  const needsDefaults = isEvent && !questionsInitialized;
+  const hasDefault = (defaultKey: string) =>
+    questions.some(
+      (question) =>
+        question.defaultKey === defaultKey || question.id === RESERVED_DEFAULT_IDS[defaultKey],
+    );
+  const missingDefaults = needsDefaults
+    ? defaultQuestionDrafts().filter((draft) => !hasDefault(draft.defaultKey as string))
+    : [];
+
+  const orderedSections = [...sections].sort((a, b) => a.sortOrder - b.sortOrder);
+  const draftSections: DraftSection[] = orderedSections.map((section) => ({
+    key: `sec-${section.id}`,
+    title: section.title,
+    description: section.description ?? '',
+    defaultKey: null,
+  }));
+  const sectionKeyById = new Map(orderedSections.map((section) => [section.id, `sec-${section.id}`]));
+
+  let basicsKey: string | null = null;
+  if (missingDefaults.length > 0) {
+    const existingBasics = draftSections.find((section) => section.title === 'Perustiedot');
+    if (existingBasics) {
+      basicsKey = existingBasics.key;
+    } else {
+      basicsKey = 'default-basics';
+      draftSections.unshift({
+        key: basicsKey,
+        title: 'Perustiedot',
+        description: '',
+        defaultKey: 'basics',
+      });
+    }
+  }
+
+  const unsectioned = questions.filter(
+    (question) => !question.sectionId || !sectionKeyById.has(question.sectionId),
+  );
+  let catchAllKey: string | null = null;
+  if (unsectioned.length > 0) {
+    catchAllKey = 'sec-other';
+    draftSections.push({
+      key: catchAllKey,
+      title: draftSections.length === 0 ? 'Kysymykset' : 'Muut tiedot',
+      description: '',
+      defaultKey: null,
+    });
+  }
+
+  const keyById = new Map(questions.map((question) => [question.id, `q-${question.id}`]));
+  const draftQuestions: DraftQuestion[] = [];
+  for (const draft of missingDefaults) {
+    draftQuestions.push({ ...draft, sectionKey: basicsKey });
+  }
+  for (const question of questions) {
+    const sectionKey =
+      question.sectionId && sectionKeyById.has(question.sectionId)
+        ? (sectionKeyById.get(question.sectionId) as string)
+        : catchAllKey;
+    const stored = toStoredCondition(question.showIf);
+    const refKey = stored ? keyById.get(stored.questionId) : undefined;
+    draftQuestions.push({
+      key: `q-${question.id}`,
+      prompt: question.prompt,
+      type: question.type as QuestionType,
+      required: question.required,
+      helpText: question.helpText ?? undefined,
+      options: normalizeOptions(question.options),
+      minSelections: question.minSelections ?? null,
+      maxSelections: question.maxSelections ?? null,
+      showIf: stored && refKey ? { questionKey: refKey, op: stored.op, value: stored.value } : null,
+      sectionKey,
+      defaultKey: question.defaultKey ?? null,
+    });
+  }
+
+  return orderQuestionsBySection({ sections: draftSections, questions: draftQuestions });
+}
+
+/** Clone a template payload with fresh keys, remapping `showIf.questionKey`. */
+export function remapTemplatePayload(
+  payload: QuestionSchemaDraft,
+  keyFactory: () => string,
+): QuestionSchemaDraft {
+  const sectionKeyMap = new Map<string, string>();
+  const sections = payload.sections.map((section) => {
+    const key = keyFactory();
+    sectionKeyMap.set(section.key, key);
+    return { ...section, key };
+  });
+  const questionKeyMap = new Map<string, string>();
+  const questions = payload.questions.map((question) => {
+    const key = keyFactory();
+    questionKeyMap.set(question.key, key);
+    const sectionKey = question.sectionKey
+      ? (sectionKeyMap.get(question.sectionKey) ?? null)
+      : null;
+    const showIf = question.showIf
+      ? {
+          ...question.showIf,
+          questionKey:
+            questionKeyMap.get(question.showIf.questionKey) ?? question.showIf.questionKey,
+        }
+      : null;
+    return {
+      ...question,
+      key,
+      sectionKey,
+      showIf,
+      options: question.options.map((option) => ({ ...option })),
+    };
+  });
+  return { sections, questions };
 }

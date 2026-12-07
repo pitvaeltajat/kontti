@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { ChevronLeft } from 'lucide-react';
 import { ItemForm } from '@/components/admin/item-form';
 import { requireEventAdmin } from '@/lib/admin-guard';
+import { isSuperAdmin } from '@/lib/admin';
+import { loadQuestionTemplates } from '@/lib/questionTemplates';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
 import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
@@ -10,9 +12,9 @@ import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSe
 export const metadata: Metadata = { title: 'Uusi tapahtuma' };
 
 export default async function NewEventPage() {
-  await requireEventAdmin();
+  const role = await requireEventAdmin();
   const session = await auth();
-  const [accountingClasses, users, invoiceSettings] = await Promise.all([
+  const [accountingClasses, users, invoiceSettings, templates] = await Promise.all([
     prisma.accountingClass.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
     prisma.user.findMany({
       where: { deletedAt: null },
@@ -20,6 +22,7 @@ export default async function NewEventPage() {
       orderBy: { email: 'asc' },
     }),
     getInvoiceSettings(),
+    loadQuestionTemplates(),
   ]);
   return (
     <div>
@@ -36,6 +39,8 @@ export default async function NewEventPage() {
         notificationUsers={users}
         creatorEmail={session?.user?.email?.trim().toLowerCase() ?? null}
         invoiceSettingsConfigured={isInvoiceSettingsConfigured(invoiceSettings)}
+        templates={templates}
+        canManageTemplates={isSuperAdmin(role)}
         eventMode
       />
     </div>

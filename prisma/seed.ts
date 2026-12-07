@@ -5,7 +5,7 @@
 // Run with: pnpm db:seed
 
 import 'dotenv/config';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Prisma, type QuestionType } from '@prisma/client';
 import { LEADER_DISCOUNT_CODE, LEADER_DISCOUNT_PERCENT } from '../lib/discount';
 
 const prisma = new PrismaClient();
@@ -269,23 +269,81 @@ async function main() {
     // admin-edited questions survive re-seeding.
     const questions = (
       item as {
-        questions?: { prompt: string; type: string; required: boolean; options: string[] }[];
+        questions?: {
+          prompt: string;
+          type: string;
+          required: boolean;
+          options?: string[];
+          helpText?: string;
+          minSelections?: number;
+          maxSelections?: number;
+          showIf?: Prisma.InputJsonValue;
+          defaultKey?: string;
+        }[];
       }
     ).questions;
-    if (questions && questions.length > 0) {
-      const existingCount = await prisma.itemQuestion.count({ where: { itemId: upserted.id } });
-      if (existingCount === 0) {
+    const existingCount = await prisma.itemQuestion.count({ where: { itemId: upserted.id } });
+    if (existingCount === 0) {
+      if (questions && questions.length > 0) {
         await prisma.itemQuestion.createMany({
           data: questions.map((q, index) => ({
             itemId: upserted.id,
             prompt: q.prompt,
-            type: q.type as 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX',
+            type: q.type as QuestionType,
             required: q.required,
-            options: q.options,
+            options: q.options ?? [],
+            helpText: q.helpText ?? null,
+            minSelections: q.minSelections ?? null,
+            maxSelections: q.maxSelections ?? null,
+            showIf: q.showIf,
+            defaultKey: q.defaultKey ?? null,
             sortOrder: index,
           })),
         });
+      } else if (eventFields.isEvent && !upserted.questionsInitialized) {
+        // Events get the participant-name and dietary questions as real,
+        // editable rows (under a "Perustiedot" section) instead of injecting
+        // them at read time.
+        const section = await prisma.questionSection.create({
+          data: {
+            itemId: upserted.id,
+            title: 'Perustiedot',
+            defaultKey: 'basics',
+            sortOrder: 0,
+          },
+        });
+        await prisma.itemQuestion.createMany({
+          data: [
+            {
+              itemId: upserted.id,
+              sectionId: section.id,
+              prompt: 'Osallistujan nimi',
+              type: 'TEXT',
+              required: true,
+              defaultKey: 'participantName',
+              sortOrder: 0,
+            },
+            {
+              itemId: upserted.id,
+              sectionId: section.id,
+              prompt: 'Erityisruokavaliot ja allergiat',
+              type: 'DIETARY',
+              required: false,
+              defaultKey: 'dietary',
+              sortOrder: 1,
+              helpText: 'Valitse sopivat vaihtoehdot tai kirjoita tarkemmin.',
+            },
+          ],
+        });
       }
+    }
+    // Seeded items are initialized so read-time defaults are never injected on
+    // top of the real rows (events and products alike).
+    if (!upserted.questionsInitialized) {
+      await prisma.item.update({
+        where: { id: upserted.id },
+        data: { questionsInitialized: true },
+      });
     }
     console.log(`Tuote: ${item.name}`);
   }

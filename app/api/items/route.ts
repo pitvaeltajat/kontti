@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { withEventQuestions } from '@/lib/questions';
+import { normalizeOptions, resolveEventQuestions, toStoredCondition } from '@/lib/questions';
 
 /**
  * Fresh catalog rows + checkout questions for the cart. The cart only stores
@@ -30,6 +30,7 @@ export async function GET(req: Request) {
       imageUrl: true,
       stock: true,
       isEvent: true,
+      questionsInitialized: true,
       paymentMode: true,
       leaderDiscount: true,
       variants: {
@@ -37,9 +38,25 @@ export async function GET(req: Request) {
         orderBy: { sortOrder: 'asc' },
         select: { id: true, name: true, priceCents: true },
       },
+      sections: {
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true, title: true, description: true, sortOrder: true },
+      },
       questions: {
         orderBy: { sortOrder: 'asc' },
-        select: { id: true, prompt: true, type: true, required: true, options: true },
+        select: {
+          id: true,
+          prompt: true,
+          type: true,
+          required: true,
+          options: true,
+          helpText: true,
+          minSelections: true,
+          maxSelections: true,
+          showIf: true,
+          sectionId: true,
+          defaultKey: true,
+        },
       },
     },
   });
@@ -55,14 +72,22 @@ export async function GET(req: Request) {
       paymentMode: item.paymentMode,
       leaderDiscount: item.leaderDiscount,
       variants: item.variants,
-      questions: withEventQuestions(
+      sections: item.sections,
+      questions: resolveEventQuestions(
         item.isEvent,
+        item.questionsInitialized,
         item.questions.map((q) => ({
           id: q.id,
           prompt: q.prompt,
           type: q.type,
           required: q.required,
-          options: q.options as string[],
+          options: normalizeOptions(q.options),
+          helpText: q.helpText,
+          minSelections: q.minSelections,
+          maxSelections: q.maxSelections,
+          showIf: toStoredCondition(q.showIf),
+          sectionId: q.sectionId,
+          defaultKey: q.defaultKey,
         })),
       ),
     })),

@@ -7,8 +7,8 @@ import { formatEventDates } from '@/lib/catalog';
 import { requireEventAdmin } from '@/lib/admin-guard';
 import { isSuperAdmin } from '@/lib/admin';
 import {
-  DIETARY_REQUIREMENTS_QUESTION,
   PARTICIPANT_NAME_QUESTION,
+  formatAnswer,
   splitParticipantAnswers,
   type AnswerSnapshot,
 } from '@/lib/questions';
@@ -72,8 +72,8 @@ export default async function EventRegistrationsPage({
     }),
     prisma.itemQuestion.findMany({
       where: { itemId: id },
-      orderBy: { sortOrder: 'asc' },
-      select: { id: true, prompt: true },
+      orderBy: [{ section: { sortOrder: 'asc' } }, { sortOrder: 'asc' }],
+      select: { id: true, prompt: true, defaultKey: true },
     }),
   ]);
 
@@ -120,26 +120,39 @@ export default async function EventRegistrationsPage({
   );
 
   // One column per checkout question. The participant name is already the
-  // "Nimi" column; every other answer (including the injected dietary question)
-  // gets its own column. Answers to since-deleted/renamed questions are kept
-  // as extra columns by prompt so no submitted data is hidden.
-  const seenKeys = new Set<string>();
+  // "Nimi" column; every other current question gets its own column. Answers to
+  // since-deleted/renamed questions are kept as extra columns by prompt so no
+  // submitted data is hidden. A legacy synthetic dietary answer shares the
+  // prompt of the real dietary question, so it maps onto that column instead of
+  // adding a duplicate.
+  const seenIds = new Set<string>();
+  const seenPrompts = new Set<string>();
   const knownColumns: { key: string; label: string }[] = [];
-  for (const column of [
-    { key: DIETARY_REQUIREMENTS_QUESTION.id, label: DIETARY_REQUIREMENTS_QUESTION.prompt },
-    ...questions.map((question) => ({ key: question.id, label: question.prompt })),
-  ]) {
-    if (column.key === PARTICIPANT_NAME_QUESTION.id || seenKeys.has(column.key)) continue;
-    seenKeys.add(column.key);
-    knownColumns.push(column);
+  for (const question of questions) {
+    if (
+      question.defaultKey === 'participantName' ||
+      question.id === PARTICIPANT_NAME_QUESTION.id
+    ) {
+      continue;
+    }
+    if (seenIds.has(question.id) || seenPrompts.has(question.prompt)) continue;
+    seenIds.add(question.id);
+    seenPrompts.add(question.prompt);
+    knownColumns.push({ key: question.id, label: question.prompt });
   }
   const knownKeyByPrompt = new Map(knownColumns.map((column) => [column.label, column.key]));
 
   const extraLabels = new Set<string>();
   for (const participant of participants) {
     for (const answer of participant.answers) {
-      if (!answer.prompt || answer.questionId === PARTICIPANT_NAME_QUESTION.id) continue;
-      if (seenKeys.has(answer.questionId) || knownKeyByPrompt.has(answer.prompt)) continue;
+      if (!answer.prompt) continue;
+      if (
+        answer.defaultKey === 'participantName' ||
+        answer.questionId === PARTICIPANT_NAME_QUESTION.id
+      ) {
+        continue;
+      }
+      if (seenIds.has(answer.questionId) || knownKeyByPrompt.has(answer.prompt)) continue;
       extraLabels.add(answer.prompt);
     }
   }
@@ -153,7 +166,7 @@ export default async function EventRegistrationsPage({
   const rows: RegistrantRow[] = participants.map((participant) => {
     const answers = new Map<string, string>();
     for (const answer of participant.answers) {
-      const value = Array.isArray(answer.answer) ? answer.answer.join(', ') : (answer.answer ?? '');
+      const value = formatAnswer(answer.answer);
       answers.set(answer.questionId, value);
       if (answer.prompt) {
         answers.set(`prompt:${answer.prompt}`, value);

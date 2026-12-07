@@ -65,8 +65,8 @@ model AccountingClass {
 }
 
 /// One sellable thing, with 0..n questions the buyer answers at checkout
-/// (TEXT, NUMBER, RADIO or CHECKBOX) - e.g. a huppari size or a name for a
-/// custom item. Answers are snapshotted onto the order line.
+/// (TEXT, NUMBER, RADIO, CHECKBOX or DIETARY) - e.g. a huppari size or a name
+/// for a custom item. Answers are snapshotted onto the order line.
 model Item {
   id             String         @id @default(cuid())
   name           String
@@ -82,6 +82,10 @@ model Item {
   /// An event is a special item: a registration/fee with start+end dates that
   /// auto-hides from listings one week after it ends. Managed by event admins.
   isEvent        Boolean        @default(false)
+  /// True once an event's checkout questions have been seeded (or deliberately
+  /// emptied by an admin). A legacy event that was never seeded keeps the
+  /// default participant-name/dietary questions injected at read time.
+  questionsInitialized Boolean  @default(false)
   startsAt       DateTime?
   endsAt         DateTime?
   /// Last date when a registration can be cancelled. Registration remains open after this date.
@@ -117,6 +121,7 @@ model Item {
   updatedAt      DateTime       @updatedAt
   orderLines     OrderLine[]
   questions      ItemQuestion[]
+  sections       QuestionSection[]
   variants       ItemVariant[]
   pastSlugs      ItemSlug[]
 
@@ -152,22 +157,64 @@ model ItemSlug {
 }
 
 /// One question asked at checkout for an item ("Hupparin koko", "Nimikyltin
-/// teksti"). RADIO and CHECKBOX read their choices from `options` (string[]);
-/// TEXT and NUMBER ignore it. `required` only applies to TEXT and NUMBER -
-/// choice questions must always have an answer.
+/// teksti"). RADIO, CHECKBOX and DIETARY read their choices from `options`,
+/// which is `{ label, description? }[]` (legacy `string[]` is still read);
+/// TEXT and NUMBER ignore it. `required` applies to every type, and CHECKBOX
+/// can additionally bound its answer with `minSelections`/`maxSelections`.
+/// `showIf` hides a question until an earlier answer matches, `sectionId`
+/// groups it under a QuestionSection, and `defaultKey` marks a seeded default
+/// ("participantName", "dietary") so the admin can restore it.
 model ItemQuestion {
-  id        String       @id @default(cuid())
-  itemId    String
-  item      Item         @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  prompt    String
-  type      QuestionType @default(TEXT)
-  required  Boolean      @default(false)
-  options   Json         @default("[]")
-  sortOrder Int          @default(0)
-  createdAt DateTime     @default(now())
-  updatedAt DateTime     @updatedAt
+  id            String           @id @default(cuid())
+  itemId        String
+  item          Item             @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  prompt        String
+  type          QuestionType     @default(TEXT)
+  required      Boolean          @default(false)
+  options       Json             @default("[]")
+  helpText      String?
+  minSelections Int?
+  maxSelections Int?
+  showIf        Json?
+  sectionId     String?
+  section       QuestionSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  defaultKey    String?
+  sortOrder     Int              @default(0)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
 
   @@index([itemId])
+  @@index([sectionId])
+}
+
+/// A titled group of checkout questions ("Perustiedot"), so long registration
+/// forms stay readable. `defaultKey` marks a seeded default section.
+model QuestionSection {
+  id          String         @id @default(cuid())
+  itemId      String
+  item        Item           @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  title       String
+  description String         @default("")
+  defaultKey  String?
+  sortOrder   Int            @default(0)
+  questions   ItemQuestion[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([itemId])
+}
+
+/// A global, admin-curated library of reusable question sets. `payload` holds
+/// the sections and questions to copy onto an item; adding a template copies
+/// the rows and remaps their ids and `showIf` references.
+model QuestionTemplate {
+  id             String   @id @default(cuid())
+  name           String
+  description    String   @default("")
+  payload        Json
+  createdByEmail String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }
 
 enum QuestionType {
@@ -175,6 +222,7 @@ enum QuestionType {
   NUMBER
   RADIO
   CHECKBOX
+  DIETARY
 }
 
 /// How an event registration is paid. INSTANT is the default online payment,

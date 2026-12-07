@@ -42,6 +42,25 @@ describe('renderOrderReceiptEmail', () => {
     expect(html).toContain('Ikä: 12');
   });
 
+  it('formats array and dietary answers through formatAnswer', () => {
+    const { html } = renderOrderReceiptEmail({
+      ...base,
+      lines: [
+        {
+          name: 'Leiri',
+          quantity: 1,
+          priceCents: 100,
+          answers: [
+            { prompt: 'Lisävarusteet', answer: ['Pipo', 'Kassi'] },
+            { prompt: 'Ruokavalio', answer: { chips: ['Kasvis'], text: 'Ei pähkinöitä' } },
+          ],
+        },
+      ],
+    });
+    expect(html).toContain('Lisävarusteet: Pipo, Kassi');
+    expect(html).toContain('Ruokavalio: Kasvis — Ei pähkinöitä');
+  });
+
   it('escapes HTML in buyer-supplied text so it cannot inject markup', () => {
     const { html } = renderOrderReceiptEmail({
       ...base,

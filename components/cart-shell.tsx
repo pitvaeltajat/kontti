@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Minus, Plus, Trash2, ShoppingCart } from 'lucide-react';
+import { ChevronDown, ChevronRight, Minus, Plus, Trash2, ShoppingCart } from 'lucide-react';
 import { cartStore, useCart } from '@/lib/cart';
 import { formatCents } from '@/lib/money';
 import {
@@ -19,16 +19,35 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ItemImage } from '@/components/item-image';
 import { LoadingPill } from '@/components/ui/loading-pill';
+import { QuestionField } from '@/components/question-fields';
 import { StickySummaryBar } from '@/components/sticky-summary-bar';
 import { TrustCard } from '@/components/trust-card';
-import { PARTICIPANT_NAME_QUESTION } from '@/lib/questions';
+import {
+  evaluateCondition,
+  type AnswerValue,
+  type DietaryAnswer,
+  type StoredCondition,
+} from '@/lib/questions';
 
 type CheckoutQuestion = {
   id: string;
   prompt: string;
-  type: 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX';
+  type: 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX' | 'DIETARY';
   required: boolean;
-  options: string[];
+  options: { label: string; description?: string }[];
+  helpText?: string | null;
+  minSelections?: number | null;
+  maxSelections?: number | null;
+  showIf?: StoredCondition | null;
+  sectionId?: string | null;
+  defaultKey?: string | null;
+};
+
+type CheckoutSection = {
+  id: string;
+  title: string;
+  description?: string | null;
+  sortOrder: number;
 };
 
 type FetchedItem = {
@@ -41,11 +60,153 @@ type FetchedItem = {
   paymentMode: 'INSTANT' | 'FREE' | 'INVOICE';
   leaderDiscount: boolean;
   variants: { id: string; name: string | null; priceCents: number }[];
+  sections: CheckoutSection[];
   questions: CheckoutQuestion[];
 };
 
-type AnswerValue = string | string[];
 type Answers = Record<string, Record<string, AnswerValue[]>>;
+
+const EMPTY_DIETARY: DietaryAnswer = { chips: [], text: '' };
+const QUESTION_ERROR_SUMMARY = 'Täytä puuttuvat tiedot.';
+
+function emptyAnswerFor(question: CheckoutQuestion): AnswerValue {
+  if (question.type === 'CHECKBOX') return [];
+  if (question.type === 'DIETARY') return { chips: [], text: '' };
+  return '';
+}
+
+function answerFor(
+  answers: Answers,
+  itemId: string,
+  question: CheckoutQuestion,
+  participantIndex: number,
+): AnswerValue {
+  return answers[itemId]?.[question.id]?.[participantIndex] ?? emptyAnswerFor(question);
+}
+
+function isAnsweredValue(question: CheckoutQuestion, value: AnswerValue): boolean {
+  if (question.type === 'DIETARY') {
+    const dietary =
+      value && typeof value === 'object' && !Array.isArray(value) ? value : EMPTY_DIETARY;
+    return dietary.chips.length > 0 || dietary.text.trim() !== '';
+  }
+  if (question.type === 'CHECKBOX') return Array.isArray(value) && value.length > 0;
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function visibleQuestionsForParticipant(
+  item: FetchedItem,
+  participantIndex: number,
+  answers: Answers,
+): CheckoutQuestion[] {
+  const visible: CheckoutQuestion[] = [];
+  const answerMap: Record<string, AnswerValue> = {};
+  for (const question of item.questions) {
+    if (!evaluateCondition(question.showIf, answerMap)) continue;
+    visible.push(question);
+    answerMap[question.id] = answerFor(answers, item.id, question, participantIndex);
+  }
+  return visible;
+}
+
+function questionError(question: CheckoutQuestion, value: AnswerValue): string | null {
+  const empty = !isAnsweredValue(question, value);
+
+  if (question.type === 'DIETARY') {
+    if (empty && question.required) {
+      return 'Valitse vähintään yksi vaihtoehto tai kirjoita lisätiedot.';
+    }
+    return null;
+  }
+
+  if (question.type === 'CHECKBOX') {
+    const selected = Array.isArray(value) ? value : [];
+    const min = question.minSelections ?? 0;
+    const max = question.maxSelections ?? null;
+    if (selected.length === 0) {
+      if (min > 0) {
+        return `Valitse vähintään ${min} vaihtoehto${min > 1 ? 'a' : ''}.`;
+      }
+      if (question.required) return 'Valitse vähintään 1 vaihtoehto.';
+    }
+    if (min > 0 && selected.length < min) {
+      return `Valitse vähintään ${min} vaihtoehto${min > 1 ? 'a' : ''}.`;
+    }
+    if (max !== null && selected.length > max) {
+      return `Valitse enintään ${max} vaihtoehto${max > 1 ? 'a' : ''}.`;
+    }
+    return null;
+  }
+
+  if (question.type === 'RADIO') {
+    if (empty && question.required) return 'Valitse yksi vaihtoehto.';
+    return null;
+  }
+
+  if (question.type === 'NUMBER') {
+    if (empty) return question.required ? 'Täytä tämä kenttä.' : null;
+    const valueText = typeof value === 'string' ? value : '';
+    if (!Number.isFinite(Number(valueText.replace(',', '.')))) {
+      return 'Anna kelvollinen numero.';
+    }
+    return null;
+  }
+
+  if (empty && question.required) return 'Täytä tämä kenttä.';
+  return null;
+}
+
+function questionErrorKey(itemId: string, participantIndex: number, questionId: string): string {
+  return `${itemId}:${participantIndex}:${questionId}`;
+}
+
+function collectQuestionErrors(
+  lines: { cartItem: { id: string; quantity: number }; item: FetchedItem | undefined }[],
+  answers: Answers,
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const { cartItem, item } of lines) {
+    if (!item || item.questions.length === 0) continue;
+    for (let participantIndex = 0; participantIndex < cartItem.quantity; participantIndex++) {
+      for (const question of visibleQuestionsForParticipant(item, participantIndex, answers)) {
+        const message = questionError(
+          question,
+          answerFor(answers, item.id, question, participantIndex),
+        );
+        if (message) {
+          errors[questionErrorKey(item.id, participantIndex, question.id)] = message;
+        }
+      }
+    }
+  }
+  return errors;
+}
+
+function participantDisplayName(
+  item: FetchedItem,
+  participantIndex: number,
+  answers: Answers,
+): string {
+  const nameQuestion = item.questions.find((question) => question.defaultKey === 'participantName');
+  if (!nameQuestion) return '';
+  const value = answerFor(answers, item.id, nameQuestion, participantIndex);
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function focusFirstInvalid() {
+  const first = document.querySelector('[aria-invalid="true"]');
+  if (!first) return;
+  const candidate =
+    first instanceof HTMLInputElement ||
+    first instanceof HTMLTextAreaElement ||
+    first instanceof HTMLSelectElement ||
+    first instanceof HTMLButtonElement
+      ? first
+      : first.querySelector('input, textarea, select, button');
+  if (!(candidate instanceof HTMLElement)) return;
+  candidate.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  candidate.focus({ preventScroll: true });
+}
 
 const stripeConfigured = Boolean(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -57,6 +218,8 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
   const [catalogLoadedFor, setCatalogLoadedFor] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Answers>({});
+  const [questionErrors, setQuestionErrors] = useState<Record<string, string>>({});
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [email, setEmail] = useState(initialUser.email);
   const [emailTouched, setEmailTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -149,7 +312,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       for (const { cartItem } of lines) {
         const item = catalog.get(cartItem.id);
         const participantQuestion = item?.questions.find(
-          (question) => question.id === PARTICIPANT_NAME_QUESTION.id,
+          (question) => question.defaultKey === 'participantName',
         );
         if (!item || !participantQuestion) continue;
         const itemAnswers = { ...(next[item.id] ?? {}) };
@@ -221,6 +384,21 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
         [itemId]: { ...prev[itemId], [questionId]: values },
       };
     });
+
+    const question = catalog.get(itemId)?.questions.find((entry) => entry.id === questionId);
+    if (!question) return;
+    const key = questionErrorKey(itemId, participantIndex, questionId);
+    const message = questionError(question, value);
+    setQuestionErrors((prev) => {
+      if (!message) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      if (prev[key] === message) return prev;
+      return { ...prev, [key]: message };
+    });
   }
 
   function choosePaymentMethod(next: 'card' | 'deferred') {
@@ -230,33 +408,6 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     checkoutGeneration.current += 1;
     setError(null);
   }
-
-  const missingAnswerMessage = useCallback(
-    (item: FetchedItem, quantity: number): string | null => {
-      const itemAnswers = answers[item.id] ?? {};
-      for (let participantIndex = 0; participantIndex < quantity; participantIndex++) {
-        for (const question of item.questions) {
-          const value = itemAnswers[question.id]?.[participantIndex];
-          if (
-            question.id === PARTICIPANT_NAME_QUESTION.id &&
-            (!value || typeof value !== 'string' || value.trim() === '')
-          ) {
-            return `Anna jokaisen osallistujan nimi (${item.name}).`;
-          }
-          const empty =
-            value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
-          if (
-            empty &&
-            (question.required || question.type === 'RADIO' || question.type === 'CHECKBOX')
-          ) {
-            return `Vastaa kysymykseen "${question.prompt}" (${item.name}).`;
-          }
-        }
-      }
-      return null;
-    },
-    [answers],
-  );
 
   const goToCheckout = useCallback(async () => {
     setError(null);
@@ -271,8 +422,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       );
       return;
     }
-    const invoice =
-      eventOnly && eventPaymentMode === 'INVOICE' && totalCents - discountCents > 0;
+    const invoice = eventOnly && eventPaymentMode === 'INVOICE' && totalCents - discountCents > 0;
     const invalidEmail = invoice
       ? !EMAIL_RE.test(email.trim())
       : email.trim() !== '' && !EMAIL_RE.test(email);
@@ -287,15 +437,37 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       );
       return;
     }
-    for (const { cartItem, item } of lines) {
-      if (item && item.questions.length > 0) {
-        const missing = missingAnswerMessage(item, cartItem.quantity);
-        if (missing) {
-          setError(missing);
-          return;
+    const nextQuestionErrors = collectQuestionErrors(lines, answers);
+    if (Object.keys(nextQuestionErrors).length > 0) {
+      setQuestionErrors(nextQuestionErrors);
+      setError(QUESTION_ERROR_SUMMARY);
+      setCollapsedSections((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const { cartItem, item } of lines) {
+          if (!item) continue;
+          for (let participantIndex = 0; participantIndex < cartItem.quantity; participantIndex++) {
+            for (const question of visibleQuestionsForParticipant(
+              item,
+              participantIndex,
+              answers,
+            )) {
+              const key = questionErrorKey(item.id, participantIndex, question.id);
+              if (!nextQuestionErrors[key] || !question.sectionId) continue;
+              const collapseKey = `${item.id}:${participantIndex}:${question.sectionId}`;
+              if (collapseKey in next) {
+                delete next[collapseKey];
+                changed = true;
+              }
+            }
+          }
         }
-      }
+        return changed ? next : prev;
+      });
+      window.setTimeout(focusFirstInvalid, 0);
+      return;
     }
+    setQuestionErrors({});
     setLoading(true);
     const requestKey = checkoutRequestKey.current ?? crypto.randomUUID();
     checkoutRequestKey.current = requestKey;
@@ -377,7 +549,6 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     items,
     lines,
     hasInvalidVariant,
-    missingAnswerMessage,
     router,
     totalCents,
   ]);
@@ -521,123 +692,170 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                 {/* Checkout questions span the full card width so inputs have room on mobile. */}
                 {item && item.questions.length > 0 && (
                   <div className="mt-4 space-y-3 border-t pt-4">
-                    {Array.from({ length: cartItem.quantity }).map((_, participantIndex) => (
-                      <div
-                        key={participantIndex}
-                        className={
-                          cartItem.quantity > 1
-                            ? 'space-y-4 rounded-md border bg-background/50 p-3 sm:p-4'
-                            : 'space-y-4'
-                        }
-                      >
-                        {cartItem.quantity > 1 && (
-                          <p className="text-sm font-semibold">
-                            {item.isEvent ? 'Osallistuja' : 'Tuote'} {participantIndex + 1}
-                          </p>
-                        )}
-                        {item.questions.map((question) => {
-                          const current = answers[item.id]?.[question.id]?.[participantIndex];
-                          // Choice questions are always required server-side, even
-                          // when the item form's "required" flag is off.
-                          const required =
-                            question.required ||
-                            question.type === 'RADIO' ||
-                            question.type === 'CHECKBOX';
+                    {Array.from({ length: cartItem.quantity }).map((_, participantIndex) => {
+                      const visible = visibleQuestionsForParticipant(
+                        item,
+                        participantIndex,
+                        answers,
+                      );
+                      if (visible.length === 0) return null;
+                      const answeredCount = visible.filter((question) =>
+                        isAnsweredValue(
+                          question,
+                          answerFor(answers, item.id, question, participantIndex),
+                        ),
+                      ).length;
+                      const totalQuestions = visible.length;
+                      const displayName = participantDisplayName(item, participantIndex, answers);
+                      const showHeader = item.isEvent || cartItem.quantity > 1;
+                      const showProgress = showHeader;
+                      const sections = [...item.sections].sort((a, b) => a.sortOrder - b.sortOrder);
+                      const sectionIds = new Set(sections.map((section) => section.id));
+                      const unsectioned = visible.filter(
+                        (question) => !question.sectionId || !sectionIds.has(question.sectionId),
+                      );
+                      const grouped = sections
+                        .map((section) => ({
+                          section,
+                          questions: visible.filter(
+                            (question) => question.sectionId === section.id,
+                          ),
+                        }))
+                        .filter((group) => group.questions.length > 0);
 
-                          return (
-                            <div key={question.id} className="space-y-2">
-                              <Label className="text-xs font-medium">
-                                {question.prompt}
-                                {required ? (
-                                  <span className="ml-1">*</span>
-                                ) : (
-                                  <span className="ml-1 font-normal text-muted-foreground">
-                                    (valinnainen)
+                      const renderQuestion = (question: CheckoutQuestion) => {
+                        const errorKey = questionErrorKey(item.id, participantIndex, question.id);
+                        return (
+                          <QuestionField
+                            key={question.id}
+                            idPrefix={`q-${item.id}-${participantIndex}-${question.id}`}
+                            question={question}
+                            value={answerFor(answers, item.id, question, participantIndex)}
+                            error={questionErrors[errorKey]}
+                            onChange={(next) =>
+                              setAnswer(item.id, question.id, participantIndex, next)
+                            }
+                          />
+                        );
+                      };
+
+                      return (
+                        <div
+                          key={participantIndex}
+                          className={
+                            cartItem.quantity > 1
+                              ? 'space-y-4 rounded-md border bg-background/50 p-3 sm:p-4'
+                              : 'space-y-4'
+                          }
+                        >
+                          {showHeader && (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                <p className="text-sm font-semibold">
+                                  {displayName ||
+                                    `${item.isEvent ? 'Osallistuja' : 'Tuote'} ${
+                                      participantIndex + 1
+                                    }`}
+                                </p>
+                                {showProgress && (
+                                  <span
+                                    className="text-xs text-muted-foreground"
+                                    aria-live="polite"
+                                  >
+                                    {answeredCount}/{totalQuestions} vastattu
                                   </span>
                                 )}
-                              </Label>
-                              {question.type === 'TEXT' && (
-                                <Input
-                                  value={typeof current === 'string' ? current : ''}
-                                  onChange={(e) =>
-                                    setAnswer(
-                                      item.id,
-                                      question.id,
-                                      participantIndex,
-                                      e.target.value,
-                                    )
-                                  }
-                                  placeholder={question.prompt}
-                                />
-                              )}
-                              {question.type === 'NUMBER' && (
-                                <Input
-                                  type="number"
-                                  inputMode="decimal"
-                                  value={typeof current === 'string' ? current : ''}
-                                  onChange={(e) =>
-                                    setAnswer(
-                                      item.id,
-                                      question.id,
-                                      participantIndex,
-                                      e.target.value,
-                                    )
-                                  }
-                                  placeholder="luku"
-                                />
-                              )}
-                              {question.type === 'RADIO' && (
-                                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                                  {question.options.map((option) => (
-                                    <label
-                                      key={option}
-                                      className="flex cursor-pointer items-center gap-2 text-sm"
-                                    >
-                                      <input
-                                        type="radio"
-                                        name={`q-${item.id}-${question.id}-${participantIndex}`}
-                                        className="size-4 accent-[hsl(244,51%,24%)]"
-                                        checked={current === option}
-                                        onChange={() =>
-                                          setAnswer(item.id, question.id, participantIndex, option)
-                                        }
-                                      />
-                                      {option}
-                                    </label>
-                                  ))}
-                                </div>
-                              )}
-                              {question.type === 'CHECKBOX' && (
-                                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                                  {question.options.map((option) => {
-                                    const selected = Array.isArray(current) ? current : [];
-                                    return (
-                                      <label
-                                        key={option}
-                                        className="flex cursor-pointer items-center gap-2 text-sm"
-                                      >
-                                        <input
-                                          type="checkbox"
-                                          className="size-4 accent-[hsl(244,51%,24%)]"
-                                          checked={selected.includes(option)}
-                                          onChange={(e) => {
-                                            const next = e.target.checked
-                                              ? [...selected, option]
-                                              : selected.filter((o) => o !== option);
-                                            setAnswer(item.id, question.id, participantIndex, next);
-                                          }}
-                                        />
-                                        {option}
-                                      </label>
-                                    );
-                                  })}
+                              </div>
+                              {showProgress && (
+                                <div
+                                  className="h-2 overflow-hidden rounded-full bg-muted"
+                                  role="progressbar"
+                                  aria-label="Vastausten edistyminen"
+                                  aria-valuemin={0}
+                                  aria-valuemax={totalQuestions}
+                                  aria-valuenow={answeredCount}
+                                >
+                                  <div
+                                    className="h-full rounded-full bg-success transition-[width]"
+                                    style={{
+                                      width: `${Math.round(
+                                        (answeredCount / totalQuestions) * 100,
+                                      )}%`,
+                                    }}
+                                  />
                                 </div>
                               )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    ))}
+                          )}
+                          {sections.length === 0 ? (
+                            <div className="space-y-4">{visible.map(renderQuestion)}</div>
+                          ) : (
+                            <div className="space-y-3">
+                              {grouped.map(({ section, questions }) => {
+                                const collapseKey = `${item.id}:${participantIndex}:${section.id}`;
+                                const collapsed = Boolean(collapsedSections[collapseKey]);
+                                return (
+                                  <div
+                                    key={section.id}
+                                    className="border-t pt-3 first:border-t-0 first:pt-0"
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-expanded={!collapsed}
+                                      className="flex w-full items-center gap-2 rounded-md py-1 text-left"
+                                      onClick={() =>
+                                        setCollapsedSections((prev) => ({
+                                          ...prev,
+                                          [collapseKey]: !prev[collapseKey],
+                                        }))
+                                      }
+                                    >
+                                      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                        {section.title}
+                                      </span>
+                                      <span className="ml-auto text-xs text-muted-foreground">
+                                        {questions.length} kysymystä
+                                      </span>
+                                      {collapsed ? (
+                                        <ChevronRight
+                                          aria-hidden="true"
+                                          className="size-3.5 text-muted-foreground"
+                                        />
+                                      ) : (
+                                        <ChevronDown
+                                          aria-hidden="true"
+                                          className="size-3.5 text-muted-foreground"
+                                        />
+                                      )}
+                                    </button>
+                                    {section.description && (
+                                      <p className="mb-2 mt-0.5 text-xs text-muted-foreground">
+                                        {section.description}
+                                      </p>
+                                    )}
+                                    {!collapsed && (
+                                      <div className="space-y-4">
+                                        {questions.map(renderQuestion)}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              {unsectioned.length > 0 && (
+                                <div className="border-t pt-3">
+                                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                    Muut tiedot
+                                  </p>
+                                  <div className="mt-2 space-y-4">
+                                    {unsectioned.map(renderQuestion)}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -814,7 +1032,10 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           )}
 
           {error && (
-            <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <p
+              role="alert"
+              className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
               {error}
             </p>
           )}

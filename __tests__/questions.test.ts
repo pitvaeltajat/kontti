@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  parseQuestionDrafts,
-  validateAndBuildAnswers,
-  withEventQuestions,
-  buildParticipantNames,
-  splitParticipantAnswers,
-  PARTICIPANT_NAME_QUESTION,
+  CONDITION_OPS,
   DIETARY_REQUIREMENTS_QUESTION,
+  PARTICIPANT_NAME_QUESTION,
+  evaluateCondition,
+  formatAnswer,
+  normalizeOptions,
+  parseQuestionDrafts,
+  resolveEventQuestions,
+  splitParticipantAnswers,
+  validateAndBuildAnswers,
   type ItemQuestionLike,
 } from '@/lib/questions';
 
@@ -39,6 +42,96 @@ const perks: ItemQuestionLike = {
   options: ['Pipo', 'Kassi'],
 };
 
+describe('normalizeOptions', () => {
+  it('accepts legacy string[] and trims, drops empties and de-dupes', () => {
+    expect(normalizeOptions([' S ', 'M', '', 'S', '  '])).toEqual([{ label: 'S' }, { label: 'M' }]);
+  });
+
+  it('accepts { label, description } objects', () => {
+    expect(
+      normalizeOptions([
+        { label: 'S', description: 'Pieni' },
+        { label: 'M' },
+        { label: 'S', description: 'dup' },
+      ]),
+    ).toEqual([{ label: 'S', description: 'Pieni' }, { label: 'M' }]);
+  });
+
+  it('returns [] for non-arrays', () => {
+    expect(normalizeOptions(null)).toEqual([]);
+    expect(normalizeOptions('S')).toEqual([]);
+  });
+});
+
+describe('evaluateCondition', () => {
+  it('treats a missing condition as visible', () => {
+    expect(evaluateCondition(null, {})).toBe(true);
+    expect(evaluateCondition(undefined, {})).toBe(true);
+  });
+
+  it('equals/notEquals compare scalars', () => {
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'equals', value: 'Kyllä' }, { q: 'Kyllä' }),
+    ).toBe(true);
+    expect(evaluateCondition({ questionId: 'q', op: 'equals', value: 'Kyllä' }, { q: 'Ei' })).toBe(
+      false,
+    );
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'notEquals', value: 'Kyllä' }, { q: 'Ei' }),
+    ).toBe(true);
+  });
+
+  it('equals/notEquals compare array membership', () => {
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'equals', value: 'Pipo' }, { q: ['Pipo', 'Kassi'] }),
+    ).toBe(true);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'equals', value: 'Hattu' }, { q: ['Pipo'] }),
+    ).toBe(false);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'notEquals', value: 'Hattu' }, { q: ['Pipo'] }),
+    ).toBe(true);
+  });
+
+  it('includes/notIncludes operate on arrays and dietary chips', () => {
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'includes', value: 'Pipo' }, { q: ['Pipo'] }),
+    ).toBe(true);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'notIncludes', value: 'Hattu' }, { q: ['Pipo'] }),
+    ).toBe(true);
+    expect(
+      evaluateCondition(
+        { questionId: 'q', op: 'includes', value: 'Kasvis' },
+        { q: { chips: ['Kasvis'], text: '' } },
+      ),
+    ).toBe(true);
+    expect(
+      evaluateCondition(
+        { questionId: 'q', op: 'notIncludes', value: 'Kasvis' },
+        { q: { chips: ['Vegaaninen'], text: '' } },
+      ),
+    ).toBe(true);
+  });
+
+  it('answered/empty share the non-empty check', () => {
+    expect(evaluateCondition({ questionId: 'q', op: 'answered' }, { q: 'x' })).toBe(true);
+    expect(evaluateCondition({ questionId: 'q', op: 'answered' }, { q: '' })).toBe(false);
+    expect(evaluateCondition({ questionId: 'q', op: 'empty' }, { q: '' })).toBe(true);
+    expect(evaluateCondition({ questionId: 'q', op: 'empty' }, { q: ['Pipo'] })).toBe(false);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'answered' }, { q: { chips: [], text: 'x' } }),
+    ).toBe(true);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'empty' }, { q: { chips: [], text: '' } }),
+    ).toBe(true);
+  });
+
+  it('exposes all six operators', () => {
+    expect(CONDITION_OPS).toHaveLength(6);
+  });
+});
+
 describe('validateAndBuildAnswers', () => {
   const questions = { itemA: [sizeQuestion, nameQuestion, optionalNumber], itemB: [perks] };
 
@@ -59,7 +152,14 @@ describe('validateAndBuildAnswers', () => {
     ]);
   });
 
-  it('requires a choice answer', () => {
+  it('honours required for choice questions (deliberate change)', () => {
+    const optionalRadio: ItemQuestionLike = { ...sizeQuestion, required: false };
+    const result = validateAndBuildAnswers({ itemA: [optionalRadio] }, { itemA: {} });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.snapshotsByItem.itemA).toEqual([]);
+  });
+
+  it('still requires a required choice answer', () => {
     const result = validateAndBuildAnswers(questions, { itemA: { q2: 'x' }, itemB: {} });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain('Hupparin koko');
@@ -74,22 +174,124 @@ describe('validateAndBuildAnswers', () => {
     if (!result.ok) expect(result.error).toContain('ei ole kelvollinen');
   });
 
-  it('requires required free-text answers and allows optional empty ones', () => {
-    const missingRequired = validateAndBuildAnswers(questions, {
-      itemA: { q1: 'S' },
-      itemB: { q4: ['Pipo'] },
-    });
-    expect(missingRequired.ok).toBe(false);
-    if (!missingRequired.ok) expect(missingRequired.error).toContain('Nimikyltin teksti');
+  it('enforces CHECKBOX min/max selections', () => {
+    const bounded: ItemQuestionLike = {
+      id: 'q5',
+      prompt: 'Iltapala',
+      type: 'CHECKBOX',
+      required: false,
+      options: ['Sämpylä', 'Puuromysli', 'Hedelmä'],
+      minSelections: 1,
+      maxSelections: 2,
+    };
+    const tooFew = validateAndBuildAnswers({ itemA: [bounded] }, { itemA: { q5: [] } });
+    expect(tooFew.ok).toBe(false);
+    if (!tooFew.ok) expect(tooFew.error).toContain('vähintään 1');
 
-    const optionalSkipped = validateAndBuildAnswers(questions, {
-      itemA: { q1: 'S', q2: 'x' },
-      itemB: { q4: ['Pipo'] },
-    });
-    expect(optionalSkipped.ok).toBe(true);
-    if (optionalSkipped.ok) {
-      expect(optionalSkipped.snapshotsByItem.itemA.some((s) => s.questionId === 'q3')).toBe(false);
+    const tooMany = validateAndBuildAnswers(
+      { itemA: [bounded] },
+      { itemA: { q5: ['Sämpylä', 'Puuromysli', 'Hedelmä'] } },
+    );
+    expect(tooMany.ok).toBe(false);
+    if (!tooMany.ok) expect(tooMany.error).toContain('enintään 2');
+
+    const ok = validateAndBuildAnswers(
+      { itemA: [bounded] },
+      { itemA: { q5: ['Sämpylä', 'Hedelmä'] } },
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.snapshotsByItem.itemA[0].answer).toEqual(['Sämpylä', 'Hedelmä']);
+  });
+
+  it('skips hidden questions entirely', () => {
+    const driver: ItemQuestionLike = {
+      id: 'q5',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const conditional: ItemQuestionLike = {
+      id: 'q6',
+      prompt: 'Noutopaikka',
+      type: 'TEXT',
+      required: true,
+      options: [],
+      showIf: { questionId: 'q5', op: 'equals', value: 'Kyllä' },
+    };
+    const hidden = validateAndBuildAnswers(
+      { itemA: [driver, conditional] },
+      { itemA: { q5: 'Ei' } },
+    );
+    expect(hidden.ok).toBe(true);
+    if (hidden.ok) {
+      expect(hidden.snapshotsByItem.itemA).toEqual([
+        { questionId: 'q5', prompt: 'Tarvitsetko kyydin?', type: 'RADIO', answer: 'Ei' },
+      ]);
     }
+
+    const shown = validateAndBuildAnswers(
+      { itemA: [driver, conditional] },
+      { itemA: { q5: 'Kyllä', q6: 'Asema' } },
+    );
+    expect(shown.ok).toBe(true);
+    if (shown.ok) expect(shown.snapshotsByItem.itemA).toHaveLength(2);
+  });
+
+  it('builds a DIETARY answer with chips and trimmed text', () => {
+    const dietary: ItemQuestionLike = {
+      id: 'q7',
+      prompt: 'Erityisruokavaliot',
+      type: 'DIETARY',
+      required: false,
+      options: [],
+    };
+    const result = validateAndBuildAnswers(
+      { itemA: [dietary] },
+      { itemA: { q7: { chips: ['Kasvis', 'Kasvis', ' Gluteeniton '], text: '  Ei pähkinöitä  ' } } },
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.snapshotsByItem.itemA[0].answer).toEqual({
+        chips: ['Kasvis', 'Gluteeniton'],
+        text: 'Ei pähkinöitä',
+      });
+    }
+  });
+
+  it('caps DIETARY text at 500 characters', () => {
+    const dietary: ItemQuestionLike = {
+      id: 'q7',
+      prompt: 'Erityisruokavaliot',
+      type: 'DIETARY',
+      required: false,
+      options: [],
+    };
+    const result = validateAndBuildAnswers(
+      { itemA: [dietary] },
+      { itemA: { q7: { chips: [], text: 'x'.repeat(600) } } },
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const answer = result.snapshotsByItem.itemA[0].answer;
+      expect(typeof answer === 'object' && !Array.isArray(answer) && answer.text.length).toBe(500);
+    }
+  });
+
+  it('requires a DIETARY answer when required', () => {
+    const dietary: ItemQuestionLike = {
+      id: 'q7',
+      prompt: 'Erityisruokavaliot',
+      type: 'DIETARY',
+      required: true,
+      options: [],
+    };
+    const result = validateAndBuildAnswers(
+      { itemA: [dietary] },
+      { itemA: { q7: { chips: [], text: '' } } },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('Erityisruokavaliot');
   });
 
   it('rejects non-numeric input for NUMBER questions', () => {
@@ -105,37 +307,6 @@ describe('validateAndBuildAnswers', () => {
     const result = validateAndBuildAnswers({ empty: [] }, undefined);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.snapshotsByItem.empty).toEqual([]);
-  });
-
-  it('accepts the one-entry-per-unit shape the cart sends for a single unit', () => {
-    const result = validateAndBuildAnswers(
-      { itemA: [DIETARY_REQUIREMENTS_QUESTION, sizeQuestion, nameQuestion], itemB: [perks] },
-      {
-        itemA: {
-          [DIETARY_REQUIREMENTS_QUESTION.id]: ['ei'],
-          q1: ['M'],
-          q2: ['Aatu Vaelta'],
-        },
-        itemB: { q4: [['Pipo']] },
-      },
-      { itemA: 1, itemB: 1 },
-    );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.snapshotsByItem.itemA).toEqual([
-        {
-          questionId: DIETARY_REQUIREMENTS_QUESTION.id,
-          prompt: DIETARY_REQUIREMENTS_QUESTION.prompt,
-          type: 'TEXT',
-          answer: 'ei',
-        },
-        { questionId: 'q1', prompt: 'Hupparin koko', type: 'RADIO', answer: 'M' },
-        { questionId: 'q2', prompt: 'Nimikyltin teksti', type: 'TEXT', answer: 'Aatu Vaelta' },
-      ]);
-      expect(result.snapshotsByItem.itemB).toEqual([
-        { questionId: 'q4', prompt: 'Lisävarusteet', type: 'CHECKBOX', answer: ['Pipo'] },
-      ]);
-    }
   });
 
   it('validates every question once per purchased unit', () => {
@@ -154,57 +325,56 @@ describe('validateAndBuildAnswers', () => {
       ]);
     }
   });
+
+  it('includes defaultKey and sectionId on the snapshot', () => {
+    const seeded: ItemQuestionLike = {
+      id: 'q8',
+      prompt: 'Osallistujan nimi',
+      type: 'TEXT',
+      required: true,
+      options: [],
+      defaultKey: 'participantName',
+      sectionId: 's1',
+    };
+    const result = validateAndBuildAnswers({ itemA: [seeded] }, { itemA: { q8: 'Aatu' } });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.snapshotsByItem.itemA[0]).toEqual({
+        questionId: 'q8',
+        prompt: 'Osallistujan nimi',
+        type: 'TEXT',
+        answer: 'Aatu',
+        defaultKey: 'participantName',
+        sectionId: 's1',
+      });
+    }
+  });
 });
 
-describe('withEventQuestions', () => {
-  it('prepends a mandatory participant name for events', () => {
-    const result = withEventQuestions(true, [nameQuestion]);
+describe('resolveEventQuestions', () => {
+  it('prepends the defaults for a legacy event', () => {
+    const result = resolveEventQuestions(true, false, [nameQuestion]);
     expect(result).toEqual([
       PARTICIPANT_NAME_QUESTION,
       DIETARY_REQUIREMENTS_QUESTION,
       nameQuestion,
     ]);
     expect(result[0].required).toBe(true);
-    expect(result[1].required).toBe(false);
+    expect(result[1].type).toBe('DIETARY');
+    expect(result[1].defaultKey).toBe('dietary');
+  });
+
+  it('leaves an initialized event untouched', () => {
+    expect(resolveEventQuestions(true, true, [nameQuestion])).toEqual([nameQuestion]);
   });
 
   it('leaves non-events untouched', () => {
-    expect(withEventQuestions(false, [nameQuestion])).toEqual([nameQuestion]);
-  });
-
-  it('still prepends the question for the cart to render', () => {
-    expect(withEventQuestions(true, [])[0]).toBe(PARTICIPANT_NAME_QUESTION);
-    expect(withEventQuestions(true, [])[1]).toBe(DIETARY_REQUIREMENTS_QUESTION);
-  });
-});
-
-describe('buildParticipantNames', () => {
-  it('returns no snapshot for a non-event', () => {
-    const r = buildParticipantNames(false, 3, undefined);
-    expect(r).toEqual({ ok: true, snapshot: null });
-  });
-
-  it('requires one name per unit of quantity', () => {
-    expect(buildParticipantNames(true, 3, ['Aatu', 'Bea']).ok).toBe(false);
-    expect(buildParticipantNames(true, 3, ['Aatu', '  ', 'Cee']).ok).toBe(false);
-    expect(buildParticipantNames(true, 1, undefined).ok).toBe(false);
-  });
-
-  it('snapshots all names, trimmed, when complete', () => {
-    const r = buildParticipantNames(true, 3, [' Aatu ', 'Bea', 'Cee', 'extra ignored']);
-    expect(r.ok).toBe(true);
-    if (r.ok)
-      expect(r.snapshot).toEqual({
-        questionId: 'osallistujan-nimi',
-        prompt: 'Osallistujan nimi',
-        type: 'TEXT',
-        answer: ['Aatu', 'Bea', 'Cee'],
-      });
+    expect(resolveEventQuestions(false, false, [nameQuestion])).toEqual([nameQuestion]);
   });
 });
 
 describe('splitParticipantAnswers', () => {
-  it('creates one row per participant and keeps their answers together', () => {
+  it('splits the legacy single name snapshot with a string[] answer', () => {
     expect(
       splitParticipantAnswers(2, [
         {
@@ -212,6 +382,35 @@ describe('splitParticipantAnswers', () => {
           prompt: 'Osallistujan nimi',
           type: 'TEXT',
           answer: ['Aatu', 'Bea'],
+        },
+        { questionId: 'q1', prompt: 'Ikä 1', type: 'NUMBER', answer: '12' },
+        { questionId: 'q1', prompt: 'Ikä 2', type: 'NUMBER', answer: '13' },
+      ]),
+    ).toEqual([
+      {
+        name: 'Aatu',
+        answers: [{ questionId: 'q1', prompt: 'Ikä', type: 'NUMBER', answer: '12' }],
+      },
+      { name: 'Bea', answers: [{ questionId: 'q1', prompt: 'Ikä', type: 'NUMBER', answer: '13' }] },
+    ]);
+  });
+
+  it('splits new per-participant name snapshots by defaultKey', () => {
+    expect(
+      splitParticipantAnswers(2, [
+        {
+          questionId: 'cuid1',
+          prompt: 'Osallistujan nimi 1',
+          type: 'TEXT',
+          answer: 'Aatu',
+          defaultKey: 'participantName',
+        },
+        {
+          questionId: 'cuid1',
+          prompt: 'Osallistujan nimi 2',
+          type: 'TEXT',
+          answer: 'Bea',
+          defaultKey: 'participantName',
         },
         { questionId: 'q1', prompt: 'Ikä 1', type: 'NUMBER', answer: '12' },
         { questionId: 'q1', prompt: 'Ikä 2', type: 'NUMBER', answer: '13' },
@@ -236,6 +435,28 @@ describe('splitParticipantAnswers', () => {
         },
       ]),
     ).toEqual([{ name: 'Aatu', answers: [] }]);
+  });
+
+  it('falls back to Osallistuja N when a name is missing', () => {
+    expect(splitParticipantAnswers(2, [])).toEqual([
+      { name: 'Osallistuja 1', answers: [] },
+      { name: 'Osallistuja 2', answers: [] },
+    ]);
+  });
+});
+
+describe('formatAnswer', () => {
+  it('formats strings, arrays and dietary answers', () => {
+    expect(formatAnswer('Aatu')).toBe('Aatu');
+    expect(formatAnswer(['Pipo', 'Kassi'])).toBe('Pipo, Kassi');
+    expect(formatAnswer({ chips: ['Kasvis', 'Gluteeniton'], text: '' })).toBe(
+      'Kasvis, Gluteeniton',
+    );
+    expect(formatAnswer({ chips: ['Kasvis'], text: 'Ei pähkinöitä' })).toBe(
+      'Kasvis — Ei pähkinöitä',
+    );
+    expect(formatAnswer({ chips: [], text: 'Vain teksti' })).toBe('Vain teksti');
+    expect(formatAnswer({ chips: [], text: '' })).toBe('');
   });
 });
 

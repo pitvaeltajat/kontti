@@ -5,10 +5,10 @@ import { getStripe, CHECKOUT_PAYMENT_METHOD_TYPES } from '@/lib/stripe';
 import { buildCheckout, type CheckoutRequestItem } from '@/lib/checkout';
 import {
   validateAndBuildAnswers,
-  buildParticipantNames,
   splitParticipantAnswers,
-  PARTICIPANT_NAME_QUESTION,
-  DIETARY_REQUIREMENTS_QUESTION,
+  resolveEventQuestions,
+  normalizeOptions,
+  toStoredCondition,
   type AnswersByItem,
   type ItemQuestionLike,
 } from '@/lib/questions';
@@ -246,11 +246,23 @@ export async function POST(req: Request) {
       prompt: q.prompt,
       type: q.type,
       required: q.required,
-      options: q.options as string[],
+      options: normalizeOptions(q.options),
+      helpText: q.helpText,
+      minSelections: q.minSelections,
+      maxSelections: q.maxSelections,
+      showIf: toStoredCondition(q.showIf),
+      sectionId: q.sectionId,
+      defaultKey: q.defaultKey,
     });
   }
   for (const item of items) {
-    if (item.isEvent) questionsByItem[item.id]?.unshift(DIETARY_REQUIREMENTS_QUESTION);
+    const existing = questionsByItem[item.id];
+    if (!existing) continue;
+    questionsByItem[item.id] = resolveEventQuestions(
+      item.isEvent,
+      item.questionsInitialized,
+      existing,
+    );
   }
   const answers =
     typeof payload.answers === 'object' && payload.answers !== null
@@ -262,19 +274,6 @@ export async function POST(req: Request) {
   const answerResult = validateAndBuildAnswers(questionsByItem, answers, quantityByItem);
   if (!answerResult.ok) {
     return NextResponse.json({ error: answerResult.error }, { status: 400 });
-  }
-
-  // Events require one participant name per unit - validated against the real
-  // quantity and prepended to that line's answer snapshot.
-  for (const line of result.lines) {
-    const raw = answers?.[line.itemId]?.[PARTICIPANT_NAME_QUESTION.id];
-    const participants = buildParticipantNames(eventItemIds.has(line.itemId), line.quantity, raw);
-    if (!participants.ok) {
-      return NextResponse.json({ error: participants.error }, { status: 400 });
-    }
-    if (participants.snapshot) {
-      (answerResult.snapshotsByItem[line.itemId] ??= []).unshift(participants.snapshot);
-    }
   }
 
   const rawEmail = typeof payload.email === 'string' ? payload.email.trim() : '';

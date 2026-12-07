@@ -6,6 +6,7 @@ import { SearchX, ShoppingBag } from 'lucide-react';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -238,7 +239,7 @@ export default async function AdminOrdersPage({
                       ? (line.answers as {
                           questionId: string;
                           prompt?: string;
-                          answer?: string | string[];
+                          answer?: AnswerValue;
                         }[])
                       : [];
                     return (
@@ -267,9 +268,7 @@ export default async function AdminOrdersPage({
                             {answers.map((answer) => (
                               <li key={answer.questionId}>
                                 {answer.prompt}:{' '}
-                                {Array.isArray(answer.answer)
-                                  ? answer.answer.join(', ')
-                                  : answer.answer}
+                                {answer.answer !== undefined ? formatAnswer(answer.answer) : ''}
                               </li>
                             ))}
                           </ul>

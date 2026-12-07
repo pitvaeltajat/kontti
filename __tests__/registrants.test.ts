@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { registrantStatus, type RegistrantRow } from '@/components/admin/registrants-table';
+import { formatAnswer } from '@/lib/questions';
 
 function row(overrides: Partial<RegistrantRow> = {}): RegistrantRow {
   return {
@@ -45,5 +46,15 @@ describe('registrantStatus', () => {
         row({ status: 'CANCELLED', participantRefundedAt: '2026-01-02T00:00:00.000Z' }),
       ),
     ).toBe('REFUNDED');
+  });
+});
+
+describe('formatAnswer', () => {
+  it('formats the answer shapes shown in the registrants table', () => {
+    expect(formatAnswer('Aatu')).toBe('Aatu');
+    expect(formatAnswer(['Pipo', 'Kassi'])).toBe('Pipo, Kassi');
+    expect(formatAnswer({ chips: ['Kasvis'], text: 'Ei pähkinöitä' })).toBe(
+      'Kasvis — Ei pähkinöitä',
+    );
   });
 });

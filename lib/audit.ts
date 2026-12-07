@@ -34,6 +34,7 @@ export type AuditEntityType =
   | 'user'
   | 'kammi_booking'
   | 'accounting_class'
+  | 'question_template'
   | 'settings';
 
 /** The action taxonomy: dotted code -> Finnish label + filter category. */
@@ -82,6 +83,10 @@ export const AUDIT_ACTIONS: Record<string, { label: string; category: AuditCateg
   'settings.invoice_update': { label: 'Laskutusasetukset muutettu', category: 'settings' },
   'accounting_class.create': { label: 'Kirjanpitoluokka luotu', category: 'settings' },
   'accounting_class.delete': { label: 'Kirjanpitoluokka poistettu', category: 'settings' },
+
+  'question_template.create': { label: 'Kysymyssarja luotu', category: 'settings' },
+  'question_template.update': { label: 'Kysymyssarja muokattu', category: 'settings' },
+  'question_template.delete': { label: 'Kysymyssarja poistettu', category: 'settings' },
 };
 
 export const ACTION_CATEGORY_LABEL: Record<AuditCategory, string> = {
@@ -104,6 +109,7 @@ export const ENTITY_LABELS: Record<AuditEntityType, string> = {
   user: 'Käyttäjä',
   kammi_booking: 'Varaus',
   accounting_class: 'Kirjanpitoluokka',
+  question_template: 'Kysymyssarja',
   settings: 'Asetukset',
 };
 
@@ -132,6 +138,9 @@ export const fieldLabels: Record<string, string> = {
   refundedAt: 'Hyvitetty',
   paidAt: 'Maksettu',
   keycode: 'Ovikoodi (salainen)',
+  title: 'Otsikko',
+  description: 'Kuvaus',
+  questionCount: 'Kysymysten määrä',
 };
 
 /** Values that must never be written to the log; recorded as "changed". */
@@ -263,6 +272,8 @@ export function entityHref(
       return `/admin/kammi/${entityId}`;
     case 'accounting_class':
       return '/admin/accounting-classes';
+    case 'question_template':
+      return '/admin/question-templates';
     default:
       return null;
   }

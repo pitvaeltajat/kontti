@@ -10,7 +10,14 @@ import { formatCents, parseEurosInput } from '@/lib/money';
 import { buildChanges, shortOrderId } from '@/lib/audit';
 import { recordAudit, currentActor } from '@/lib/audit-record';
 import { lowestVariantPrice } from '@/lib/catalog';
-import { parseQuestionDrafts } from '@/lib/questions';
+import {
+  orderQuestionsBySection,
+  parseQuestionDrafts,
+  parseQuestionSchema,
+  type ParsedQuestion,
+  type QuestionSchemaDraft,
+} from '@/lib/questions';
+import { Prisma, type QuestionType as PrismaQuestionType } from '@prisma/client';
 import { LEADER_DISCOUNT_CODE, normalizeCode } from '@/lib/discount';
 import { isSystemCategorySlug } from '@/lib/categories';
 import { savedRedirect } from '@/lib/saved-redirect';
@@ -135,6 +142,92 @@ export async function setUserRole(formData: FormData): Promise<void> {
 }
 
 // --- Items ----------------------------------------------------------------
+
+/** Replace an item's sections and questions with a parsed builder schema. */
+async function persistQuestionSchema(
+  tx: Prisma.TransactionClient,
+  itemId: string,
+  schema: QuestionSchemaDraft,
+): Promise<void> {
+  await tx.itemQuestion.deleteMany({ where: { itemId } });
+  await tx.questionSection.deleteMany({ where: { itemId } });
+
+  const sectionIdByKey = new Map<string, string>();
+  for (const [index, section] of schema.sections.entries()) {
+    const created = await tx.questionSection.create({
+      data: {
+        itemId,
+        title: section.title,
+        description: section.description ?? '',
+        defaultKey: section.defaultKey ?? null,
+        sortOrder: index,
+      },
+    });
+    sectionIdByKey.set(section.key, created.id);
+  }
+
+  const questionIdByKey = new Map<string, string>();
+  // Reads order questions by `sortOrder` alone, so the counter must be global
+  // across sections (sections keep their own index). Ordering the schema by
+  // section first keeps `showIf` references pointing at earlier questions.
+  const ordered = orderQuestionsBySection(schema);
+  let globalIndex = 0;
+  for (const question of ordered.questions) {
+    const sectionId = question.sectionKey
+      ? (sectionIdByKey.get(question.sectionKey) ?? null)
+      : null;
+    const sortOrder = globalIndex++;
+    const showIf = question.showIf
+      ? {
+          questionId: questionIdByKey.get(question.showIf.questionKey) ?? '',
+          op: question.showIf.op,
+          value: question.showIf.value,
+        }
+      : null;
+    const created = await tx.itemQuestion.create({
+      data: {
+        itemId,
+        prompt: question.prompt,
+        type: question.type as PrismaQuestionType,
+        required: question.required,
+        options: question.options,
+        helpText: question.helpText ?? null,
+        minSelections: question.type === 'CHECKBOX' ? (question.minSelections ?? null) : null,
+        maxSelections: question.type === 'CHECKBOX' ? (question.maxSelections ?? null) : null,
+        showIf: showIf && showIf.questionId ? showIf : Prisma.DbNull,
+        sectionId,
+        defaultKey: question.defaultKey ?? null,
+        sortOrder,
+      },
+    });
+    questionIdByKey.set(question.key, created.id);
+  }
+}
+
+/** Legacy `questions` fallback: one flat "Kysymykset" section. */
+async function persistLegacyQuestions(
+  tx: Prisma.TransactionClient,
+  itemId: string,
+  rows: ParsedQuestion[],
+): Promise<void> {
+  await tx.itemQuestion.deleteMany({ where: { itemId } });
+  await tx.questionSection.deleteMany({ where: { itemId } });
+  if (rows.length === 0) return;
+  const section = await tx.questionSection.create({
+    data: { itemId, title: 'Kysymykset', description: '', sortOrder: 0 },
+  });
+  await tx.itemQuestion.createMany({
+    data: rows.map((question, index) => ({
+      itemId,
+      prompt: question.prompt,
+      type: question.type as PrismaQuestionType,
+      required: question.required,
+      options: question.options,
+      sectionId: section.id,
+      sortOrder: index,
+    })),
+  });
+}
 
 export async function saveItem(
   prev: ActionResult | undefined,
@@ -339,13 +432,23 @@ export async function saveItem(
     return { error: 'Tarkista tapahtuman ilmoitusosoitteet.' };
   }
 
-  // Checkout questions come as a JSON string; an empty array clears them.
-  let questionRows: { prompt: string; type: string; required: boolean; options: string[] }[] = [];
-  const questionsRaw = ((formData.get('questions') as string) ?? '').trim();
-  if (questionsRaw) {
-    const parsed = parseQuestionDrafts(questionsRaw);
+  // Checkout questions come as a sectioned schema JSON string. The legacy
+  // `questions` field is still accepted as a fallback.
+  let schema: QuestionSchemaDraft | null = null;
+  const schemaRaw = ((formData.get('questionSchema') as string) ?? '').trim();
+  if (schemaRaw) {
+    const parsed = parseQuestionSchema(schemaRaw);
     if (!parsed.ok) return { error: parsed.error };
-    questionRows = parsed.questions;
+    schema = parsed.schema;
+  }
+  let legacyQuestionRows: ParsedQuestion[] = [];
+  if (!schema) {
+    const questionsRaw = ((formData.get('questions') as string) ?? '').trim();
+    if (questionsRaw) {
+      const parsed = parseQuestionDrafts(questionsRaw);
+      if (!parsed.ok) return { error: parsed.error };
+      legacyQuestionRows = parsed.questions;
+    }
   }
 
   const variantRows: { name: string | null; priceCents: number; sortOrder: number }[] = [];
@@ -417,6 +520,7 @@ export async function saveItem(
     createdByEmail: isEvent ? (existingCreatedByEmail ?? actorEmail) : null,
     description,
     isEvent,
+    questionsInitialized: true,
     startsAt,
     endsAt,
     registrationDeadline,
@@ -483,19 +587,11 @@ export async function saveItem(
           update: { itemId: id },
         });
       }
-      await tx.itemQuestion.deleteMany({ where: { itemId: id } });
       await tx.itemVariant.deleteMany({ where: { itemId: id } });
-      if (questionRows.length > 0) {
-        await tx.itemQuestion.createMany({
-          data: questionRows.map((q, index) => ({
-            itemId: id,
-            prompt: q.prompt,
-            type: q.type as 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX',
-            required: q.required,
-            options: q.options,
-            sortOrder: index,
-          })),
-        });
+      if (schema) {
+        await persistQuestionSchema(tx, id, schema);
+      } else {
+        await persistLegacyQuestions(tx, id, legacyQuestionRows);
       }
       if (variantRows.length > 0) {
         await tx.itemVariant.createMany({
@@ -520,18 +616,14 @@ export async function saveItem(
       const item = await tx.item.create({
         data: {
           ...data,
-          questions: {
-            create: questionRows.map((q, index) => ({
-              prompt: q.prompt,
-              type: q.type as 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX',
-              required: q.required,
-              options: q.options,
-              sortOrder: index,
-            })),
-          },
           variants: { create: variantRows },
         },
       });
+      if (schema) {
+        await persistQuestionSchema(tx, item.id, schema);
+      } else {
+        await persistLegacyQuestions(tx, item.id, legacyQuestionRows);
+      }
       await recordAudit(
         {
           actor,

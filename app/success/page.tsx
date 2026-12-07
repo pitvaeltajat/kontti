@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { formatCents } from '@/lib/money';
+import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ClearCartOnSuccess } from '@/components/clear-cart-on-success';
@@ -147,7 +148,7 @@ export default async function SuccessPage({
                       ? (line.answers as {
                           questionId: string;
                           prompt?: string;
-                          answer?: string | string[];
+                          answer?: AnswerValue;
                         }[])
                       : [];
                     return (
@@ -166,9 +167,7 @@ export default async function SuccessPage({
                             {answers.map((answer) => (
                               <li key={answer.questionId}>
                                 {answer.prompt}:{' '}
-                                {Array.isArray(answer.answer)
-                                  ? answer.answer.join(', ')
-                                  : answer.answer}
+                                {answer.answer !== undefined ? formatAnswer(answer.answer) : ''}
                               </li>
                             ))}
                           </ul>

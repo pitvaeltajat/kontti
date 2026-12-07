@@ -13,6 +13,7 @@ import { loadStripe } from '@stripe/stripe-js';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { cartStore } from '@/lib/cart';
 import { formatCents } from '@/lib/money';
+import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { Button } from '@/components/ui/button';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,7 +27,7 @@ const stripePromise = stripePublishableKey ? loadStripe(stripePublishableKey) : 
 type PaymentAnswer = {
   questionId: string;
   prompt?: string;
-  answer?: string | string[];
+  answer?: AnswerValue;
 };
 
 type PaymentLine = {
@@ -230,7 +231,7 @@ function OrderSummary({ data }: { data: PaymentData }) {
               {line.answers.map((answer) => (
                 <li key={answer.questionId}>
                   {answer.prompt}:{' '}
-                  {Array.isArray(answer.answer) ? answer.answer.join(', ') : answer.answer}
+                  {answer.answer !== undefined ? formatAnswer(answer.answer) : ''}
                 </li>
               ))}
             </ul>

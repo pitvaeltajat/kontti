@@ -4,10 +4,11 @@ import { formatEventDates } from '@/lib/catalog';
 import { getStripe } from '@/lib/stripe';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail } from './ses-client';
 
-type Answer = { prompt?: string; answer?: string | string[] };
+type Answer = { prompt?: string; answer?: AnswerValue };
 
 export type OrderEmailData = {
   id: string;
@@ -38,13 +39,14 @@ function emailImageUrl(imageUrl: string | null): string | null {
 }
 
 function renderAnswers(answers: Answer[]): string {
-  const parts = answers
-    .filter((a) => a.answer !== undefined && a.answer !== '')
-    .map((a) => {
-      const value = Array.isArray(a.answer) ? a.answer.join(', ') : (a.answer ?? '');
-      const prompt = a.prompt ? `${escapeHtml(a.prompt)}: ` : '';
-      return `${prompt}${escapeHtml(value)}`;
-    });
+  const parts: string[] = [];
+  for (const a of answers) {
+    if (a.answer === undefined) continue;
+    const value = formatAnswer(a.answer);
+    if (!value) continue;
+    const prompt = a.prompt ? `${escapeHtml(a.prompt)}: ` : '';
+    parts.push(`${prompt}${escapeHtml(value)}`);
+  }
   return parts.length ? `<div class="answers">${parts.join('<br>')}</div>` : '';
 }
 

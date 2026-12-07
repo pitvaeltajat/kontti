@@ -43,6 +43,7 @@ export function adminNavSections(superadmin: boolean): AdminNavSection[] {
             label: 'Ylläpito',
             links: [
               { href: '/admin/accounting-classes', label: 'Kirjanpitoluokat' },
+              { href: '/admin/question-templates', label: 'Kysymyssarjat' },
               { href: '/admin/settings', label: 'Etusivun banneri' },
               { href: '/admin/settings/laskutus', label: 'Laskutus' },
               { href: '/admin/users', label: 'Käyttäjät' },

@@ -7,10 +7,10 @@ import { Plus, Trash2, Upload, X } from 'lucide-react';
 import type { Category } from '@prisma/client';
 import { saveItem } from '@/lib/actions/admin';
 import {
-  DIETARY_REQUIREMENTS_QUESTION,
-  PARTICIPANT_NAME_QUESTION,
-  QUESTION_TYPES,
-  type QuestionType,
+  buildInitialQuestionSchema,
+  validateQuestionSchema,
+  type QuestionSchemaDraft,
+  type StoredCondition,
 } from '@/lib/questions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select } from '@/components/ui/select';
 import { ItemImage } from '@/components/item-image';
 import { KuvatPicker } from '@/components/admin/kuvat-picker';
+import { QuestionBuilder } from '@/components/admin/question-builder';
+import type { QuestionTemplateOption } from '@/lib/questionTemplates';
 import { DEFAULT_EVENT_ACCOUNTING_CLASS_NAME } from '@/lib/accounting';
 import { slugify } from '@/lib/slug';
 import { EventDateFields } from '@/components/admin/event-date-fields';
@@ -51,22 +53,22 @@ export type ItemFormValues = {
   invoiceTermDays: number | null;
   /** "YYYY-MM-DD" for the native date input, or null. */
   invoiceDueDate: string | null;
+  questionsInitialized: boolean;
+  sections: { id: string; title: string; description: string; sortOrder: number }[];
   questions: {
     id: string;
     prompt: string;
     type: string;
     required: boolean;
-    options: string[];
+    options: { label: string; description?: string }[];
+    helpText?: string | null;
+    minSelections?: number | null;
+    maxSelections?: number | null;
+    showIf?: StoredCondition | null;
+    sectionId?: string | null;
+    defaultKey?: string | null;
   }[];
   variants: { id: string; name: string | null; priceCents: number }[];
-};
-
-type QuestionDraft = {
-  key: string;
-  prompt: string;
-  type: QuestionType;
-  required: boolean;
-  optionsText: string;
 };
 
 type VariantDraft = { key: string; name: string; price: string };
@@ -106,20 +108,6 @@ const INVOICE_TERM_OPTIONS: { value: 'default' | 'days' | 'date'; label: string 
   { value: 'date', label: 'Kiinteä eräpäivä' },
 ];
 
-function draftFromQuestion(question: ItemFormValues['questions'][number]): QuestionDraft {
-  return {
-    key: question.id,
-    prompt: question.prompt,
-    type: question.type as QuestionType,
-    required: question.required,
-    optionsText: question.options.join('\n'),
-  };
-}
-
-function emptyDraft(): QuestionDraft {
-  return { key: crypto.randomUUID(), prompt: '', type: 'TEXT', required: true, optionsText: '' };
-}
-
 function draftFromVariant(variant: ItemFormValues['variants'][number]): VariantDraft {
   return {
     key: variant.id,
@@ -137,6 +125,8 @@ export function ItemForm({
   eventMode = false,
   invoiceSettingsConfigured = true,
   returnHref = eventMode ? '/admin/events' : '/admin/items',
+  templates = [],
+  canManageTemplates = false,
 }: {
   categories: Category[];
   accountingClasses: { id: string; name: string }[];
@@ -150,11 +140,21 @@ export function ItemForm({
    * PDF invoice; when false the INVOICE mode cannot be saved. */
   invoiceSettingsConfigured?: boolean;
   returnHref?: string;
+  /** Reusable question sets offered in the builder. */
+  templates?: QuestionTemplateOption[];
+  /** Superadmins may save the current questions as a reusable set. */
+  canManageTemplates?: boolean;
 }) {
   const [state, action, pending] = useActionState(saveItem, undefined);
-  const [questions, setQuestions] = useState<QuestionDraft[]>(
-    item?.questions?.map(draftFromQuestion) ?? [],
+  const [schema, setSchema] = useState<QuestionSchemaDraft>(() =>
+    buildInitialQuestionSchema({
+      isEvent: eventMode,
+      questionsInitialized: item?.questionsInitialized ?? false,
+      sections: item?.sections ?? [],
+      questions: item?.questions ?? [],
+    }),
   );
+  const [schemaError, setSchemaError] = useState<string | null>(null);
   const [variants, setVariants] = useState<VariantDraft[]>(
     item?.variants?.length
       ? item.variants.map(draftFromVariant)
@@ -206,6 +206,13 @@ export function ItemForm({
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     setTouched({ name: true, stock: true });
     setSubmitAttempted(true);
+    const validation = validateQuestionSchema(schema);
+    if (!validation.ok) {
+      event.preventDefault();
+      setSchemaError(validation.problems[0]);
+      document.getElementById('question-builder')?.focus();
+      return;
+    }
     if (nameInvalid || stockInvalid || invoiceBlocked) {
       event.preventDefault();
       if (!invoiceBlocked) {
@@ -232,10 +239,6 @@ export function ItemForm({
     );
     setNotificationSearch('');
     setHighlightedNotificationIndex(0);
-  }
-
-  function updateQuestion(key: string, patch: Partial<QuestionDraft>) {
-    setQuestions((prev) => prev.map((q) => (q.key === key ? { ...q, ...patch } : q)));
   }
 
   async function onPickImage(event: React.ChangeEvent<HTMLInputElement>) {
@@ -284,18 +287,7 @@ export function ItemForm({
         Täytä perustiedot ja julkaisuasetukset. Tähdellä (*) merkityt kentät ovat pakollisia.
       </p>
       {item?.id && <input type="hidden" name="id" value={item.id} />}
-      <input
-        type="hidden"
-        name="questions"
-        value={JSON.stringify(
-          questions.map((q) => ({
-            prompt: q.prompt,
-            type: q.type,
-            required: q.required,
-            optionsText: q.optionsText,
-          })),
-        )}
-      />
+      <input type="hidden" name="questionSchema" value={JSON.stringify(schema)} />
       <input
         type="hidden"
         name="variants"
@@ -973,116 +965,18 @@ export function ItemForm({
         )}
       </div>
 
-      {/* Checkout questions */}
-      <div className="space-y-3 rounded-md border bg-background p-4">
-        <div className="flex items-center justify-between">
-          <Label className="text-sm font-semibold">Kysymykset kassalla</Label>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={() => setQuestions((prev) => [...prev, emptyDraft()])}
-          >
-            <Plus /> Lisää kysymys
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Ostaja vastaa näihin ostoskorissa ennen maksua (esim. hupparin koko tai nimikyltin
-          teksti). Vastaukset tallentuvat tilaukselle.
-        </p>
-        {isEvent && (
-          <div className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-3">
-            <p className="text-sm font-semibold">Tapahtuman pakolliset kysymykset</p>
-            <p className="text-xs text-muted-foreground">
-              Nämä kysytään aina ilmoittautumisen yhteydessä. Niitä ei tarvitse lisätä itse.
-            </p>
-            {[PARTICIPANT_NAME_QUESTION, DIETARY_REQUIREMENTS_QUESTION].map((question, index) => (
-              <div key={question.id} className="rounded-md border bg-card p-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">{index + 1}.</span>
-                  <span className="text-sm font-medium">{question.prompt}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    {question.required ? 'Vastaus pakollinen' : 'Vastaus valinnainen'}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {questions.length === 0 && (
-          <p className="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-            {eventMode
-              ? 'Ei lisäkysymyksiä - tapahtuma ostetaan suoraan ilman lisätietoja.'
-              : 'Ei kysymyksiä - tuote ostetaan suoraan ilman lisätietoja.'}
-          </p>
-        )}
-        {questions.map((q, index) => (
-          <div key={q.key} className="space-y-2 rounded-md border bg-card p-3">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="flex flex-1 items-center gap-2">
-                <span className="text-xs font-medium text-muted-foreground">{index + 1}.</span>
-                <Input
-                  aria-label={`Kysymyksen ${index + 1} teksti`}
-                  value={q.prompt}
-                  onChange={(e) => updateQuestion(q.key, { prompt: e.target.value })}
-                  placeholder="Kysymysteksti, esim. Hupparin koko"
-                  className="flex-1"
-                />
-                <button
-                  type="button"
-                  aria-label="Poista kysymys"
-                  className="tap-target text-muted-foreground transition-colors hover:text-destructive"
-                  onClick={() => setQuestions((prev) => prev.filter((x) => x.key !== q.key))}
-                >
-                  <Trash2 className="size-4" />
-                </button>
-              </div>
-              <Select
-                aria-label={`Kysymyksen ${index + 1} tyyppi`}
-                value={q.type}
-                onChange={(e) => updateQuestion(q.key, { type: e.target.value as QuestionType })}
-                className="w-full sm:w-40"
-              >
-                {QUESTION_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {type === 'TEXT'
-                      ? 'Teksti'
-                      : type === 'NUMBER'
-                        ? 'Numero'
-                        : type === 'RADIO'
-                          ? 'Valinta (yksi)'
-                          : 'Valinta (useita)'}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className="flex items-center gap-4">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={q.required}
-                  onChange={(e) => updateQuestion(q.key, { required: e.target.checked })}
-                  className="size-4 accent-[hsl(244,51%,24%)]"
-                />
-                Pakollinen
-              </label>
-              {(q.type === 'RADIO' || q.type === 'CHECKBOX') && (
-                <span className="text-xs text-muted-foreground">
-                  Valintakysymys on aina pakollinen.
-                </span>
-              )}
-            </div>
-            {(q.type === 'RADIO' || q.type === 'CHECKBOX') && (
-              <Textarea
-                aria-label={`Kysymyksen ${index + 1} vaihtoehdot`}
-                rows={3}
-                value={q.optionsText}
-                onChange={(e) => updateQuestion(q.key, { optionsText: e.target.value })}
-                placeholder={'Yksi vaihtoehto per rivi, esim.\nS\nM\nL'}
-              />
-            )}
-          </div>
-        ))}
+      <div id="question-builder" tabIndex={-1} className="scroll-mt-24 outline-none">
+        <QuestionBuilder
+          value={schema}
+          onChange={(next) => {
+            setSchema(next);
+            setSchemaError(null);
+          }}
+          eventMode={eventMode}
+          templates={templates}
+          canManageTemplates={canManageTemplates}
+          error={schemaError}
+        />
       </div>
 
       <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:items-center">
