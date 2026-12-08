@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { formatCents } from '@/lib/money';
 import { orderLineTotalCents } from '@/lib/checkout';
+import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -72,6 +73,9 @@ export default async function InvoiceSuccessPage({
   const paid = order?.status === 'PAID' || order?.status === 'COMPLETED';
   const cancelled = order?.status === 'CANCELLED';
   const batchPending = Boolean(order && !order.stripeInvoiceId && !paid);
+  const reference = order
+    ? formatRfReference(referenceForInvoice(order.invoiceNumber?.trim() || order.id))
+    : null;
 
   // The virtual account is created per invoice by Stripe. Fetch it on demand so
   // the bank details are never stored in plain text; a Stripe failure just
@@ -213,9 +217,9 @@ export default async function InvoiceSuccessPage({
                         </dd>
                       </div>
                       <div className="grid gap-0.5 sm:contents">
-                        <dt className="text-muted-foreground">Viitenumero</dt>
+                        <dt className="text-muted-foreground">RF-viite</dt>
                         <dd className="break-words font-mono font-semibold [overflow-wrap:anywhere]">
-                          {order.invoiceNumber ?? order.id}
+                          {reference}
                         </dd>
                       </div>
                       <div className="grid gap-0.5 sm:contents">

@@ -5,6 +5,7 @@ import { formatEventDates } from '@/lib/catalog';
 import { getStripe } from '@/lib/stripe';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail } from './ses-client';
@@ -339,6 +340,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
 
   const invoiceNumber = order.invoiceNumber ?? orderNumber(order.id);
+  const referenceBase = order.invoiceNumber?.trim() || order.id;
   const seller = {
     legalName: settings?.legalName ?? '',
     businessId: settings?.businessId ?? '',
@@ -375,7 +377,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     accountHolder: iban?.account_holder_name ?? seller.legalName,
     iban: iban?.iban ?? '',
     bic: iban?.bic ?? '',
-    reference: invoiceNumber,
+    reference: formatRfReference(referenceForInvoice(referenceBase)),
     amountCents: order.totalCents,
     dueDate,
   };
@@ -419,7 +421,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
       Saaja: ${escapeHtml(payment.accountHolder)}<br>
       IBAN: ${escapeHtml(payment.iban)}<br>
       BIC: ${escapeHtml(payment.bic)}<br>
-      Viitenumero: ${escapeHtml(payment.reference)}<br>
+      RF-viite: ${escapeHtml(payment.reference)}<br>
       Eräpäivä: ${formatInvoiceDate(dueDate)}<br>
       Summa: ${formatCents(order.totalCents)}
     </div>

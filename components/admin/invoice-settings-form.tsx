@@ -169,12 +169,12 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
             <div>
               <h2 className="text-base font-semibold">Laskun asetukset</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Viitenumeron muoto, maksuaika ja laskun alatunniste.
+                Laskun numeron etuliite, maksuaika ja laskun alatunniste.
               </p>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Viitteen etuliite" htmlFor="refPrefix" hint="Esim. PITVA-2026-0001.">
+              <Field label="Laskunumeron etuliite" htmlFor="refPrefix" hint="Esim. PITVA-2026-0001.">
                 <Input
                   id="refPrefix"
                   name="refPrefix"
@@ -267,7 +267,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
                   Maksutiedot
                 </p>
                 <p>
-                  Viitenumero <span className="font-mono">1234 5678 9012 3456</span>
+                  RF-viite <span className="font-mono">RF18 1234 5678 9</span>
                 </p>
                 <p>
                   IBAN <span className="font-mono">FI00 0000 0000 0000 00</span>
@@ -283,7 +283,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            IBAN, BIC ja viitenumero ovat esimerkkejä. Jokaiselle laskulle Stripe luo oman
+            IBAN, BIC ja RF-viite ovat esimerkkejä. Jokaiselle laskulle Stripe luo oman
             virtuaalitilin, joka täsmäytetään automaattisesti.
           </p>
         </div>

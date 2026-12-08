@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { renderInvoicePdf, type InvoicePdfData } from '@/lib/invoicePdf';
+import { formatRfReference } from '@/lib/rfReference';
 
 const fixture: InvoicePdfData = {
   seller: {
@@ -23,9 +24,9 @@ const fixture: InvoicePdfData = {
   totalCents: 3500,
   payment: {
     accountHolder: 'Pitkäjärven Vaeltajat ry',
-    iban: 'FI00 0000 0000 0000 00',
-    bic: 'NDEAFIHH',
-    reference: 'PITVA-2026-0001',
+    iban: 'NL91 ABNA 0417 1643 00',
+    bic: 'ABNANL2A',
+    reference: formatRfReference('RF18 1234 5678 9'),
     amountCents: 3500,
     dueDate: new Date('2026-12-14T00:00:00.000Z'),
   },
@@ -172,5 +173,30 @@ describe('renderInvoicePdf', () => {
     expect(alv!.y - billTo!.y).toBeGreaterThanOrEqual(30);
     // Sanity: the ALV line was actually rendered below the top margin.
     expect(alv!.y).toBeLessThan(841.89 - 50);
+  });
+
+  it('draws the EPC QR label when the payment is eligible', async () => {
+    const bytes = await renderInvoicePdf(fixture);
+    const doc = await PDFDocument.load(bytes);
+    const placements = extractPlacements(readPageContent(doc, 0));
+    expect(placements.some((p) => p.text === 'Skannaa maksaaksesi')).toBe(true);
+  });
+
+  it('omits the QR and shows the fallback when there is no IBAN', async () => {
+    const bytes = await renderInvoicePdf({
+      ...fixture,
+      payment: { ...fixture.payment, iban: '', bic: '' },
+    });
+    const doc = await PDFDocument.load(bytes);
+    const placements = extractPlacements(readPageContent(doc, 0));
+    expect(placements.some((p) => p.text === 'Skannaa maksaaksesi')).toBe(false);
+    expect(placements.some((p) => p.text === 'Maksutiedot toimitetaan erikseen.')).toBe(true);
+  });
+
+  it('renders a normal invoice without throwing on a single page', async () => {
+    const bytes = await renderInvoicePdf(fixture);
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getPageCount()).toBe(1);
   });
 });

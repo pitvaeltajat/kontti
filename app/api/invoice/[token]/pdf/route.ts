@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
 
 export const runtime = 'nodejs';
 
@@ -76,6 +77,7 @@ export async function GET(
     order.invoiceDueAt ?? new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
 
   const invoiceNumber = order.invoiceNumber ?? order.id;
+  const referenceBase = order.invoiceNumber?.trim() || order.id;
   const seller = {
     legalName: settings?.legalName ?? '',
     businessId: settings?.businessId ?? '',
@@ -112,7 +114,7 @@ export async function GET(
     accountHolder: iban?.account_holder_name ?? seller.legalName,
     iban: iban?.iban ?? '',
     bic: iban?.bic ?? '',
-    reference: invoiceNumber,
+    reference: formatRfReference(referenceForInvoice(referenceBase)),
     amountCents: order.totalCents,
     dueDate,
   };
