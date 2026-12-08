@@ -38,7 +38,7 @@ export function SiteBanner({
             Pitkäjärven Vaeltajat ry
           </h1>
           <p className="mt-2 max-w-xl text-sm text-foreground/75 md:text-base">
-            Huivit, merkit ja tapahtumailmoittautumiset yhdessä paikassa.
+            Partiolippukunta Pitkäjärven Vaeltajien nettikauppa ja ilmoittautumisportaali.
           </p>
         </div>
 

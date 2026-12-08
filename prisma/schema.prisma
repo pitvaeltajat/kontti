@@ -79,8 +79,9 @@ model Item {
   /// Inactive items are not shown in the catalog or buyable, but keep their
   /// order history (a discontinued product). The hard off switch.
   active         Boolean        @default(true)
-  /// An event is a special item: a registration/fee with start+end dates that
-  /// auto-hides from listings one week after it ends. Managed by event admins.
+  /// An event is a special item: a registration/fee with start+end dates.
+  /// Listings show it while registration is open (see listedItemWhere). Managed
+  /// by event admins.
   isEvent        Boolean        @default(false)
   /// True once an event's checkout questions have been seeded (or deliberately
   /// emptied by an admin). A legacy event that was never seeded keeps the
@@ -92,7 +93,7 @@ model Item {
   registrationDeadline DateTime?
   /// Unlisted: kept off the front page and category listings but still
   /// reachable and buyable at its direct /item/<slug> link. Used for events
-  /// shared by link only; also applied automatically once an event is over.
+  /// shared by link only.
   hidden         Boolean        @default(false)
   /// This event opts into the "leaders' discount": a DiscountCode with
   /// `leaderOnly` (e.g. JOHTAJA) only discounts lines whose item has this set.

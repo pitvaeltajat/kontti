@@ -934,8 +934,9 @@ export function ItemForm({
           <div>
             <Label className="text-sm font-semibold">Variaatiot ja hinnat</Label>
             <p className="mt-1 text-xs text-muted-foreground">
-              Lisää esimerkiksi lyhyt ja pitkä leiri omilla hinnoillaan. Kun variaatioita on, ostaja
-              valitsee yhden ennen koriin lisäämistä.
+              Lisää esimerkiksi lyhyt ja pitkä retki omilla hinnoillaan. Kun variaatioita on, ostaja
+              valitsee yhden ennen koriin lisäämistä. Voit lisätä lisäksi hintaan vaikuttavia
+              kysymyksiä alta (esim. päiväleirin päivät).
             </p>
           </div>
           <Button
@@ -973,7 +974,7 @@ export function ItemForm({
               inputMode="decimal"
               pattern="[0-9]+([.,][0-9]{1,2})?"
               title="Hinta euroina, esimerkiksi 16 tai 16,00"
-              placeholder="16,00"
+              placeholder={paymentMode === 'FREE' ? '0' : '16,00'}
               aria-describedby={describedBy(`variant-price-${variants[0].key}`, { hint: true })}
             />
           </Field>
@@ -1015,7 +1016,7 @@ export function ItemForm({
                     }
                     disabled={paymentMode === 'FREE'}
                     inputMode="decimal"
-                    placeholder="40,00"
+                    placeholder={paymentMode === 'FREE' ? '0' : '40,00'}
                   />
                 </div>
                 <button

@@ -30,6 +30,7 @@ export default async function HomePage() {
         stock: true,
         description: true,
         isEvent: true,
+        paymentMode: true,
         startsAt: true,
         endsAt: true,
         featured: true,

@@ -17,13 +17,16 @@ describe('isEventOver', () => {
 });
 
 describe('listedItemWhere', () => {
-  it('lists active, non-hidden items and events ended < 1 week ago', () => {
+  it('lists active, non-hidden items and events while registration is open', () => {
     const where = listedItemWhere(NOW);
     expect(where.active).toBe(true);
     expect(where.hidden).toBe(false);
-    // cutoff = now - 7d; events with endsAt >= cutoff (or null) stay listed.
-    const cutoff = (where.OR as { endsAt?: { gte?: Date } }[])[1].endsAt!.gte!;
-    expect(cutoff.getTime()).toBe(NOW.getTime() - 7 * 24 * 60 * 60 * 1000);
+    expect(where.OR).toEqual([
+      { isEvent: false },
+      { isEvent: true, registrationDeadline: { gte: NOW } },
+      { isEvent: true, registrationDeadline: null, endsAt: { gte: NOW } },
+      { isEvent: true, registrationDeadline: null, endsAt: null },
+    ]);
   });
 });
 

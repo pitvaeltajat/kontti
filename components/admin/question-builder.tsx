@@ -486,9 +486,7 @@ export function QuestionBuilder({
     const found: string[] = [];
     for (const [key, raw] of Object.entries(priceDrafts)) {
       if (raw.trim() === '') continue;
-      const question = value.questions.find(
-        (candidate) => candidate.key === draftQuestionKey(key),
-      );
+      const question = value.questions.find((candidate) => candidate.key === draftQuestionKey(key));
       if (!question || !isPriced(question)) continue;
       const parsed = parseSignedEurosInput(raw);
       if (parsed === null) {
@@ -771,9 +769,7 @@ export function QuestionBuilder({
     clearPriceDraftsForQuestion(key);
     const isChoice = type === 'RADIO' || type === 'CHECKBOX';
     const options =
-      isChoice && question.options.length === 0
-        ? [{ label: '' }, { label: '' }]
-        : question.options;
+      isChoice && question.options.length === 0 ? [{ label: '' }, { label: '' }] : question.options;
     let questions = value.questions.map((candidate) =>
       candidate.key === key ? { ...candidate, type, options } : candidate,
     );
@@ -858,7 +854,7 @@ export function QuestionBuilder({
           <h2 className="text-base font-semibold">Ilmoittautumisen kysymykset</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Kysymykset kysytään jokaiselta osallistujalta ilmoittautumisen yhteydessä. Vastaukset
-            tallentuvat tilaukselle. Järjestele kysymykset osioihin.
+            tallentuvat tilaukselle. Voit järjestellä kysymykset osioihin.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -917,12 +913,7 @@ export function QuestionBuilder({
             </div>
           )}
           {canManageTemplates && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setSaveOpen(true)}
-            >
+            <Button type="button" size="sm" variant="outline" onClick={() => setSaveOpen(true)}>
               <Save /> Tallenna sarjaksi
             </Button>
           )}
@@ -931,12 +922,7 @@ export function QuestionBuilder({
               Palauta oletukset
             </Button>
           )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setPreviewOpen(true)}
-          >
+          <Button type="button" size="sm" variant="outline" onClick={() => setPreviewOpen(true)}>
             <Eye /> Esikatsele asiakkaana
           </Button>
         </div>
@@ -964,7 +950,10 @@ export function QuestionBuilder({
             );
             const isCollapsed = Boolean(collapsed[section.key]);
             return (
-              <div key={section.key} className="overflow-hidden rounded-lg border bg-card shadow-sm">
+              <div
+                key={section.key}
+                className="overflow-hidden rounded-lg border bg-card shadow-sm"
+              >
                 <div className="flex flex-wrap items-center gap-2 border-b bg-cta/20 px-3 py-2">
                   <button
                     type="button"
@@ -1041,8 +1030,7 @@ export function QuestionBuilder({
                         {sectionQuestions.map((question, questionIndex) => {
                           const isChoice =
                             question.type === 'RADIO' || question.type === 'CHECKBOX';
-                          const priceCapable =
-                            isChoice || question.type === 'NUMBER';
+                          const priceCapable = isChoice || question.type === 'NUMBER';
                           const priced = isPriced(question);
                           const earlier = earlierQuestions(value, question.key);
                           const refQuestion = question.showIf
@@ -1108,10 +1096,7 @@ export function QuestionBuilder({
                               </div>
 
                               <div className="grid gap-3 sm:grid-cols-[1fr_200px]">
-                                <Field
-                                  label="Kysymysteksti"
-                                  htmlFor={`q-prompt-${question.key}`}
-                                >
+                                <Field label="Kysymysteksti" htmlFor={`q-prompt-${question.key}`}>
                                   <Input
                                     id={`q-prompt-${question.key}`}
                                     value={question.prompt}
@@ -1517,9 +1502,7 @@ export function QuestionBuilder({
       )}
 
       <PreviewDrawer open={previewOpen} onClose={() => setPreviewOpen(false)} schema={value} />
-      {saveOpen && (
-        <SaveTemplateDialog schema={value} onClose={() => setSaveOpen(false)} />
-      )}
+      {saveOpen && <SaveTemplateDialog schema={value} onClose={() => setSaveOpen(false)} />}
     </section>
   );
 }

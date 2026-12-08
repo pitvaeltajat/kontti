@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { format } from 'date-fns';
 import { fi } from 'date-fns/locale';
 
-/** How long an event stays listed after it ends, before auto-hiding. */
+/** How long after an event ends before the admin marks it as over. */
 const EVENT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The catalog displays the lowest active variation price for an item. */
@@ -13,15 +13,21 @@ export function lowestVariantPrice(variants: { priceCents: number }[]): number {
 /**
  * Where-filter for items the public shop lists (front page, category pages,
  * header). An item shows when it is active, not manually hidden, and, if it is
- * an event, ended less than a week ago. Items excluded here are still reachable
- * and buyable at their direct /<slug> link; only the listings drop them.
+ * an event, while registration is still open: until its registration deadline,
+ * or until it ends when no deadline is set. Items excluded here are still
+ * reachable and buyable at their direct /<slug> link; only the listings drop
+ * them.
  */
 export function listedItemWhere(now: Date = new Date()): Prisma.ItemWhereInput {
-  const cutoff = new Date(now.getTime() - EVENT_GRACE_MS);
   return {
     active: true,
     hidden: false,
-    OR: [{ endsAt: null }, { endsAt: { gte: cutoff } }],
+    OR: [
+      { isEvent: false },
+      { isEvent: true, registrationDeadline: { gte: now } },
+      { isEvent: true, registrationDeadline: null, endsAt: { gte: now } },
+      { isEvent: true, registrationDeadline: null, endsAt: null },
+    ],
   };
 }
 
@@ -49,7 +55,7 @@ export function groupCatalog<
     });
 }
 
-/** True once an event ended more than a week ago (auto-hidden from listings). */
+/** True once an event ended more than a week ago (used by the admin events list). */
 export function isEventOver(endsAt: Date | null | undefined, now: Date = new Date()): boolean {
   return endsAt != null && endsAt.getTime() < now.getTime() - EVENT_GRACE_MS;
 }

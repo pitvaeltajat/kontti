@@ -48,6 +48,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
           stock: true,
           description: true,
           isEvent: true,
+          paymentMode: true,
           startsAt: true,
           endsAt: true,
           variants: { where: { active: true }, select: { priceCents: true } },

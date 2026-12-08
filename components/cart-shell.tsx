@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, Minus, Plus, Trash2, ShoppingCart } from 'lucide-react';
-import { cartStore, useCart } from '@/lib/cart';
+import { cartStore, requestCartClear, useCart } from '@/lib/cart';
 import { formatCents } from '@/lib/money';
 import {
   type DiscountCodeLike,
@@ -407,6 +407,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     participantNamesPrefilled.current = true;
   }, [catalog, catalogLoaded, initialUser.name, lines]);
 
+  const isFreeEvent = eventOnly && eventPaymentMode === 'FREE';
   const freeEventRegistration =
     eventOnly &&
     !mixedEventPaymentModes &&
@@ -419,7 +420,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       : 'Ilmoittaudu ja laskutetaan'
     : deferredCheckout
       ? 'Ilmoittaudu ja maksa myöhemmin'
-      : freeEventRegistration
+      : isFreeEvent
         ? 'Ilmoittaudu (maksuton)'
         : 'Siirry maksamaan';
   const showStickyCta =
@@ -603,17 +604,17 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
         return;
       }
       if (data.paymentMethod === 'deferred_event' && data.paymentToken) {
-        cartStore.clear();
+        requestCartClear();
         router.push(`/event-payment/${encodeURIComponent(data.paymentToken)}`);
         return;
       }
       if (data.paymentMethod === 'free' && data.orderId) {
-        cartStore.clear();
+        requestCartClear();
         router.push(`/success?order_id=${encodeURIComponent(data.orderId)}`);
         return;
       }
       if (data.paymentMethod === 'invoice' && data.invoiceAccessToken) {
-        cartStore.clear();
+        requestCartClear();
         router.push(`/invoice/success?token=${encodeURIComponent(data.invoiceAccessToken)}`);
         return;
       }
@@ -691,7 +692,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                         </Link>
                         <p className="text-sm text-muted-foreground">
                           {variant
-                            ? item.isEvent && variant.priceCents === 0
+                            ? item.isEvent && item.paymentMode === 'FREE'
                               ? 'Maksuton ilmoittautuminen'
                               : `${formatCents(variant.priceCents)} / kpl`
                             : 'Vaihtoehto ei ole enää saatavilla'}
@@ -1056,7 +1057,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           </div>
 
           <div className="space-y-1.5 text-sm">
-            {freeEventRegistration ? (
+            {isFreeEvent ? (
               <div className="flex items-center justify-between">
                 <span>Ilmoittautuminen</span>
                 <span className="text-lg font-bold">Maksuton</span>
@@ -1198,7 +1199,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           )}
           {!mixedEventPaymentModes && !mixedInvoiceSendModes && (
             <p className="text-center text-xs text-muted-foreground">
-              {freeEventRegistration
+              {isFreeEvent
                 ? 'Tämä tapahtuma on maksuton. Ilmoittautuminen vahvistetaan heti.'
                 : invoiceCheckout
                   ? batchInvoicing
@@ -1222,7 +1223,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
             loading || lines.length === 0 || mixedEventPaymentModes || mixedInvoiceSendModes
           }
           loading={loading}
-          free={freeEventRegistration}
+          free={isFreeEvent}
         />
       )}
     </>

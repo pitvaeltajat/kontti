@@ -184,14 +184,10 @@ export function QuestionField({
                       {option.description}
                     </span>
                   )}
-                  {priceCents !== 0 ? (
+                  {priceCents !== 0 && (
                     <span className="mt-0.5 block text-xs font-semibold text-foreground">
                       {priceCents > 0 ? '+' : '−'}
                       {formatCents(Math.abs(priceCents))}
-                    </span>
-                  ) : (
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      Sisältyy hintaan
                     </span>
                   )}
                 </span>

@@ -238,7 +238,8 @@ export default async function AdminEventsPage({
       </div>
       <p className="mb-6 text-sm text-muted-foreground">
         Tapahtuman ostaminen toimii ilmoittautumisena. Tapahtuma poistuu etusivulta automaattisesti
-        viikon kuluttua päättymisestä, mutta siihen pääsee edelleen suoralla linkillä.
+        ilmoittautumisajan päättyessä (tai tapahtuman päättyessä, jos ilmoittautumisaikaa ei ole
+        asetettu), mutta siihen pääsee edelleen suoralla linkillä.
       </p>
 
       <FilterBar

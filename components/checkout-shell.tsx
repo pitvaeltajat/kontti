@@ -11,7 +11,7 @@ import {
 } from '@stripe/react-stripe-js/checkout';
 import { loadStripe } from '@stripe/stripe-js';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
-import { cartStore } from '@/lib/cart';
+import { cancelCartClearRequest, requestCartClear } from '@/lib/cart';
 import { orderLineTotalCents } from '@/lib/checkout';
 import { formatCents } from '@/lib/money';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
@@ -322,11 +322,13 @@ function MaksuPaymentForm() {
     setError(null);
     setLoading(true);
     try {
+      requestCartClear();
       const result = await checkout.confirm({
         redirect: 'if_required',
         ...(event ? { expressCheckoutConfirmEvent: event } : {}),
       });
       if (result.type === 'error') {
+        cancelCartClearRequest();
         const failure = result.error as { type?: string; message?: string };
         if (failure.type === 'cancel') return;
         const message = failure.message ?? 'Maksu epäonnistui. Tarkista maksutiedot.';
@@ -341,9 +343,9 @@ function MaksuPaymentForm() {
       }).catch(() => {
         // Silently ignore — webhook is the primary path
       });
-      cartStore.clear();
       router.push(`/success?session_id=${encodeURIComponent(result.session.id)}`);
     } catch (caught) {
+      cancelCartClearRequest();
       const message = caught instanceof Error ? caught.message : 'Maksu epäonnistui.';
       event?.paymentFailed({ message });
       setError(message);

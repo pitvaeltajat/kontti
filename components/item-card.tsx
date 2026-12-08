@@ -14,6 +14,7 @@ export type ItemCardData = {
   stock: number | null;
   description: string;
   isEvent?: boolean;
+  paymentMode: 'INSTANT' | 'FREE' | 'INVOICE';
   startsAt?: Date | null;
   endsAt?: Date | null;
 };
@@ -45,7 +46,7 @@ export function ItemCard({
         alt={item.name}
         className={
           featured
-            ? 'aspect-square w-1/2 shrink-0 rounded-none'
+            ? 'aspect-auto w-28 shrink-0 rounded-none md:w-44 min-h-16'
             : list
               ? 'w-28 shrink-0 rounded-none sm:w-full'
               : undefined
@@ -64,7 +65,7 @@ export function ItemCard({
             {item.name}
           </h3>
           <span className="shrink-0 text-sm font-bold">
-            {item.isEvent && item.priceCents === 0 ? 'Maksuton' : formatCents(item.priceCents)}
+            {item.isEvent && item.paymentMode === 'FREE' ? 'Maksuton' : formatCents(item.priceCents)}
           </span>
         </div>
         {dates && (

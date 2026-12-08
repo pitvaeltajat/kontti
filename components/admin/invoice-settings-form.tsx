@@ -66,7 +66,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
                 name="legalName"
                 value={values.legalName}
                 onChange={set('legalName')}
-                placeholder="Pitkäjärven Vaeltajat ry"
+                placeholder="Esimerkki ry"
               />
             </Field>
 
@@ -142,7 +142,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
               <Input
                 id="website"
                 name="website"
-                type="url"
+                type="text"
                 inputMode="url"
                 spellCheck={false}
                 autoCapitalize="none"
@@ -161,13 +161,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
               </p>
             </div>
             <Field label="ALV-huomautus" htmlFor="vatNote">
-              <Input
-                id="vatNote"
-                name="vatNote"
-                value={values.vatNote}
-                onChange={set('vatNote')}
-                placeholder="Ei arvonlisäveroa (vähäinen toiminta)."
-              />
+              <Input id="vatNote" name="vatNote" value={values.vatNote} onChange={set('vatNote')} />
             </Field>
           </section>
 
@@ -214,7 +208,6 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
                 rows={3}
                 value={values.footer}
                 onChange={set('footer')}
-                placeholder="Maksun viivästyessä perimme korkolain mukaisen viivästyskoron. Lasku on maksettava eräpäivään mennessä."
               />
             </Field>
           </section>

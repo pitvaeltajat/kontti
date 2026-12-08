@@ -17,6 +17,7 @@ export type CartItem = {
 };
 
 const STORAGE_KEY = 'kontti-cart';
+const CLEAR_REQUEST_KEY = 'kontti-clear-cart';
 
 function load(): CartItem[] {
   if (typeof window === 'undefined') return [];
@@ -92,6 +93,34 @@ export const cartStore = {
     emit();
   },
 };
+
+// A one-shot flag so a success page only clears the cart when the visitor just
+// checked out, not when they open a shared or bookmarked payment link.
+export function requestCartClear() {
+  try {
+    window.sessionStorage.setItem(CLEAR_REQUEST_KEY, '1');
+  } catch {
+    // Storage may be unavailable (private mode); clearing is best-effort.
+  }
+}
+
+export function consumeCartClearRequest(): boolean {
+  try {
+    if (window.sessionStorage.getItem(CLEAR_REQUEST_KEY) !== '1') return false;
+    window.sessionStorage.removeItem(CLEAR_REQUEST_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function cancelCartClearRequest() {
+  try {
+    window.sessionStorage.removeItem(CLEAR_REQUEST_KEY);
+  } catch {
+    // Storage may be unavailable (private mode); clearing is best-effort.
+  }
+}
 
 export function useCart(): { items: CartItem[]; count: number } {
   // getServerSnapshot: during SSR the store has nothing meaningful (localStorage

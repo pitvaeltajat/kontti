@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect } from 'react';
-import { cartStore } from '@/lib/cart';
+import { cartStore, consumeCartClearRequest } from '@/lib/cart';
 
-export function ClearCartOnSuccess() {
+export function ClearCartOnSuccess({ clear = true }: { clear?: boolean }) {
   useEffect(() => {
-    cartStore.clear();
-  }, []);
+    const requested = consumeCartClearRequest();
+    if (requested && clear) cartStore.clear();
+  }, [clear]);
 
   return null;
 }

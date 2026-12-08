@@ -9,6 +9,7 @@ import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { CopyableOrderRef } from '@/components/copyable-order-ref';
+import { ClearCartOnSuccess } from '@/components/clear-cart-on-success';
 
 type BankDetails = { accountHolder: string; iban: string; bic: string };
 
@@ -125,6 +126,7 @@ export default async function InvoiceSuccessPage({
           {paid && <StatusBadge status="PAID" kind="order" />}
         </CardHeader>
         <CardContent className="space-y-4">
+          <ClearCartOnSuccess />
           {order ? (
             cancelled ? (
               <p className="text-sm text-muted-foreground">

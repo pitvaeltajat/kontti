@@ -68,7 +68,7 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
   const soldOut = item.stock === 0;
   const eventDates = item.isEvent ? formatEventDates(item.startsAt, item.endsAt) : '';
   // Registration closes at the deadline, or at the event end when no deadline
-  // is set. `isEventOver` is a 7-day listing grace, not a registration cutoff.
+  // is set. This mirrors the public listing filter in `listedItemWhere`.
   const now = new Date();
   const registrationClosed =
     item.isEvent &&
@@ -84,7 +84,7 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
       : (item.variants[0]?.priceCents ?? 0);
   const isFreeEvent = item.isEvent && item.paymentMode === 'FREE';
   const isInvoiceEvent = item.isEvent && item.paymentMode === 'INVOICE';
-  const showFreePrice = item.isEvent && (isFreeEvent || priceCents === 0);
+  const showFreePrice = isFreeEvent;
   const ctaLabel =
     item.isEvent && item.paymentMode !== 'INSTANT' ? 'Ilmoittaudu' : 'Lisää ostoskoriin';
   const infoTitle = !item.isEvent

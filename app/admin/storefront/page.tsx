@@ -30,6 +30,7 @@ export default async function AdminStorefrontPage() {
         stock: true,
         description: true,
         isEvent: true,
+        paymentMode: true,
         startsAt: true,
         endsAt: true,
         featured: true,

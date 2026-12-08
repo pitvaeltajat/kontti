@@ -90,7 +90,7 @@ export default async function SuccessPage({
           )}
         </CardHeader>
         <CardContent className="space-y-4">
-          {order && state !== 'failed' && <ClearCartOnSuccess />}
+          <ClearCartOnSuccess clear={state !== 'failed'} />
           {state === 'failed' ? (
             <>
               <p className="text-sm text-muted-foreground">
@@ -139,7 +139,7 @@ export default async function SuccessPage({
                 (order.status === 'PAID' || order.status === 'COMPLETED') &&
                 state !== 'free' && (
                   <p className="text-xs text-muted-foreground">
-                    Kuitti on lähetetty sähköpostiisi. Jos kuittia ei kuulu, tarkista roskaposti.
+                    Kuitti on lähetetty sähköpostiisi.
                   </p>
                 )}
               {order && (
