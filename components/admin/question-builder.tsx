@@ -30,6 +30,7 @@ import {
   CONDITION_OPS,
   DIETARY_CHIP_OPTIONS,
   QUESTION_TYPES,
+  clearQuestionPrices,
   defaultQuestionDrafts,
   orderQuestionsBySection,
   remapTemplatePayload,
@@ -47,6 +48,8 @@ export type QuestionBuilderProps = {
   value: QuestionSchemaDraft;
   onChange: (next: QuestionSchemaDraft) => void;
   eventMode: boolean;
+  /** A free event can never charge a question surcharge, so pricing is locked. */
+  pricingDisabled?: boolean;
   /** Phase 3B: reusable question sets. Accepted now, wired later. */
   templates?: { id: string; name: string; description: string; payload: QuestionSchemaDraft }[];
   canManageTemplates?: boolean;
@@ -460,6 +463,7 @@ export function QuestionBuilder({
   value,
   onChange,
   eventMode,
+  pricingDisabled = false,
   templates = [],
   canManageTemplates = false,
   error,
@@ -480,6 +484,15 @@ export function QuestionBuilder({
     (question: DraftQuestion) => pricedKeys.has(question.key) || questionHasPrice(question),
     [pricedKeys],
   );
+
+  useEffect(() => {
+    if (!pricingDisabled) return;
+    const hasPrices = value.questions.some(questionHasPrice);
+    if (!hasPrices && pricedKeys.size === 0 && Object.keys(priceDrafts).length === 0) return;
+    setPricedKeys(new Set());
+    setPriceDrafts({});
+    if (hasPrices) onChange(clearQuestionPrices(value));
+  }, [pricingDisabled, value, pricedKeys, priceDrafts, onChange]);
 
   const validation = useMemo(() => validateQuestionSchema(value), [value]);
   const priceProblems = useMemo(() => {
@@ -1031,7 +1044,7 @@ export function QuestionBuilder({
                           const isChoice =
                             question.type === 'RADIO' || question.type === 'CHECKBOX';
                           const priceCapable = isChoice || question.type === 'NUMBER';
-                          const priced = isPriced(question);
+                          const priced = !pricingDisabled && isPriced(question);
                           const earlier = earlierQuestions(value, question.key);
                           const refQuestion = question.showIf
                             ? value.questions.find(
@@ -1137,40 +1150,48 @@ export function QuestionBuilder({
                                 />
                               </Field>
 
-                              <div className="flex flex-wrap items-center gap-4">
-                                <label
-                                  className="flex items-center gap-2 text-sm"
-                                  htmlFor={`q-required-${question.key}`}
-                                >
-                                  <input
-                                    id={`q-required-${question.key}`}
-                                    type="checkbox"
-                                    checked={question.required}
-                                    onChange={(event) =>
-                                      updateQuestion(question.key, {
-                                        required: event.target.checked,
-                                      })
-                                    }
-                                    className="size-4 accent-primary"
-                                  />
-                                  Pakollinen
-                                </label>
-                                {priceCapable && (
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-4">
                                   <label
                                     className="flex items-center gap-2 text-sm"
-                                    htmlFor={`q-priced-${question.key}`}
+                                    htmlFor={`q-required-${question.key}`}
                                   >
                                     <input
-                                      id={`q-priced-${question.key}`}
+                                      id={`q-required-${question.key}`}
                                       type="checkbox"
-                                      checked={priced}
+                                      checked={question.required}
                                       onChange={(event) =>
-                                        togglePriced(question.key, event.target.checked)
+                                        updateQuestion(question.key, {
+                                          required: event.target.checked,
+                                        })
                                       }
                                       className="size-4 accent-primary"
                                     />
-                                    Muuttaa hintaa
+                                    Pakollinen
                                   </label>
+                                  {priceCapable && (
+                                    <label
+                                      className="flex items-center gap-2 text-sm"
+                                      htmlFor={`q-priced-${question.key}`}
+                                    >
+                                      <input
+                                        id={`q-priced-${question.key}`}
+                                        type="checkbox"
+                                        checked={priced}
+                                        disabled={pricingDisabled}
+                                        onChange={(event) =>
+                                          togglePriced(question.key, event.target.checked)
+                                        }
+                                        className="size-4 accent-primary"
+                                      />
+                                      Muuttaa hintaa
+                                    </label>
+                                  )}
+                                </div>
+                                {pricingDisabled && priceCapable && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Maksuttomassa tapahtumassa kysymykset eivät voi muuttaa hintaa.
+                                  </p>
                                 )}
                               </div>
 

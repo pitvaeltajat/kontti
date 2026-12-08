@@ -194,6 +194,19 @@ export function questionsCanAddPrice(questions: ItemQuestionLike[]): boolean {
   return questions.some(questionCanAddPrice);
 }
 
+/** Strip every price from a question schema. A free event can never charge a
+ * question surcharge, so its questions must not carry one. */
+export function clearQuestionPrices(schema: QuestionSchemaDraft): QuestionSchemaDraft {
+  return {
+    ...schema,
+    questions: schema.questions.map((question) => ({
+      ...question,
+      unitPriceCents: null,
+      options: question.options.map((option) => ({ ...option, priceCents: 0 })),
+    })),
+  };
+}
+
 /** Coerce a Prisma JSON value into a StoredCondition, or null when malformed. */
 export function toStoredCondition(value: unknown): StoredCondition | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;

@@ -3,6 +3,7 @@ import {
   CONDITION_OPS,
   DIETARY_REQUIREMENTS_QUESTION,
   PARTICIPANT_NAME_QUESTION,
+  clearQuestionPrices,
   evaluateCondition,
   formatAnswer,
   normalizeOptions,
@@ -13,6 +14,7 @@ import {
   splitParticipantAnswers,
   validateAndBuildAnswers,
   type ItemQuestionLike,
+  type QuestionSchemaDraft,
 } from '@/lib/questions';
 
 const sizeQuestion: ItemQuestionLike = {
@@ -175,6 +177,117 @@ describe('questionCanAddPrice / questionsCanAddPrice', () => {
     expect(
       questionsCanAddPrice([{ id: 'a', prompt: 'Nimi', type: 'TEXT', required: true, options: [] }]),
     ).toBe(false);
+  });
+});
+
+describe('clearQuestionPrices', () => {
+  it('strips NUMBER unit prices and choice option prices, preserving the rest', () => {
+    const schema: QuestionSchemaDraft = {
+      sections: [{ key: 's1', title: 'Perustiedot', description: 'Kuvaus' }],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Osallistujien määrä',
+          type: 'NUMBER',
+          required: true,
+          helpText: 'Montako osallistujaa',
+          options: [],
+          minSelections: 1,
+          maxSelections: 10,
+          unitPriceCents: 1500,
+          showIf: null,
+          sectionKey: 's1',
+          defaultKey: null,
+        },
+        {
+          key: 'q2',
+          prompt: 'Lisävarusteet',
+          type: 'CHECKBOX',
+          required: false,
+          options: [
+            { label: 'Pipo', description: 'Lämmin', priceCents: 900 },
+            { label: 'Kassi', priceCents: -200 },
+          ],
+          minSelections: 0,
+          maxSelections: 2,
+          unitPriceCents: null,
+          showIf: null,
+          sectionKey: 's1',
+          defaultKey: null,
+        },
+      ],
+    };
+
+    const cleared = clearQuestionPrices(schema);
+
+    expect(cleared.questions[0]).toEqual({
+      ...schema.questions[0],
+      unitPriceCents: null,
+    });
+    expect(cleared.questions[1]).toEqual({
+      ...schema.questions[1],
+      options: [
+        { label: 'Pipo', description: 'Lämmin', priceCents: 0 },
+        { label: 'Kassi', priceCents: 0 },
+      ],
+    });
+    expect(cleared.sections).toEqual(schema.sections);
+    expect(cleared.questions[0].prompt).toBe('Osallistujien määrä');
+    expect(cleared.questions[1].options[0].label).toBe('Pipo');
+  });
+
+  it('strips a TEXT unit price and does not mutate the input schema', () => {
+    const schema: QuestionSchemaDraft = {
+      sections: [{ key: 's1', title: 'Perustiedot', description: 'Kuvaus' }],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Nimikyltin teksti',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          minSelections: null,
+          maxSelections: null,
+          unitPriceCents: 700,
+          showIf: null,
+          sectionKey: 's1',
+          defaultKey: null,
+        },
+        {
+          key: 'q2',
+          prompt: 'Lisävarusteet',
+          type: 'CHECKBOX',
+          required: false,
+          options: [
+            { label: 'Pipo', description: 'Lämmin', priceCents: 900 },
+            { label: 'Kassi', priceCents: -200 },
+          ],
+          minSelections: 0,
+          maxSelections: 2,
+          unitPriceCents: null,
+          showIf: null,
+          sectionKey: 's1',
+          defaultKey: null,
+        },
+      ],
+    };
+
+    const cleared = clearQuestionPrices(schema);
+
+    expect(cleared.questions[0]).toEqual({
+      ...schema.questions[0],
+      unitPriceCents: null,
+      options: [],
+    });
+    expect(cleared.questions[1].options).toEqual([
+      { label: 'Pipo', description: 'Lämmin', priceCents: 0 },
+      { label: 'Kassi', priceCents: 0 },
+    ]);
+    expect(schema.questions[0].unitPriceCents).toBe(700);
+    expect(schema.questions[1].options).toEqual([
+      { label: 'Pipo', description: 'Lämmin', priceCents: 900 },
+      { label: 'Kassi', priceCents: -200 },
+    ]);
   });
 });
 

@@ -1043,6 +1043,7 @@ export function ItemForm({
             setSchemaError(null);
           }}
           eventMode={eventMode}
+          pricingDisabled={isEvent && paymentMode === 'FREE'}
           templates={templates}
           canManageTemplates={canManageTemplates}
           error={schemaError}

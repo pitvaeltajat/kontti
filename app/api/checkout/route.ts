@@ -294,7 +294,7 @@ export async function POST(req: Request) {
       discount && item && discountApplies(discount, item) ? discount.percentOff : 0;
     return priceEventLine({
       basePriceCents: line.priceCents,
-      questions: questionsByItem[line.itemId] ?? [],
+      questions: item?.paymentMode === 'FREE' ? [] : (questionsByItem[line.itemId] ?? []),
       snapshots: answerResult.snapshotsByItem[line.itemId] ?? [],
       quantity: line.quantity,
       discountPercent: percentOff,

@@ -11,6 +11,7 @@ import { buildChanges, shortOrderId } from '@/lib/audit';
 import { recordAudit, currentActor } from '@/lib/audit-record';
 import { lowestVariantPrice } from '@/lib/catalog';
 import {
+  clearQuestionPrices,
   orderQuestionsBySection,
   parseQuestionDrafts,
   parseQuestionSchema,
@@ -452,6 +453,11 @@ export async function saveItem(
     const parsed = parseQuestionSchema(schemaRaw);
     if (!parsed.ok) return { error: parsed.error };
     schema = parsed.schema;
+  }
+  // A free event never charges a question surcharge; strip any prices the
+  // builder or a stale payload may still carry.
+  if (schema && paymentMode === 'FREE') {
+    schema = clearQuestionPrices(schema);
   }
   let legacyQuestionRows: ParsedQuestion[] = [];
   if (!schema) {
