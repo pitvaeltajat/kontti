@@ -15,6 +15,7 @@ export function AddToCartForm({
   variants = [],
   stock = null,
   isEvent = false,
+  priceFromQuestions = false,
   withQuantity = false,
   disabled = false,
   disabledLabel,
@@ -26,6 +27,7 @@ export function AddToCartForm({
   variants?: { id: string; name: string | null; priceCents: number }[];
   stock?: number | null;
   isEvent?: boolean;
+  priceFromQuestions?: boolean;
   withQuantity?: boolean;
   disabled?: boolean;
   disabledLabel?: string;
@@ -75,7 +77,8 @@ export function AddToCartForm({
           >
             {variants.map((variant) => (
               <option key={variant.id} value={variant.id}>
-                {variant.name} - {formatCents(variant.priceCents)}
+                {variant.name}
+                {!priceFromQuestions && ` - ${formatCents(variant.priceCents)}`}
               </option>
             ))}
           </select>

@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { format } from 'date-fns';
 import { fi } from 'date-fns/locale';
+import { questionsCanAddPrice, type ItemQuestionLike } from '@/lib/questions';
 
 /** How long after an event ends before the admin marks it as over. */
 const EVENT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -81,4 +82,24 @@ export function formatEventDates(
   if (startsAt) return fmt(startsAt);
   if (endsAt) return fmt(endsAt);
   return '';
+}
+
+/**
+ * True when an item's price is determined by its checkout questions: a paid
+ * event (not FREE) whose active variants are all 0 € and whose questions can
+ * add a price. Such items hide their price tag on the storefront and cart.
+ */
+export function priceFromQuestions(item: {
+  isEvent: boolean;
+  paymentMode: string;
+  variants: { priceCents: number }[];
+  questions: ItemQuestionLike[];
+}): boolean {
+  return (
+    item.isEvent &&
+    item.paymentMode !== 'FREE' &&
+    item.variants.length > 0 &&
+    item.variants.every((variant) => variant.priceCents === 0) &&
+    questionsCanAddPrice(item.questions)
+  );
 }

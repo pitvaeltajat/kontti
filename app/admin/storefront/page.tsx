@@ -3,7 +3,12 @@ import { Info } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { isSuperAdmin } from '@/lib/admin';
 import { requireEventAdmin } from '@/lib/admin-guard';
-import { groupCatalog, listedItemWhere, lowestVariantPrice } from '@/lib/catalog';
+import {
+  groupCatalog,
+  listedItemWhere,
+  lowestVariantPrice,
+  priceFromQuestions,
+} from '@/lib/catalog';
 import { HomepageOrganizer } from '@/components/admin/homepage-organizer';
 
 export const metadata: Metadata = { title: 'Etusivun järjestys' };
@@ -36,6 +41,16 @@ export default async function AdminStorefrontPage() {
         featured: true,
         featuredOrder: true,
         variants: { where: { active: true }, select: { priceCents: true } },
+        questions: {
+          select: {
+            id: true,
+            prompt: true,
+            type: true,
+            required: true,
+            options: true,
+            unitPriceCents: true,
+          },
+        },
       },
     }),
   ]);
@@ -43,6 +58,12 @@ export default async function AdminStorefrontPage() {
   const catalogItems = items.map((item) => ({
     ...item,
     priceCents: lowestVariantPrice(item.variants),
+    priceFromQuestions: priceFromQuestions({
+      isEvent: item.isEvent,
+      paymentMode: item.paymentMode,
+      variants: item.variants,
+      questions: item.questions,
+    }),
   }));
 
   const groupedCategories = groupCatalog(categories, catalogItems);

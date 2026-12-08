@@ -179,6 +179,21 @@ export function normalizeOptions(raw: unknown): QuestionOption[] {
   return options;
 }
 
+/** True when a question can add a non-zero price: a RADIO/CHECKBOX option with a
+ * non-zero delta, or a NUMBER question with a non-zero unit price. */
+export function questionCanAddPrice(question: ItemQuestionLike): boolean {
+  if (question.type === 'NUMBER') return (question.unitPriceCents ?? 0) !== 0;
+  if (question.type === 'RADIO' || question.type === 'CHECKBOX') {
+    return normalizeOptions(question.options).some((option) => (option.priceCents ?? 0) !== 0);
+  }
+  return false;
+}
+
+/** True when any of the questions can add a non-zero price. */
+export function questionsCanAddPrice(questions: ItemQuestionLike[]): boolean {
+  return questions.some(questionCanAddPrice);
+}
+
 /** Coerce a Prisma JSON value into a StoredCondition, or null when malformed. */
 export function toStoredCondition(value: unknown): StoredCondition | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;

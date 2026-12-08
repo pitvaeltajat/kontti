@@ -7,6 +7,8 @@ import {
   formatAnswer,
   normalizeOptions,
   parseQuestionDrafts,
+  questionCanAddPrice,
+  questionsCanAddPrice,
   resolveEventQuestions,
   splitParticipantAnswers,
   validateAndBuildAnswers,
@@ -82,6 +84,97 @@ describe('normalizeOptions', () => {
   it('returns [] for non-arrays', () => {
     expect(normalizeOptions(null)).toEqual([]);
     expect(normalizeOptions('S')).toEqual([]);
+  });
+});
+
+describe('questionCanAddPrice / questionsCanAddPrice', () => {
+  it('is true for a choice option with a non-zero delta', () => {
+    expect(
+      questionCanAddPrice({
+        id: 'q',
+        prompt: 'Majoitus',
+        type: 'RADIO',
+        required: false,
+        options: [
+          { label: 'Ei', priceCents: 0 },
+          { label: 'Kyllä', priceCents: 5000 },
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  it('is true for a NUMBER question with a non-zero unit price', () => {
+    expect(
+      questionCanAddPrice({
+        id: 'q',
+        prompt: 'Yöpymiset',
+        type: 'NUMBER',
+        required: false,
+        options: [],
+        unitPriceCents: 1500,
+      }),
+    ).toBe(true);
+  });
+
+  it('is false when every option and unit price is zero or missing', () => {
+    expect(
+      questionCanAddPrice({
+        id: 'q',
+        prompt: 'Koko',
+        type: 'RADIO',
+        required: false,
+        options: ['S', 'M'],
+      }),
+    ).toBe(false);
+    expect(
+      questionCanAddPrice({
+        id: 'q',
+        prompt: 'Yöpymiset',
+        type: 'NUMBER',
+        required: false,
+        options: [],
+        unitPriceCents: 0,
+      }),
+    ).toBe(false);
+  });
+
+  it('is false for TEXT/DIETARY questions even when options carry a price', () => {
+    expect(
+      questionCanAddPrice({
+        id: 'q',
+        prompt: 'Nimi',
+        type: 'TEXT',
+        required: false,
+        options: [{ label: 'Lisä', priceCents: 900 }],
+      }),
+    ).toBe(false);
+    expect(
+      questionCanAddPrice({
+        id: 'q',
+        prompt: 'Erityisruokavaliot',
+        type: 'DIETARY',
+        required: false,
+        options: [{ label: 'Vegaaninen', priceCents: 300 }],
+      }),
+    ).toBe(false);
+  });
+
+  it('is true when any question in the list can add a price', () => {
+    expect(
+      questionsCanAddPrice([
+        { id: 'a', prompt: 'Nimi', type: 'TEXT', required: true, options: [] },
+        {
+          id: 'b',
+          prompt: 'Ruokailu',
+          type: 'CHECKBOX',
+          required: false,
+          options: [{ label: 'Lounas', priceCents: 1200 }],
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      questionsCanAddPrice([{ id: 'a', prompt: 'Nimi', type: 'TEXT', required: true, options: [] }]),
+    ).toBe(false);
   });
 });
 

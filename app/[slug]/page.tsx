@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { ChevronRight, CalendarDays, Pencil } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
-import { formatEventDates, itemStockLabel } from '@/lib/catalog';
+import { formatEventDates, itemStockLabel, priceFromQuestions } from '@/lib/catalog';
 import { ItemImage } from '@/components/item-image';
 import { AddToCartForm } from '@/components/add-to-cart-form';
 import { Badge } from '@/components/ui/badge';
@@ -60,6 +60,16 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
         orderBy: { sortOrder: 'asc' },
         select: { id: true, name: true, priceCents: true },
       },
+      questions: {
+        select: {
+          id: true,
+          prompt: true,
+          type: true,
+          required: true,
+          options: true,
+          unitPriceCents: true,
+        },
+      },
     },
   });
 
@@ -85,6 +95,12 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
   const isFreeEvent = item.isEvent && item.paymentMode === 'FREE';
   const isInvoiceEvent = item.isEvent && item.paymentMode === 'INVOICE';
   const showFreePrice = isFreeEvent;
+  const priceFromQuestionsItem = priceFromQuestions({
+    isEvent: item.isEvent,
+    paymentMode: item.paymentMode,
+    variants: item.variants,
+    questions: item.questions,
+  });
   const ctaLabel =
     item.isEvent && item.paymentMode !== 'INSTANT' ? 'Ilmoittaudu' : 'Lisää ostoskoriin';
   const infoTitle = !item.isEvent
@@ -139,11 +155,15 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
             </p>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <p className="text-3xl font-bold">
-              {showFreePrice
-                ? 'Maksuton ilmoittautuminen'
-                : `${item.variants.length > 1 ? 'Alkaen ' : ''}${formatCents(priceCents)}`}
-            </p>
+            {priceFromQuestionsItem ? (
+              <p className="text-sm text-muted-foreground">Hinta määräytyy valintojen mukaan</p>
+            ) : (
+              <p className="text-3xl font-bold">
+                {showFreePrice
+                  ? 'Maksuton ilmoittautuminen'
+                  : `${item.variants.length > 1 ? 'Alkaen ' : ''}${formatCents(priceCents)}`}
+              </p>
+            )}
             {isInvoiceEvent && <Badge variant="secondary">Laskutus</Badge>}
           </div>
 
@@ -176,6 +196,7 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
               variants={item.variants}
               stock={item.stock}
               isEvent={item.isEvent}
+              priceFromQuestions={priceFromQuestionsItem}
               withQuantity
               ctaLabel={ctaLabel}
               disabled={soldOut || registrationClosed}

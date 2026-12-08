@@ -17,6 +17,7 @@ export type ItemCardData = {
   paymentMode: 'INSTANT' | 'FREE' | 'INVOICE';
   startsAt?: Date | null;
   endsAt?: Date | null;
+  priceFromQuestions?: boolean;
 };
 
 export function ItemCard({
@@ -64,10 +65,17 @@ export function ItemCard({
           >
             {item.name}
           </h3>
-          <span className="shrink-0 text-sm font-bold">
-            {item.isEvent && item.paymentMode === 'FREE' ? 'Maksuton' : formatCents(item.priceCents)}
-          </span>
+          {!item.priceFromQuestions && (
+            <span className="shrink-0 text-sm font-bold">
+              {item.isEvent && item.paymentMode === 'FREE'
+                ? 'Maksuton'
+                : formatCents(item.priceCents)}
+            </span>
+          )}
         </div>
+        {item.priceFromQuestions && (
+          <p className="mt-0.5 text-xs text-muted-foreground">Hinta määräytyy valintojen mukaan</p>
+        )}
         {dates && (
           <p className="mt-1 flex items-center gap-1 text-xs font-medium text-primary">
             <CalendarDays className="size-3.5" /> {dates}

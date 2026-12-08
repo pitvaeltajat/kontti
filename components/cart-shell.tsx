@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, Minus, Plus, Trash2, ShoppingCart } from 'lucide-react';
 import { cartStore, requestCartClear, useCart } from '@/lib/cart';
 import { formatCents } from '@/lib/money';
+import { priceFromQuestions } from '@/lib/catalog';
 import {
   type DiscountCodeLike,
   discountApplies,
@@ -694,7 +695,9 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                           {variant
                             ? item.isEvent && item.paymentMode === 'FREE'
                               ? 'Maksuton ilmoittautuminen'
-                              : `${formatCents(variant.priceCents)} / kpl`
+                              : priceFromQuestions(item)
+                                ? 'Hinta määräytyy valintojen mukaan'
+                                : `${formatCents(variant.priceCents)} / kpl`
                             : 'Vaihtoehto ei ole enää saatavilla'}
                           {variant?.name ? ` - ${variant.name}` : ''}
                         </p>

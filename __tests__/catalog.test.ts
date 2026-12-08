@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { groupCatalog, listedItemWhere, isEventOver, formatEventDates } from '@/lib/catalog';
+import {
+  groupCatalog,
+  listedItemWhere,
+  isEventOver,
+  formatEventDates,
+  priceFromQuestions,
+} from '@/lib/catalog';
 
 const NOW = new Date('2026-11-06T12:00:00Z');
 
@@ -104,5 +110,85 @@ describe('groupCatalog', () => {
     const grouped = groupCatalog(categories, []);
     expect(grouped.map((category) => category.id)).toEqual(['a', 'b', 'c']);
     expect(grouped.every((category) => category.items.length === 0)).toBe(true);
+  });
+});
+
+describe('priceFromQuestions', () => {
+  const pricedQuestion = {
+    id: 'q',
+    prompt: 'Majoitus',
+    type: 'RADIO',
+    required: false,
+    options: [{ label: 'Kyllä', priceCents: 5000 }],
+  };
+  const freeQuestion = {
+    id: 'q',
+    prompt: 'Nimi',
+    type: 'TEXT',
+    required: true,
+    options: [],
+  };
+
+  it('is true for a paid event with 0 € variants and price-adding questions', () => {
+    expect(
+      priceFromQuestions({
+        isEvent: true,
+        paymentMode: 'INSTANT',
+        variants: [{ priceCents: 0 }],
+        questions: [pricedQuestion],
+      }),
+    ).toBe(true);
+  });
+
+  it('is false for a non-event even with price-adding questions', () => {
+    expect(
+      priceFromQuestions({
+        isEvent: false,
+        paymentMode: 'INSTANT',
+        variants: [{ priceCents: 0 }],
+        questions: [pricedQuestion],
+      }),
+    ).toBe(false);
+  });
+
+  it('is false for a FREE event', () => {
+    expect(
+      priceFromQuestions({
+        isEvent: true,
+        paymentMode: 'FREE',
+        variants: [{ priceCents: 0 }],
+        questions: [pricedQuestion],
+      }),
+    ).toBe(false);
+  });
+
+  it('is false when a variant has a non-zero price', () => {
+    expect(
+      priceFromQuestions({
+        isEvent: true,
+        paymentMode: 'INSTANT',
+        variants: [{ priceCents: 0 }, { priceCents: 2500 }],
+        questions: [pricedQuestion],
+      }),
+    ).toBe(false);
+  });
+
+  it('is false without variants or without price-adding questions', () => {
+    expect(
+      priceFromQuestions({
+        isEvent: true,
+        paymentMode: 'INSTANT',
+        variants: [],
+        questions: [pricedQuestion],
+      }),
+    ).toBe(false);
+    expect(
+      priceFromQuestions({
+        isEvent: true,
+        paymentMode: 'INSTANT',
+        variants: [{ priceCents: 0 }],
+        questions: [freeQuestion],
+      }),
+    ).toBe(false);
   });
 });

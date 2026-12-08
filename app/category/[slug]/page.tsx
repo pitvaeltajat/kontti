@@ -5,7 +5,7 @@ import { ChevronRight } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { ItemCard } from '@/components/item-card';
 import { listedItemWhere } from '@/lib/catalog';
-import { lowestVariantPrice } from '@/lib/catalog';
+import { lowestVariantPrice, priceFromQuestions } from '@/lib/catalog';
 
 export async function generateMetadata({
   params,
@@ -52,6 +52,16 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
           startsAt: true,
           endsAt: true,
           variants: { where: { active: true }, select: { priceCents: true } },
+          questions: {
+            select: {
+              id: true,
+              prompt: true,
+              type: true,
+              required: true,
+              options: true,
+              unitPriceCents: true,
+            },
+          },
         },
       },
     },
@@ -83,7 +93,16 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
           {category.items.map((item) => (
             <ItemCard
               key={item.id}
-              item={{ ...item, priceCents: lowestVariantPrice(item.variants) }}
+              item={{
+                ...item,
+                priceCents: lowestVariantPrice(item.variants),
+                priceFromQuestions: priceFromQuestions({
+                  isEvent: item.isEvent,
+                  paymentMode: item.paymentMode,
+                  variants: item.variants,
+                  questions: item.questions,
+                }),
+              }}
             />
           ))}
         </div>

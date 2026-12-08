@@ -5,7 +5,12 @@ import { getSession } from '@/lib/session';
 import { ItemCard } from '@/components/item-card';
 import { SiteBanner } from '@/components/site-banner';
 import { ButtonLink } from '@/components/ui/button-link';
-import { groupCatalog, listedItemWhere, lowestVariantPrice } from '@/lib/catalog';
+import {
+  groupCatalog,
+  listedItemWhere,
+  lowestVariantPrice,
+  priceFromQuestions,
+} from '@/lib/catalog';
 import { getSiteSettings } from '@/lib/siteSettings';
 
 export default async function HomePage() {
@@ -36,6 +41,16 @@ export default async function HomePage() {
         featured: true,
         featuredOrder: true,
         variants: { where: { active: true }, select: { priceCents: true } },
+        questions: {
+          select: {
+            id: true,
+            prompt: true,
+            type: true,
+            required: true,
+            options: true,
+            unitPriceCents: true,
+          },
+        },
       },
     }),
     getSiteSettings(),
@@ -44,6 +59,12 @@ export default async function HomePage() {
   const catalogItems = items.map((item) => ({
     ...item,
     priceCents: lowestVariantPrice(item.variants),
+    priceFromQuestions: priceFromQuestions({
+      isEvent: item.isEvent,
+      paymentMode: item.paymentMode,
+      variants: item.variants,
+      questions: item.questions,
+    }),
   }));
 
   const visibleCategories = groupCatalog(categories, catalogItems).filter(
