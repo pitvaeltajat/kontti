@@ -175,21 +175,13 @@ describe('renderInvoicePdf', () => {
     expect(alv!.y).toBeLessThan(841.89 - 50);
   });
 
-  it('draws the EPC QR label when the payment is eligible', async () => {
-    const bytes = await renderInvoicePdf(fixture);
-    const doc = await PDFDocument.load(bytes);
-    const placements = extractPlacements(readPageContent(doc, 0));
-    expect(placements.some((p) => p.text === 'Skannaa maksaaksesi')).toBe(true);
-  });
-
-  it('omits the QR and shows the fallback when there is no IBAN', async () => {
+  it('shows the fallback when there is no IBAN', async () => {
     const bytes = await renderInvoicePdf({
       ...fixture,
       payment: { ...fixture.payment, iban: '', bic: '' },
     });
     const doc = await PDFDocument.load(bytes);
     const placements = extractPlacements(readPageContent(doc, 0));
-    expect(placements.some((p) => p.text === 'Skannaa maksaaksesi')).toBe(false);
     expect(placements.some((p) => p.text === 'Maksutiedot toimitetaan erikseen.')).toBe(true);
   });
 

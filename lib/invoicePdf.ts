@@ -1,6 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { formatCents } from '@/lib/money';
-import { buildEpcPayload, buildQrMatrix, isEpcQrEligible, qrLayout } from '@/lib/epcQr';
 
 export type InvoicePdfData = {
   seller: {
@@ -51,8 +50,7 @@ const COL_UNIT = 465;
 const COL_TOTAL = RIGHT;
 
 const ROW_LINE_H = 12;
-const PAYMENT_H = 154;
-const PAYMENT_H_PLAIN = 118;
+const PAYMENT_H = 118;
 const TOTALS_H = 48;
 const FOOTER_LINE_H = 10;
 
@@ -326,25 +324,11 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
 
   // ── Maksutiedot ────────────────────────────────────────────────────────────
   const drawPayment = (page: PDFPage, startY: number) => {
-    // Build the QR first so an encoder failure degrades to the plain block
-    // instead of failing the whole invoice.
-    let qr: ReturnType<typeof buildQrMatrix> | null = null;
-    if (isEpcQrEligible(data.payment)) {
-      try {
-        qr = buildQrMatrix(buildEpcPayload(data.payment));
-      } catch {
-        qr = null;
-      }
-    }
-    const layout = qr ? qrLayout(qr.size) : null;
-    const hasQr = qr !== null && layout !== null;
-    const boxH = hasQr ? PAYMENT_H : PAYMENT_H_PLAIN;
-
     page.drawRectangle({
       x: LEFT,
-      y: startY - boxH,
+      y: startY - PAYMENT_H,
       width: CONTENT_W,
-      height: boxH,
+      height: PAYMENT_H,
       color: WASH,
       borderColor: BORDER,
       borderWidth: 1,
@@ -353,44 +337,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
     draw(page, 'Maksutiedot', { x: LEFT + 14, y: startY - 18, size: 11, font: bold });
 
     const valueX = LEFT + 130;
-    const qrTileX = RIGHT - 14 - (layout?.tile ?? 0);
-    const valueMax = hasQr && layout ? qrTileX - 16 - valueX : CONTENT_W - 130 - 8;
-
-    if (qr && layout) {
-      const tileX = RIGHT - 14 - layout.tile;
-      const tileY = startY - 26 - layout.tile;
-      // Pure white, borderless tile: the QR needs a light quiet zone.
-      page.drawRectangle({
-        x: tileX,
-        y: tileY,
-        width: layout.tile,
-        height: layout.tile,
-        color: rgb(1, 1, 1),
-      });
-      const symX = tileX + layout.quiet;
-      const symY = tileY + layout.quiet;
-      for (let r = 0; r < qr.size; r++) {
-        for (let c = 0; c < qr.size; c++) {
-          if (!qr.isDark(r, c)) continue;
-          page.drawRectangle({
-            x: symX + c * layout.moduleSize,
-            y: symY + (qr.size - 1 - r) * layout.moduleSize,
-            width: layout.moduleSize,
-            height: layout.moduleSize,
-            color: rgb(0, 0, 0),
-          });
-        }
-      }
-      const label = 'Skannaa maksaaksesi';
-      const labelWidth = font.widthOfTextAtSize(label, 9);
-      draw(page, label, {
-        x: tileX + layout.tile / 2 - labelWidth / 2,
-        y: tileY - 11,
-        size: 9,
-        color: MUTED,
-      });
-    }
-
+    const valueMax = CONTENT_W - 130 - 8;
     const rows: [string, string, PDFFont][] = [
       ['Saaja', data.payment.accountHolder, bold],
       ['IBAN', data.payment.iban, courierBold],
@@ -399,17 +346,14 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
       ['Eräpäivä', formatDate(data.payment.dueDate), bold],
       ['Summa', formatCents(data.payment.amountCents), bold],
     ];
-    let py = hasQr ? startY - 40 : startY - 38;
+    let py = startY - 38;
     for (const [label, value, valueFont] of rows) {
       if (!String(value).trim()) continue;
       draw(page, label, { x: LEFT + 14, y: py, size: 9, color: MUTED });
       draw(page, value, { x: valueX, y: py, size: 9, font: valueFont, maxWidth: valueMax });
       py -= 14;
     }
-    // The fallback copy depends on whether there is a usable account at all —
-    // not on whether a QR was drawn. An IBAN may be present while the QR is
-    // skipped for another reason (amount out of range, invalid RF, over-length
-    // field), in which case the full IBAN/BIC/RF rows are still shown.
+    // The fallback copy depends on whether there is a usable account at all.
     if (!data.payment.iban.trim()) {
       draw(page, 'Maksutiedot toimitetaan erikseen.', {
         x: LEFT + 14,
@@ -418,7 +362,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
         color: MUTED,
       });
     }
-    return startY - boxH - 22;
+    return startY - PAYMENT_H - 22;
   };
 
   // ── Footer (two-pass: page count known only after layout) ──────────────────
@@ -472,10 +416,8 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
     y -= drawRow(page, item, y, maxLines);
   }
 
-  // Totals + payment are one atomic unit: never orphan the totals row. The
-  // reserved height depends on whether the block carries an EPC QR.
-  const paymentH = isEpcQrEligible(data.payment) ? PAYMENT_H : PAYMENT_H_PLAIN;
-  if (y - TOTALS_H - paymentH < contentBottom) {
+  // Totals + payment are one atomic unit: never orphan the totals row.
+  if (y - TOTALS_H - PAYMENT_H < contentBottom) {
     pages.push(page);
     page = doc.addPage(A4);
     y = drawRunningHeader(page);
