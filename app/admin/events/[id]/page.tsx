@@ -58,6 +58,7 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
     hidden: item.hidden,
     leaderDiscount: item.leaderDiscount,
     paymentMode: item.paymentMode,
+    invoiceSendMode: item.invoiceSendMode,
     invoiceTermDays: item.invoiceTermDays,
     invoiceDueDate: item.invoiceDueDate ? item.invoiceDueDate.toISOString().slice(0, 10) : null,
     questionsInitialized: item.questionsInitialized,

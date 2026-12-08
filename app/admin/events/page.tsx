@@ -106,7 +106,7 @@ export default async function AdminEventsPage({
           order: {
             OR: [
               { status: { in: ['PAID', 'COMPLETED'] } },
-              { status: 'RECEIVED', stripeInvoiceId: { not: null } },
+              { status: 'RECEIVED', invoiceAccessToken: { not: null } },
             ],
           },
         },

@@ -60,6 +60,7 @@ type FetchedItem = {
   stock: number | null;
   isEvent: boolean;
   paymentMode: 'INSTANT' | 'FREE' | 'INVOICE';
+  invoiceSendMode: 'IMMEDIATE' | 'BATCH';
   leaderDiscount: boolean;
   variants: { id: string; name: string | null; priceCents: number }[];
   sections: CheckoutSection[];
@@ -370,6 +371,11 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       : null;
   const mixedEventPaymentModes = eventOnly && eventPaymentMode === null;
   const invoiceCheckout = eventOnly && eventPaymentMode === 'INVOICE' && totalCents > 0;
+  const batchInvoicing =
+    invoiceCheckout && lines.every(({ item }) => item?.invoiceSendMode === 'BATCH');
+  const mixedInvoiceSendModes =
+    eventPaymentMode === 'INVOICE' &&
+    lines.some(({ item }) => item?.invoiceSendMode !== lines[0]?.item?.invoiceSendMode);
   const deferredCheckout =
     eventOnly && eventPaymentMode === 'INSTANT' && paymentMethod === 'deferred';
   const hasQuestions = lines.some(({ item }) => item && item.questions.length > 0);
@@ -408,7 +414,9 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     !hasInvalidVariant &&
     (eventPaymentMode === 'FREE' || totalCents === 0);
   const ctaLabel = invoiceCheckout
-    ? 'Ilmoittaudu ja laskutetaan'
+    ? batchInvoicing
+      ? 'Ilmoittaudu'
+      : 'Ilmoittaudu ja laskutetaan'
     : deferredCheckout
       ? 'Ilmoittaudu ja maksa myöhemmin'
       : freeEventRegistration
@@ -494,6 +502,17 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     if (mixedModes) {
       setError(
         'Korissa on tapahtumia, joilla on eri maksutapa. Ilmoittaudu yhteen tapahtumaan kerrallaan.',
+      );
+      return;
+    }
+    const mixedSendModes =
+      lines.length > 0 &&
+      lines.every(({ item }) => item?.isEvent === true) &&
+      lines.every(({ item }) => item?.paymentMode === 'INVOICE') &&
+      lines.some(({ item }) => item?.invoiceSendMode !== lines[0]?.item?.invoiceSendMode);
+    if (mixedSendModes) {
+      setError(
+        'Korissa on tapahtumia, joilla on eri laskutustapa. Ilmoittaudu yhteen tapahtumaan kerrallaan.',
       );
       return;
     }
@@ -1071,7 +1090,9 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
             <Field
               label={
                 invoiceCheckout
-                  ? 'Sähköposti (lasku lähetetään tähän)'
+                  ? batchInvoicing
+                    ? 'Sähköposti (lasku lähetetään myöhemmin tähän)'
+                    : 'Sähköposti (lasku lähetetään tähän)'
                   : deferredCheckout
                     ? 'Sähköposti (valinnainen, kuitti lähetetään tähän)'
                     : 'Sähköposti (kuitti lähetetään tähän)'
@@ -1137,6 +1158,13 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
             </p>
           )}
 
+          {mixedInvoiceSendModes && (
+            <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              Korissa on tapahtumia, joilla on eri laskutustapa. Ilmoittaudu yhteen tapahtumaan
+              kerrallaan.
+            </p>
+          )}
+
           {error && (
             <p
               role="alert"
@@ -1160,18 +1188,22 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
               variant="cta"
               size="lg"
               className="hidden w-full lg:inline-flex"
-              disabled={loading || lines.length === 0 || mixedEventPaymentModes}
+              disabled={
+                loading || lines.length === 0 || mixedEventPaymentModes || mixedInvoiceSendModes
+              }
               onClick={goToCheckout}
             >
               {loading ? <LoadingPill className="bg-current/25" /> : ctaLabel}
             </Button>
           )}
-          {!mixedEventPaymentModes && (
+          {!mixedEventPaymentModes && !mixedInvoiceSendModes && (
             <p className="text-center text-xs text-muted-foreground">
               {freeEventRegistration
                 ? 'Tämä tapahtuma on maksuton. Ilmoittautuminen vahvistetaan heti.'
                 : invoiceCheckout
-                  ? 'Saat laskun sähköpostiisi PDF-liitteenä. Ilmoittautuminen vahvistuu, kun lasku on maksettu.'
+                  ? batchInvoicing
+                    ? 'Lasku lähetetään myöhemmin sähköpostiisi PDF-liitteenä. Ilmoittautuminen vahvistuu, kun lasku on maksettu.'
+                    : 'Saat laskun sähköpostiisi PDF-liitteenä. Ilmoittautuminen vahvistuu, kun lasku on maksettu.'
                   : deferredCheckout
                     ? 'Ilmoittautuminen vahvistuu vasta kun tapahtuma on maksettu.'
                     : eventOnly
@@ -1186,7 +1218,9 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           totalCents={totalCents}
           ctaLabel={ctaLabel}
           onCta={goToCheckout}
-          disabled={loading || lines.length === 0 || mixedEventPaymentModes}
+          disabled={
+            loading || lines.length === 0 || mixedEventPaymentModes || mixedInvoiceSendModes
+          }
           loading={loading}
           free={freeEventRegistration}
         />

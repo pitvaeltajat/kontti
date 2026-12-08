@@ -100,6 +100,8 @@ model Item {
   /// How a registration for this event is paid: online immediately, free, or
   /// by emailed PDF invoice. Only meaningful for `isEvent` items.
   paymentMode    EventPaymentMode @default(INSTANT)
+  /// IMMEDIATE = created+emailed at registration, BATCH = created+emailed later from the registrants page.
+  invoiceSendMode EventInvoiceSendMode @default(IMMEDIATE)
   /// Per-event invoice term override in days; NULL falls back to the global
   /// InvoiceSettings.termDays (14).
   invoiceTermDays Int?
@@ -238,6 +240,13 @@ enum EventPaymentMode {
   INVOICE
 }
 
+/// When an event invoice is created and emailed. IMMEDIATE is the default
+/// (at registration); BATCH defers it to the registrants page.
+enum EventInvoiceSendMode {
+  IMMEDIATE
+  BATCH
+}
+
 /// A reusable discount code the buyer types in the cart. Percentage off,
 /// optionally expiring. `leaderOnly` is the one scope switch: a leaderOnly code
 /// (e.g. JOHTAJA, 50 %) discounts only lines whose Item has `leaderDiscount`;
@@ -279,6 +288,8 @@ model Order {
   invoiceDueAt        DateTime?
   /// Sequential invoice number for an emailed PDF invoice (e.g. PITVA-2026-0001).
   invoiceNumber       String?     @unique
+  /// Set once a batch invoice has been emailed, so a retry skips it.
+  invoiceSentAt       DateTime?
   paidAt              DateTime?
   refundedAt          DateTime?
   lines               OrderLine[]

@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { format } from 'date-fns';
+import { fi } from 'date-fns/locale';
 import { ChevronLeft } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatEventDates } from '@/lib/catalog';
@@ -13,7 +15,11 @@ import {
   type AnswerSnapshot,
 } from '@/lib/questions';
 import { slugify } from '@/lib/slug';
+import { getInvoiceSettings } from '@/lib/invoiceSettings';
+import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { isInvoicePending } from '@/lib/eventInvoice';
 import { RegistrantEmails } from '@/components/admin/registrant-emails';
+import { EventBatchInvoice } from '@/components/admin/event-batch-invoice';
 import { RegistrantsTableWithActions } from '@/components/admin/registrants-table-actions';
 import type {
   RegistrantColumn,
@@ -33,7 +39,7 @@ export default async function EventRegistrationsPage({
   const event = await prisma.item.findUnique({ where: { id } });
   if (!event || !event.isEvent) notFound();
 
-  const [orders, questions] = await Promise.all([
+  const [orders, questions, settings] = await Promise.all([
     prisma.order.findMany({
       where: {
         lines: { some: { itemId: id } },
@@ -54,6 +60,9 @@ export default async function EventRegistrationsPage({
         createdAt: true,
         paidAt: true,
         stripeSessionId: true,
+        stripeInvoiceId: true,
+        invoiceAccessToken: true,
+        invoiceSentAt: true,
         totalCents: true,
         lines: {
           where: { itemId: id },
@@ -82,6 +91,7 @@ export default async function EventRegistrationsPage({
       orderBy: [{ section: { sortOrder: 'asc' } }, { sortOrder: 'asc' }],
       select: { id: true, prompt: true, defaultKey: true },
     }),
+    getInvoiceSettings(),
   ]);
 
   const participants = orders.flatMap((order) =>
@@ -222,6 +232,26 @@ export default async function EventRegistrationsPage({
   const spots = rows.filter((row) => row.status !== 'CANCELLED').length;
   const emails = [...new Set(rows.map((row) => row.email?.trim()).filter((e): e is string => !!e))];
 
+  const pendingCount = orders.filter(isInvoicePending).length;
+
+  const showBatchPanel =
+    event.paymentMode === 'INVOICE' &&
+    (event.invoiceSendMode === 'BATCH' || pendingCount > 0);
+
+  let dueDateLabel: string | null = null;
+  if (showBatchPanel) {
+    const now = new Date();
+    const term = resolveInvoiceTerm(
+      { invoiceTermDays: event.invoiceTermDays, invoiceDueDate: event.invoiceDueDate },
+      settings ? { termDays: settings.termDays } : null,
+      now,
+    );
+    const dueDate = term.dueDate
+      ? term.dueDate
+      : new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
+    dueDateLabel = format(dueDate, 'd.M.yyyy', { locale: fi });
+  }
+
   return (
     <div>
       <Link
@@ -242,6 +272,13 @@ export default async function EventRegistrationsPage({
         </p>
       ) : (
         <>
+          {showBatchPanel && (
+            <EventBatchInvoice
+              eventId={event.id}
+              pendingCount={pendingCount}
+              dueDateLabel={dueDateLabel}
+            />
+          )}
           <div className="mt-6">
             <RegistrantEmails emails={emails} subject={event.name} />
           </div>

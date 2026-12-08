@@ -53,6 +53,7 @@ export const AUDIT_ACTIONS: Record<string, { label: string; category: AuditCateg
   'event.restore': { label: 'Tapahtuma palautettu', category: 'events' },
   'event.registration_cancel': { label: 'Ilmoittautuminen peruttu', category: 'events' },
   'event.registration_refund': { label: 'Osallistumismaksu palautettu', category: 'events' },
+  'event.invoice_batch_send': { label: 'Laskut lähetetty', category: 'events' },
 
   'item.create': { label: 'Tuote luotu', category: 'items' },
   'item.update': { label: 'Tuote muokattu', category: 'items' },
@@ -128,6 +129,7 @@ export const fieldLabels: Record<string, string> = {
   deletedAt: 'Poistettu käytöstä',
   deletedBySync: 'Synkronoinnin tekemä',
   paymentMode: 'Maksutapa',
+  invoiceSendMode: 'Laskujen lähetys',
   termDays: 'Maksuaika (pv)',
   categoryId: 'Kategoria',
   accountingClassId: 'Kirjanpitoluokka',
@@ -171,6 +173,8 @@ const ENUM_LABELS: Record<string, string> = {
   INSTANT: 'Verkkomaksu',
   FREE: 'Maksuton',
   INVOICE: 'Lasku',
+  IMMEDIATE: 'Heti',
+  BATCH: 'Erälähetyksenä',
   SCOUT: 'Partiolainen',
   OTHER: 'Muu',
 };

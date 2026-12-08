@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
-import { Ban, FileText, MailCheck } from 'lucide-react';
+import { cache } from 'react';
+import { Ban, Clock, FileText, Mail, MailCheck } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { formatCents } from '@/lib/money';
@@ -9,9 +10,55 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { CopyableOrderRef } from '@/components/copyable-order-ref';
 
-export const metadata: Metadata = { title: 'Lasku lähetetty' };
-
 type BankDetails = { accountHolder: string; iban: string; bic: string };
+
+// Shared between generateMetadata and the page so the order is fetched once per
+// request. Batch-pending orders have no expiry yet, so a null expiry is allowed.
+const getOrder = cache(async (token: string | undefined) => {
+  if (!token) return null;
+  return prisma.order.findFirst({
+    where: {
+      invoiceAccessToken: token,
+      OR: [
+        { invoiceAccessTokenExpiresAt: null },
+        { invoiceAccessTokenExpiresAt: { gt: new Date() } },
+      ],
+    },
+    select: {
+      id: true,
+      status: true,
+      email: true,
+      totalCents: true,
+      invoiceDueAt: true,
+      invoiceNumber: true,
+      stripeCustomerId: true,
+      stripeInvoiceId: true,
+      lines: {
+        select: {
+          name: true,
+          quantity: true,
+          priceCents: true,
+          participants: {
+            select: { name: true, priceCents: true, cancelledAt: true },
+            orderBy: { createdAt: 'asc' },
+          },
+        },
+      },
+    },
+  });
+});
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ token?: string }>;
+}): Promise<Metadata> {
+  const { token } = await searchParams;
+  const order = await getOrder(token);
+  return {
+    title: order && !order.stripeInvoiceId ? 'Ilmoittautuminen vastaanotettu' : 'Lasku lähetetty',
+  };
+}
 
 export default async function InvoiceSuccessPage({
   searchParams,
@@ -19,37 +66,11 @@ export default async function InvoiceSuccessPage({
   searchParams: Promise<{ token?: string }>;
 }) {
   const { token } = await searchParams;
-  const order = token
-    ? await prisma.order.findFirst({
-        where: {
-          invoiceAccessToken: token,
-          invoiceAccessTokenExpiresAt: { gt: new Date() },
-        },
-        select: {
-          id: true,
-          status: true,
-          email: true,
-          totalCents: true,
-          invoiceDueAt: true,
-          invoiceNumber: true,
-          stripeCustomerId: true,
-          lines: {
-            select: {
-              name: true,
-              quantity: true,
-              priceCents: true,
-              participants: {
-                select: { name: true, priceCents: true, cancelledAt: true },
-                orderBy: { createdAt: 'asc' },
-              },
-            },
-          },
-        },
-      })
-    : null;
+  const order = await getOrder(token);
 
   const paid = order?.status === 'PAID' || order?.status === 'COMPLETED';
   const cancelled = order?.status === 'CANCELLED';
+  const batchPending = Boolean(order && !order.stripeInvoiceId && !paid);
 
   // The virtual account is created per invoice by Stripe. Fetch it on demand so
   // the bank details are never stored in plain text; a Stripe failure just
@@ -89,10 +110,18 @@ export default async function InvoiceSuccessPage({
         <CardHeader className="items-center text-center">
           {cancelled ? (
             <Ban className="size-12 text-muted-foreground" />
+          ) : batchPending ? (
+            <Clock className="size-12 text-muted-foreground" />
           ) : (
             <MailCheck className="size-12 text-success" />
           )}
-          <CardTitle>{cancelled ? 'Ilmoittautuminen on peruttu' : 'Lasku on lähetetty'}</CardTitle>
+          <CardTitle>
+            {cancelled
+              ? 'Ilmoittautuminen on peruttu'
+              : batchPending
+                ? 'Ilmoittautuminen vastaanotettu'
+                : 'Lasku on lähetetty'}
+          </CardTitle>
           {paid && <StatusBadge status="PAID" kind="order" />}
         </CardHeader>
         <CardContent className="space-y-4">
@@ -107,6 +136,13 @@ export default async function InvoiceSuccessPage({
                   <p className="text-sm text-muted-foreground">
                     Maksu on kirjautunut tilille ja ilmoittautuminen on vahvistettu. Maksutietoja
                     ei enää näytetä.
+                  </p>
+                ) : batchPending ? (
+                  <p className="text-sm text-muted-foreground">
+                    <CopyableOrderRef orderId={order.id} label="Ilmoittautumisnumero" /> on
+                    vastaanotettu. Lasku lähetetään myöhemmin sähköpostiin osoitteeseen{' '}
+                    <span className="font-medium text-foreground">{order.email}</span>.
+                    Ilmoittautuminen vahvistuu, kun lasku on maksettu.
                   </p>
                 ) : (
                   <p className="text-sm text-muted-foreground">
@@ -196,7 +232,20 @@ export default async function InvoiceSuccessPage({
                   </section>
                 )}
 
-                {!paid && token && (
+                {batchPending && (
+                  <div className="flex items-start gap-3 rounded-md border border-primary/25 bg-primary/5 p-4">
+                    <Mail className="mt-0.5 size-5 shrink-0 text-primary" />
+                    <div>
+                      <h4 className="text-sm font-semibold">Lasku lähetetään myöhemmin</h4>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Tämän tapahtuman laskut lähetetään kerralla. Saat PDF-laskun ja maksutiedot
+                        sähköpostiisi, kun laskut on lähetetty. Mitään ei tarvitse tehdä nyt.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {!paid && token && !batchPending && (
                   <div className="flex flex-wrap justify-center gap-3">
                     <ButtonLink
                       href={`/api/invoice/${encodeURIComponent(token)}/pdf`}
@@ -215,8 +264,9 @@ export default async function InvoiceSuccessPage({
           )}
           {order && !paid && !cancelled && (
             <div className="rounded-md bg-accent/60 px-4 py-3 text-xs text-muted-foreground">
-              Tarkistathan, että lasku maksetaan ennen tapahtumaa. Ilmoittautuminen vahvistuu
-              automaattisesti, kun maksu on kirjautunut tilille.
+              {batchPending
+                ? 'Ilmoittautuminen vahvistuu automaattisesti, kun lasku on maksettu.'
+                : 'Tarkistathan, että lasku maksetaan ennen tapahtumaa. Ilmoittautuminen vahvistuu automaattisesti, kun maksu on kirjautunut tilille.'}
             </div>
           )}
           <div className="flex justify-center pt-2">

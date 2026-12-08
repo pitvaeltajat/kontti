@@ -28,11 +28,12 @@ import {
   refundOrderPayment,
   refundParticipantPayment,
 } from '@/lib/event-registration-cancel';
-import { sendOrderCancellationEmail } from '@/lib/emails/orderEmails';
+import { sendOrderCancellationEmail, sendEventInvoiceEmail } from '@/lib/emails/orderEmails';
 import { trySendEmail } from '@/lib/emails';
 import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
+import { createAndFinalizeEventInvoice, isInvoicePending } from '@/lib/eventInvoice';
 
-export type ActionResult = { error?: string; ok?: boolean };
+export type ActionResult = { error?: string; ok?: boolean; message?: string };
 
 /** The item/event fields the audit log is allowed to diff (PII guard). */
 type ItemDiff = {
@@ -50,6 +51,7 @@ type ItemDiff = {
   registrationDeadline: Date | null;
   leaderDiscount: boolean;
   paymentMode: string;
+  invoiceSendMode: string;
   invoiceTermDays: number | null;
   invoiceDueDate: Date | null;
   categoryId: string;
@@ -72,6 +74,7 @@ const ITEM_DIFF_FIELDS: (keyof ItemDiff)[] = [
   'registrationDeadline',
   'leaderDiscount',
   'paymentMode',
+  'invoiceSendMode',
   'invoiceTermDays',
   'invoiceDueDate',
   'categoryId',
@@ -275,6 +278,7 @@ export async function saveItem(
         registrationDeadline: true,
         leaderDiscount: true,
         paymentMode: true,
+        invoiceSendMode: true,
         invoiceTermDays: true,
         invoiceDueDate: true,
         categoryId: true,
@@ -307,6 +311,7 @@ export async function saveItem(
       registrationDeadline: current.registrationDeadline,
       leaderDiscount: current.leaderDiscount,
       paymentMode: current.paymentMode,
+      invoiceSendMode: current.invoiceSendMode,
       invoiceTermDays: current.invoiceTermDays,
       invoiceDueDate: current.invoiceDueDate,
       categoryId: current.categoryId,
@@ -341,6 +346,11 @@ export async function saveItem(
     (paymentModeRaw === 'INSTANT' || paymentModeRaw === 'FREE' || paymentModeRaw === 'INVOICE')
       ? paymentModeRaw
       : 'INSTANT';
+
+  const invoiceSendMode: 'IMMEDIATE' | 'BATCH' =
+    isEvent && paymentMode === 'INVOICE' && formData.get('invoiceSendMode') === 'BATCH'
+      ? 'BATCH'
+      : 'IMMEDIATE';
 
   let invoiceTermDays: number | null = null;
   let invoiceDueDate: Date | null = null;
@@ -529,6 +539,7 @@ export async function saveItem(
     hidden,
     leaderDiscount,
     paymentMode,
+    invoiceSendMode,
     invoiceTermDays,
     invoiceDueDate,
   };
@@ -548,6 +559,7 @@ export async function saveItem(
     registrationDeadline,
     leaderDiscount,
     paymentMode,
+    invoiceSendMode,
     invoiceTermDays,
     invoiceDueDate,
     categoryId,
@@ -1337,4 +1349,101 @@ export async function refundRegistrant(
   revalidatePath('/admin');
   revalidatePath('/admin/orders');
   return { ok: true };
+}
+
+export async function sendEventInvoices(
+  prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  if (!isEventAdmin(await currentRole())) {
+    return { error: 'Sinulla ei ole tähän käyttöoikeutta. Kirjaudu sisään.' };
+  }
+  const actor = await currentActor();
+  if (!actor) return { error: 'Sinulla ei ole tähän käyttöoikeutta. Kirjaudu sisään.' };
+
+  const eventId = ((formData.get('eventId') as string) ?? '').trim();
+  if (!eventId) return { error: 'Tapahtumaa ei löytynyt.' };
+
+  const event = await prisma.item.findUnique({
+    where: { id: eventId },
+    select: { id: true, name: true, isEvent: true, paymentMode: true },
+  });
+  if (!event?.isEvent || event.paymentMode !== 'INVOICE') {
+    return { error: 'Tapahtumaa ei löytynyt.' };
+  }
+
+  if (!isInvoiceSettingsConfigured(await getInvoiceSettings())) {
+    return { error: 'Täytä ensin laskutusasetukset (Asetukset → Laskutus).' };
+  }
+
+  const candidates = await prisma.order.findMany({
+    where: {
+      status: 'RECEIVED',
+      lines: { some: { itemId: eventId } },
+      invoiceAccessToken: { not: null },
+    },
+    select: {
+      id: true,
+      email: true,
+      status: true,
+      invoiceAccessToken: true,
+      stripeInvoiceId: true,
+      invoiceSentAt: true,
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+  const orders = candidates.filter(isInvoicePending);
+  if (orders.length === 0) {
+    return { ok: true, message: 'Ei lähetettäviä laskuja.' };
+  }
+
+  const now = new Date();
+  let sent = 0;
+  let failed = 0;
+  for (const order of orders) {
+    if (!order.email) {
+      failed += 1;
+      continue;
+    }
+    const outcome = await createAndFinalizeEventInvoice(order.id, { now });
+    if (!outcome.ok) {
+      failed += 1;
+      continue;
+    }
+    try {
+      await sendEventInvoiceEmail(order.id);
+      await prisma.order.update({
+        where: { id: order.id },
+        data: { invoiceSentAt: new Date() },
+      });
+      sent += 1;
+    } catch (err) {
+      console.error('Tapahtumalaskun lähetys epäonnistui:', err);
+      failed += 1;
+    }
+  }
+
+  try {
+    await recordAudit({
+      actor,
+      action: 'event.invoice_batch_send',
+      entityType: 'event',
+      entityId: eventId,
+      entityLabel: event.name,
+      summary: `Lähetettiin ${sent} laskua tapahtumalle ${event.name}${
+        failed ? ` (${failed} epäonnistui)` : ''
+      }.`,
+      changes: null,
+    });
+  } catch (err) {
+    console.error('Audit event.invoice_batch_send epäonnistui:', err);
+  }
+
+  revalidatePath(`/admin/events/${eventId}/registrants`);
+  revalidatePath('/admin/events');
+  revalidatePath('/admin');
+
+  const message =
+    failed === 0 ? `${sent} laskua lähetetty` : `${sent} lähetetty, ${failed} epäonnistui`;
+  return { ok: failed === 0, message };
 }

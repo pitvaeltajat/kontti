@@ -50,6 +50,24 @@ describe('resolveInvoiceTerm', () => {
     const term = resolveInvoiceTerm({ invoiceTermDays: null, invoiceDueDate: future }, null, NOW);
     expect(term.dueDate).toBe(future);
   });
+
+  it('clamps a past fixed due date to tomorrow for a batch send and passes term days through', () => {
+    const sendNow = new Date('2026-12-08T09:00:00.000Z');
+    const past = new Date('2026-11-01T00:00:00.000Z');
+    const clamped = resolveInvoiceTerm(
+      { invoiceTermDays: null, invoiceDueDate: past },
+      null,
+      sendNow,
+    );
+    expect(clamped.dueDate?.getTime()).toBe(tomorrow(sendNow).getTime());
+
+    const termDays = resolveInvoiceTerm(
+      { invoiceTermDays: 10, invoiceDueDate: null },
+      { termDays: 14 },
+      sendNow,
+    );
+    expect(termDays).toEqual({ daysUntilDue: 10 });
+  });
 });
 
 describe('formatInvoiceNumber', () => {

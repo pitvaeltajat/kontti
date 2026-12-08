@@ -50,6 +50,7 @@ export type ItemFormValues = {
   hidden: boolean;
   leaderDiscount: boolean;
   paymentMode: 'INSTANT' | 'FREE' | 'INVOICE';
+  invoiceSendMode: 'IMMEDIATE' | 'BATCH';
   invoiceTermDays: number | null;
   /** "YYYY-MM-DD" for the native date input, or null. */
   invoiceDueDate: string | null;
@@ -107,6 +108,25 @@ const INVOICE_TERM_OPTIONS: { value: 'default' | 'days' | 'date'; label: string 
   { value: 'default', label: 'Oletus (14 pv)' },
   { value: 'days', label: 'Maksuaika päivinä' },
   { value: 'date', label: 'Kiinteä eräpäivä' },
+];
+
+const INVOICE_SEND_MODE_OPTIONS: {
+  value: ItemFormValues['invoiceSendMode'];
+  title: string;
+  description: string;
+}[] = [
+  {
+    value: 'IMMEDIATE',
+    title: 'Heti ilmoittautumisen jälkeen',
+    description:
+      'Lasku luodaan ja lähetetään sähköpostiin heti, kun ilmoittautuminen on tehty. Eräpäivä lasketaan ilmoittautumispäivästä.',
+  },
+  {
+    value: 'BATCH',
+    title: 'Lähetä kaikki laskut myöhemmin',
+    description:
+      'Ilmoittautumiset kerätään. Lähetät kaikki laskut kerralla myöhemmin tapahtuman Ilmoittautuneet-sivulta. Kaikille tulee sama eräpäivä.',
+  },
 ];
 
 function draftFromVariant(variant: ItemFormValues['variants'][number]): VariantDraft {
@@ -179,6 +199,9 @@ export function ItemForm({
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [paymentMode, setPaymentMode] = useState<ItemFormValues['paymentMode']>(
     item?.paymentMode ?? 'INSTANT',
+  );
+  const [invoiceSendMode, setInvoiceSendMode] = useState<ItemFormValues['invoiceSendMode']>(
+    item?.invoiceSendMode ?? 'IMMEDIATE',
   );
   const [invoiceTermMode, setInvoiceTermMode] = useState<'default' | 'days' | 'date'>(
     item?.invoiceDueDate ? 'date' : item?.invoiceTermDays != null ? 'days' : 'default',
@@ -506,6 +529,51 @@ export function ItemForm({
                   Oletus tulee laskutusasetuksista (14 pv). Kiinteä eräpäivä ohittaa päivät, ja
                   päivät ohittavat oletuksen.
                 </p>
+              </div>
+              <div className="space-y-2">
+                <p id="invoice-send-mode-legend" className="text-sm font-medium">
+                  Milloin laskut lähetetään
+                </p>
+                <fieldset
+                  aria-labelledby="invoice-send-mode-legend"
+                  className="m-0 flex flex-col gap-3 border-0 p-0"
+                >
+                  {INVOICE_SEND_MODE_OPTIONS.map((mode) => (
+                    <label
+                      key={mode.value}
+                      className="flex cursor-pointer items-start gap-3 rounded-md border bg-card p-3.5 transition-colors hover:border-primary/40 has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:checked]:shadow-[0_0_0_1px_hsl(var(--primary))] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                    >
+                      <input
+                        type="radio"
+                        name="invoiceSendMode"
+                        value={mode.value}
+                        checked={invoiceSendMode === mode.value}
+                        onChange={() => setInvoiceSendMode(mode.value)}
+                        className="peer sr-only"
+                        aria-labelledby={`invoice-send-mode-${mode.value.toLowerCase()}-title`}
+                        aria-describedby={`invoice-send-mode-${mode.value.toLowerCase()}-desc`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="mt-0.5 grid size-[1.1rem] shrink-0 place-items-center rounded-full border-2 border-input bg-card after:size-2 after:rounded-full after:bg-primary after:opacity-0 peer-checked:border-primary peer-checked:after:opacity-100"
+                      />
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span
+                          id={`invoice-send-mode-${mode.value.toLowerCase()}-title`}
+                          className="text-sm font-semibold"
+                        >
+                          {mode.title}
+                        </span>
+                        <span
+                          id={`invoice-send-mode-${mode.value.toLowerCase()}-desc`}
+                          className="text-xs text-muted-foreground"
+                        >
+                          {mode.description}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
               </div>
               <p className="text-xs text-muted-foreground">
                 Lasku lähetetään sähköpostiin PDF-liitteenä. Ilmoittautuminen vahvistuu, kun maksu

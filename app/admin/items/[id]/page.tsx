@@ -54,6 +54,7 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
     hidden: item.hidden,
     leaderDiscount: item.leaderDiscount,
     paymentMode: 'INSTANT',
+    invoiceSendMode: 'IMMEDIATE',
     invoiceTermDays: null,
     invoiceDueDate: null,
     questionsInitialized: item.questionsInitialized,

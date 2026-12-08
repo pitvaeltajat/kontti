@@ -71,7 +71,7 @@ function upcomingWhere(now: Date): Prisma.ItemWhereInput {
 const registrationOrderWhere: Prisma.OrderWhereInput = {
   OR: [
     { status: { in: ['PAID', 'COMPLETED'] } },
-    { status: 'RECEIVED', stripeInvoiceId: { not: null } },
+    { status: 'RECEIVED', invoiceAccessToken: { not: null } },
   ],
 };
 

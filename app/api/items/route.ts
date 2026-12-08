@@ -32,6 +32,7 @@ export async function GET(req: Request) {
       isEvent: true,
       questionsInitialized: true,
       paymentMode: true,
+      invoiceSendMode: true,
       leaderDiscount: true,
       variants: {
         where: { active: true },
@@ -71,6 +72,7 @@ export async function GET(req: Request) {
       stock: item.stock,
       isEvent: item.isEvent,
       paymentMode: item.paymentMode,
+      invoiceSendMode: item.invoiceSendMode,
       leaderDiscount: item.leaderDiscount,
       variants: item.variants,
       sections: item.sections,
