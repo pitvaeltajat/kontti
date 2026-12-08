@@ -39,25 +39,27 @@ describe('refundForOrder', () => {
       refundForOrder({
         totalCents: 5000,
         refundedAt: new Date('2026-11-01'),
-        lines: [{ priceCents: 1000, participants: [{ refundedAt: new Date('2026-11-01') }] }],
+        lines: [{ participants: [{ refundedAt: new Date('2026-11-01'), priceCents: 1000 }] }],
       }),
     ).toBe(5000);
   });
 
-  it('sums line price × refunded participants for participant-level refunds', () => {
+  it('sums each refunded participant price for participant-level refunds', () => {
     expect(
       refundForOrder({
         totalCents: 5000,
         refundedAt: null,
         lines: [
           {
-            priceCents: 1000,
-            participants: [{ refundedAt: new Date('2026-11-01') }, { refundedAt: null }],
+            participants: [
+              { refundedAt: new Date('2026-11-01'), priceCents: 800 },
+              { refundedAt: null, priceCents: 1200 },
+            ],
           },
-          { priceCents: 2000, participants: [{ refundedAt: new Date('2026-11-02') }] },
+          { participants: [{ refundedAt: new Date('2026-11-02'), priceCents: 2000 }] },
         ],
       }),
-    ).toBe(3000);
+    ).toBe(2800);
   });
 
   it('is zero without refunds', () => {
@@ -65,7 +67,7 @@ describe('refundForOrder', () => {
       refundForOrder({
         totalCents: 5000,
         refundedAt: null,
-        lines: [{ priceCents: 1000, participants: [{ refundedAt: null }] }],
+        lines: [{ participants: [{ refundedAt: null, priceCents: 1000 }] }],
       }),
     ).toBe(0);
   });

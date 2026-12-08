@@ -22,6 +22,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           priceCents: true,
           quantity: true,
           answers: true,
+          participants: { select: { name: true, priceCents: true, cancelledAt: true } },
         },
       },
     },
@@ -51,7 +52,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   }
 
   return NextResponse.json({
-    lines: order.lines,
+    lines: order.lines.map((line) => ({
+      ...line,
+      participants: line.participants
+        .filter((participant) => !participant.cancelledAt)
+        .map((participant) => ({ name: participant.name, priceCents: participant.priceCents })),
+    })),
     totalCents: order.totalCents,
     clientSecret: session.client_secret,
   });

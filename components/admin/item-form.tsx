@@ -60,10 +60,11 @@ export type ItemFormValues = {
     prompt: string;
     type: string;
     required: boolean;
-    options: { label: string; description?: string }[];
+    options: { label: string; description?: string; priceCents?: number }[];
     helpText?: string | null;
     minSelections?: number | null;
     maxSelections?: number | null;
+    unitPriceCents?: number | null;
     showIf?: StoredCondition | null;
     sectionId?: string | null;
     defaultKey?: string | null;

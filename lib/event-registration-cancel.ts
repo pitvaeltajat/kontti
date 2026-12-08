@@ -19,13 +19,13 @@ const CANCELLABLE = ['RECEIVED', 'PAID', 'COMPLETED'] as const;
 const participantSelect = {
   id: true,
   name: true,
+  priceCents: true,
   cancelledAt: true,
   refundedAt: true,
   orderLine: {
     select: {
       id: true,
       quantity: true,
-      priceCents: true,
       itemId: true,
       item: { select: { stock: true } },
       order: {
@@ -44,12 +44,12 @@ const participantSelect = {
 type ParticipantForCancel = {
   id: string;
   name: string;
+  priceCents: number;
   cancelledAt: Date | null;
   refundedAt: Date | null;
   orderLine: {
     id: string;
     quantity: number;
-    priceCents: number;
     itemId: string;
     item: { stock: number | null };
     order: {
@@ -103,12 +103,15 @@ export async function cancelParticipantRegistration(
   }
 
   const order = participant.orderLine.order;
+  // Capture the price once so the Stripe refund and the order-total decrement
+  // can never disagree, even if the participant's price changes concurrently.
+  const participantPriceCents = participant.priceCents;
   let refundedCents = 0;
   if (
     options.refund &&
     (order.status === 'PAID' || order.status === 'COMPLETED') &&
     order.totalCents > 0 &&
-    participant.orderLine.priceCents > 0
+    participantPriceCents > 0
   ) {
     if (!order.stripeSessionId) {
       return { ok: false, error: 'Maksun palautus pitää käsitellä ylläpidossa.', status: 400 };
@@ -122,10 +125,10 @@ export async function cancelParticipantRegistration(
         typeof paymentIntent === 'string' ? paymentIntent : (paymentIntent?.id ?? null);
       if (!paymentIntentId) throw new Error('Maksun tunnistetta ei löytynyt.');
       await getStripe().refunds.create(
-        { payment_intent: paymentIntentId, amount: participant.orderLine.priceCents },
+        { payment_intent: paymentIntentId, amount: participantPriceCents },
         { idempotencyKey: `event-registration-refund:${order.id}:${participant.id}` },
       );
-      refundedCents = participant.orderLine.priceCents;
+      refundedCents = participantPriceCents;
     } catch (error) {
       console.error('Tapahtumamaksun osapalautus epäonnistui:', error);
       return {
@@ -178,7 +181,7 @@ export async function cancelParticipantRegistration(
       await tx.order.update({
         where: { id: line.order.id },
         data: {
-          totalCents: Math.max(0, line.order.totalCents - line.priceCents),
+          totalCents: Math.max(0, line.order.totalCents - participantPriceCents),
           ...(orderCancelled ? { status: 'CANCELLED' as const } : {}),
         },
       });
@@ -281,11 +284,11 @@ export async function refundParticipantPayment(
   const participant = await prisma.participant.findUnique({
     where: { id: participantId },
     select: {
+      priceCents: true,
       cancelledAt: true,
       refundedAt: true,
       orderLine: {
         select: {
-          priceCents: true,
           order: {
             select: {
               id: true,
@@ -310,12 +313,12 @@ export async function refundParticipantPayment(
   if (order.refundedAt) {
     return { ok: false, error: 'Maksu on jo palautettu.', status: 400 };
   }
-  if (!order.paidAt || participant.orderLine.priceCents <= 0) {
+  if (!order.paidAt || participant.priceCents <= 0) {
     return { ok: false, error: 'Tilauksella ei ole palautettavaa maksua.', status: 400 };
   }
   const result = await refundStripePayment(
     order.stripeSessionId,
-    participant.orderLine.priceCents,
+    participant.priceCents,
     `event-registration-refund:${order.id}:${participantId}`,
   );
   if (!result.ok) return result;

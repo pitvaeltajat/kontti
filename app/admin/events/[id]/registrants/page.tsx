@@ -62,7 +62,14 @@ export default async function EventRegistrationsPage({
             priceCents: true,
             answers: true,
             participants: {
-              select: { id: true, name: true, answers: true, cancelledAt: true, refundedAt: true },
+              select: {
+                id: true,
+                name: true,
+                answers: true,
+                priceCents: true,
+                cancelledAt: true,
+                refundedAt: true,
+              },
               orderBy: { createdAt: 'asc' },
             },
           },
@@ -87,7 +94,7 @@ export default async function EventRegistrationsPage({
               answers: (participant.answers as AnswerSnapshot[] | null) ?? [],
               cancelledAt: participant.cancelledAt,
               refundedAt: participant.refundedAt,
-              priceCents: line.priceCents,
+              priceCents: participant.priceCents,
             }))
           : splitParticipantAnswers(line.quantity, (line.answers as AnswerSnapshot[] | null) ?? []).map(
               (participant) => ({

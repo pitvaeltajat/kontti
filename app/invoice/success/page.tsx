@@ -3,6 +3,7 @@ import { Ban, FileText, MailCheck } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { formatCents } from '@/lib/money';
+import { orderLineTotalCents } from '@/lib/checkout';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -32,7 +33,17 @@ export default async function InvoiceSuccessPage({
           invoiceDueAt: true,
           invoiceNumber: true,
           stripeCustomerId: true,
-          lines: { select: { name: true, quantity: true, priceCents: true } },
+          lines: {
+            select: {
+              name: true,
+              quantity: true,
+              priceCents: true,
+              participants: {
+                select: { name: true, priceCents: true, cancelledAt: true },
+                orderBy: { createdAt: 'asc' },
+              },
+            },
+          },
         },
       })
     : null;
@@ -107,17 +118,26 @@ export default async function InvoiceSuccessPage({
                 )}
                 <div className="divide-y rounded-md border">
                   {order.lines.map((line, index) => (
-                    <div
-                      key={`${line.name}-${index}`}
-                      className="flex items-baseline justify-between gap-3 px-4 py-2 text-sm"
-                    >
-                      <span>
-                        {line.name}{' '}
-                        <span className="text-muted-foreground">× {line.quantity}</span>
-                      </span>
-                      <span className="shrink-0 font-medium">
-                        {formatCents(line.priceCents * line.quantity)}
-                      </span>
+                    <div key={`${line.name}-${index}`} className="px-4 py-2 text-sm">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span>
+                          {line.name}{' '}
+                          <span className="text-muted-foreground">× {line.quantity}</span>
+                        </span>
+                        <span className="shrink-0 font-medium">
+                          {formatCents(orderLineTotalCents(line))}
+                        </span>
+                      </div>
+                      {line.participants.length > 0 && (
+                        <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                          {line.participants.map((participant) => (
+                            <li key={participant.name} className="flex justify-between gap-3">
+                              <span>{participant.name}</span>
+                              <span>{formatCents(participant.priceCents)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   ))}
                   <div className="flex items-baseline justify-between gap-3 px-4 py-2 text-sm font-bold">

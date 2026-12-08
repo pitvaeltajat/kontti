@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCheckout, type BuildableItem } from '@/lib/checkout';
+import { buildCheckout, orderTotalCents, type BuildableItem } from '@/lib/checkout';
 
 const pipo: BuildableItem = {
   id: 'a',
@@ -36,6 +36,7 @@ describe('buildCheckout', () => {
         name: 'PitVa-pipo',
         priceCents: 1600,
         quantity: 2,
+        isEvent: false,
       },
       {
         itemId: 'b',
@@ -44,6 +45,7 @@ describe('buildCheckout', () => {
         name: 'Setin hinta',
         priceCents: 1200,
         quantity: 1,
+        isEvent: false,
       },
     ]);
     expect(result.totalCents).toBe(4400);
@@ -68,6 +70,7 @@ describe('buildCheckout', () => {
           name: 'PitVa-pipo',
           priceCents: 1600,
           quantity: 3,
+          isEvent: false,
         },
       ]);
       expect(result.totalCents).toBe(4800);
@@ -123,6 +126,7 @@ describe('buildCheckout', () => {
         name: 'PitVa-pipo - Pitkä leiri',
         priceCents: 4000,
         quantity: 2,
+        isEvent: false,
       },
     ]);
     expect(result.totalCents).toBe(8000);
@@ -138,5 +142,74 @@ describe('buildCheckout', () => {
     };
     expect(buildCheckout([{ id: 'a', quantity: 1 }], [item]).ok).toBe(false);
     expect(buildCheckout([{ id: 'a', variantId: 'missing', quantity: 1 }], [item]).ok).toBe(false);
+  });
+
+  it('returns the base price and no discount for event lines', () => {
+    const event: BuildableItem = {
+      id: 'e',
+      name: 'Kesäleiri',
+      stock: null,
+      active: true,
+      isEvent: true,
+      leaderDiscount: true,
+      variants: [{ id: 'default-e', name: null, priceCents: 5000, active: true }],
+    };
+    const result = buildCheckout([{ id: 'e', quantity: 2 }], [event], {
+      code: 'JOHTAJA',
+      percentOff: 50,
+      leaderOnly: true,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.lines).toEqual([
+      {
+        itemId: 'e',
+        variantId: 'default-e',
+        variantName: null,
+        name: 'Kesäleiri',
+        priceCents: 5000,
+        quantity: 2,
+        isEvent: true,
+      },
+    ]);
+    expect(result.totalCents).toBe(10000);
+    expect(result.discountCents).toBe(0);
+    expect(result.appliedCode).toBe(null);
+  });
+});
+
+describe('orderTotalCents', () => {
+  it('mixes an event participant total with a product unit price', () => {
+    const event: BuildableItem = {
+      id: 'e',
+      name: 'Kesäleiri',
+      stock: null,
+      active: true,
+      isEvent: true,
+      variants: [{ id: 'default-e', name: null, priceCents: 5000, active: true }],
+    };
+    const product: BuildableItem = {
+      id: 'p',
+      name: 'Pipo',
+      stock: null,
+      active: true,
+      variants: [{ id: 'default-p', name: null, priceCents: 1600, active: true }],
+    };
+    const result = buildCheckout(
+      [
+        { id: 'e', quantity: 2 },
+        { id: 'p', quantity: 3 },
+      ],
+      [event, product],
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // The event line is priced per participant (2 × 4500 = 9000); the product
+    // line keeps its unit price × quantity (3 × 1600 = 4800).
+    expect(orderTotalCents(result.lines, [9000, null])).toBe(13800);
+  });
+
+  it('falls back to unit price × quantity without event totals', () => {
+    expect(orderTotalCents([{ priceCents: 1600, quantity: 3 }])).toBe(4800);
   });
 });

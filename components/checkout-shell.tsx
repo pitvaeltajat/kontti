@@ -12,6 +12,7 @@ import {
 import { loadStripe } from '@stripe/stripe-js';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { cartStore } from '@/lib/cart';
+import { orderLineTotalCents } from '@/lib/checkout';
 import { formatCents } from '@/lib/money';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { Button } from '@/components/ui/button';
@@ -30,12 +31,18 @@ type PaymentAnswer = {
   answer?: AnswerValue;
 };
 
+type PaymentParticipant = {
+  name: string;
+  priceCents: number;
+};
+
 type PaymentLine = {
   name: string;
   variantName: string | null;
   priceCents: number;
   quantity: number;
   answers: PaymentAnswer[];
+  participants?: PaymentParticipant[];
 };
 
 type PaymentData = {
@@ -210,34 +217,49 @@ function StateCard({
 function OrderSummary({ data }: { data: PaymentData }) {
   return (
     <div className="space-y-3">
-      {data.lines.map((line, index) => (
-        <div key={index} className="rounded-lg border bg-card p-4 shadow-sm">
-          <div className="flex items-baseline justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-semibold">{line.name}</p>
-              {line.variantName && (
-                <p className="text-sm text-muted-foreground">{line.variantName}</p>
-              )}
-              <p className="text-sm text-muted-foreground">
-                {line.quantity} × {formatCents(line.priceCents)}
-              </p>
+      {data.lines.map((line, index) => {
+        const participants = line.participants ?? [];
+        return (
+          <div key={index} className="rounded-lg border bg-card p-4 shadow-sm">
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-semibold">{line.name}</p>
+                {line.variantName && (
+                  <p className="text-sm text-muted-foreground">{line.variantName}</p>
+                )}
+                {participants.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    {line.quantity} × {formatCents(line.priceCents)}
+                  </p>
+                )}
+              </div>
+              <span className="shrink-0 font-semibold">
+                {formatCents(orderLineTotalCents(line))}
+              </span>
             </div>
-            <span className="shrink-0 font-semibold">
-              {formatCents(line.priceCents * line.quantity)}
-            </span>
+            {participants.length > 0 && (
+              <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
+                {participants.map((participant, participantIndex) => (
+                  <li key={participantIndex} className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 truncate">{participant.name}</span>
+                    <span className="shrink-0">{formatCents(participant.priceCents)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {line.answers.length > 0 && (
+              <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
+                {line.answers.map((answer) => (
+                  <li key={answer.questionId}>
+                    {answer.prompt}:{' '}
+                    {answer.answer !== undefined ? formatAnswer(answer.answer) : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          {line.answers.length > 0 && (
-            <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
-              {line.answers.map((answer) => (
-                <li key={answer.questionId}>
-                  {answer.prompt}:{' '}
-                  {answer.answer !== undefined ? formatAnswer(answer.answer) : ''}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ))}
+        );
+      })}
       <div className="flex items-baseline justify-between rounded-lg border bg-card p-4 shadow-sm">
         <span className="font-bold">Yhteensä</span>
         <span className="text-lg font-bold">{formatCents(data.totalCents)}</span>

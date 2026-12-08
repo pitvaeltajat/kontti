@@ -8,6 +8,7 @@ import {
   type StoredCondition,
 } from '@/lib/questions';
 import { cn } from '@/lib/cn';
+import { formatCents } from '@/lib/money';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/toast';
@@ -21,6 +22,7 @@ export type QuestionFieldQuestion = {
   helpText?: string | null;
   minSelections?: number | null;
   maxSelections?: number | null;
+  unitPriceCents?: number | null;
   showIf?: StoredCondition | null;
   sectionId?: string | null;
   defaultKey?: string | null;
@@ -77,14 +79,23 @@ export function QuestionField({
   const max = question.maxSelections ?? null;
   const min = question.minSelections ?? null;
   const showMin = min !== null && min > 0;
+  const isNumber = question.type === 'NUMBER';
   const boundsHint =
     showMin || max !== null
-      ? [showMin ? `Valitse vähintään ${min}.` : null, max !== null ? `Enintään ${max}.` : null]
+      ? [
+          showMin ? (isNumber ? `Vähintään ${min}.` : `Valitse vähintään ${min}.`) : null,
+          max !== null ? `Enintään ${max}.` : null,
+        ]
           .filter(Boolean)
           .join(' ')
       : null;
+  const unitPriceCents = question.unitPriceCents ?? 0;
+  const unitHint =
+    isNumber && unitPriceCents > 0 ? `${formatCents(unitPriceCents)} / kpl` : null;
   const hintId = boundsHint ? `${idPrefix}-hint` : undefined;
-  const describedBy = [helpId, hintId, errorId].filter(Boolean).join(' ') || undefined;
+  const unitHintId = unitHint ? `${idPrefix}-unit` : undefined;
+  const describedBy =
+    [helpId, unitHintId, hintId, errorId].filter(Boolean).join(' ') || undefined;
 
   const help = question.helpText ? (
     <p id={helpId} className="text-xs text-muted-foreground">
@@ -99,6 +110,11 @@ export function QuestionField({
   const bounds = boundsHint ? (
     <p id={hintId} className="text-xs text-muted-foreground">
       {boundsHint}
+    </p>
+  ) : null;
+  const unitPrice = unitHint ? (
+    <p id={unitHintId} className="text-xs text-muted-foreground">
+      {unitHint}
     </p>
   ) : null;
 
@@ -124,6 +140,7 @@ export function QuestionField({
               question.type === 'RADIO'
                 ? radioValue === option.label
                 : checkValues.includes(option.label);
+            const priceCents = option.priceCents ?? 0;
             return (
               <label
                 key={option.label}
@@ -165,6 +182,16 @@ export function QuestionField({
                   {option.description && (
                     <span className="mt-0.5 block text-xs text-muted-foreground">
                       {option.description}
+                    </span>
+                  )}
+                  {priceCents !== 0 ? (
+                    <span className="mt-0.5 block text-xs font-semibold text-foreground">
+                      {priceCents > 0 ? '+' : '−'}
+                      {formatCents(Math.abs(priceCents))}
+                    </span>
+                  ) : (
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      Sisältyy hintaan
                     </span>
                   )}
                 </span>
@@ -238,6 +265,8 @@ export function QuestionField({
         <FieldLabel question={question} />
       </Label>
       {help}
+      {unitPrice}
+      {bounds}
       <Input
         id={inputId}
         type={question.type === 'NUMBER' ? 'number' : 'text'}

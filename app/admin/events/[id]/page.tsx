@@ -76,6 +76,7 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
       helpText: q.helpText,
       minSelections: q.minSelections,
       maxSelections: q.maxSelections,
+      unitPriceCents: q.unitPriceCents,
       showIf: toStoredCondition(q.showIf),
       sectionId: q.sectionId,
       defaultKey: q.defaultKey,

@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { formatCents } from '@/lib/money';
+import { orderLineTotalCents } from '@/lib/checkout';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -36,7 +37,7 @@ export default async function SuccessPage({
           where: sessionId
             ? { stripeSessionId: sessionId }
             : { id: orderId, status: 'PAID', totalCents: 0 },
-          include: { lines: { include: { item: true } } },
+          include: { lines: { include: { item: true, participants: true } } },
         })
       : null;
   const stripeSession = sessionId?.startsWith('cs_')
@@ -151,6 +152,7 @@ export default async function SuccessPage({
                           answer?: AnswerValue;
                         }[])
                       : [];
+                    const participants = line.participants ?? [];
                     return (
                       <div key={line.id} className="px-4 py-2 text-sm">
                         <div className="flex items-baseline justify-between gap-3">
@@ -159,9 +161,19 @@ export default async function SuccessPage({
                             <span className="text-muted-foreground">× {line.quantity}</span>
                           </span>
                           <span className="shrink-0 font-medium">
-                            {formatCents(line.priceCents * line.quantity)}
+                            {formatCents(orderLineTotalCents(line))}
                           </span>
                         </div>
+                        {participants.length > 0 && (
+                          <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                            {participants.map((participant) => (
+                              <li key={participant.id} className="flex justify-between gap-3">
+                                <span>{participant.name}</span>
+                                <span>{formatCents(participant.priceCents)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                         {answers.length > 0 && (
                           <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
                             {answers.map((answer) => (

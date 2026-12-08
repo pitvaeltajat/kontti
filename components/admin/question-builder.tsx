@@ -15,6 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { saveQuestionTemplate } from '@/lib/actions/question-templates';
+import { cn } from '@/lib/cn';
+import { formatCents, parseSignedEurosInput } from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Field, FormError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -186,6 +188,91 @@ function ConditionValueInput({
   );
 }
 
+/**
+ * A euro amount input backed by integer cents. The raw text is kept while the
+ * field is focused (or holds an invalid value) so typing is not reformatted
+ * mid-edit; a valid value is committed as cents and reformatted on blur.
+ */
+function MoneyInput({
+  valueCents,
+  draft,
+  onDraftChange,
+  onCommit,
+  allowNegative,
+  ariaLabel,
+  dataField,
+  placeholder,
+  className,
+}: {
+  valueCents: number;
+  draft: string | undefined;
+  onDraftChange: (raw: string | undefined) => void;
+  onCommit: (cents: number) => void;
+  allowNegative: boolean;
+  ariaLabel: string;
+  dataField: string;
+  placeholder?: string;
+  className?: string;
+}) {
+  const [error, setError] = useState<{ draft: string; message: string } | null>(null);
+  const display = draft ?? (Number.isFinite(valueCents) ? formatCents(valueCents) : '');
+  // Only show the error while the field still holds the draft it describes, so
+  // a draft the parent clears (e.g. on a type change) drops the stale error.
+  const visibleError = error && error.draft === draft ? error.message : null;
+
+  return (
+    <div className="space-y-1">
+      <Input
+        data-field={dataField}
+        aria-label={ariaLabel}
+        inputMode="decimal"
+        aria-invalid={visibleError ? true : undefined}
+        className={cn(
+          className,
+          visibleError && 'border-destructive focus-visible:ring-destructive',
+        )}
+        value={display}
+        onFocus={() => {
+          if (draft === undefined) onDraftChange(valueCents === 0 ? '' : formatCents(valueCents));
+        }}
+        onChange={(event) => {
+          const raw = event.target.value;
+          setError(null);
+          onDraftChange(raw);
+          if (raw.trim() === '') {
+            onCommit(0);
+            return;
+          }
+          const parsed = parseSignedEurosInput(raw);
+          if (parsed === null || (!allowNegative && parsed < 0)) return;
+          onCommit(parsed);
+        }}
+        onBlur={() => {
+          if (draft === undefined) return;
+          if (draft.trim() === '') {
+            setError(null);
+            onDraftChange(undefined);
+            return;
+          }
+          const parsed = parseSignedEurosInput(draft);
+          if (parsed === null) {
+            setError({ draft, message: 'Anna kelvollinen hinta.' });
+            return;
+          }
+          if (!allowNegative && parsed < 0) {
+            setError({ draft, message: 'Hinta ei voi olla negatiivinen.' });
+            return;
+          }
+          setError(null);
+          onDraftChange(undefined);
+        }}
+        placeholder={placeholder}
+      />
+      <FormError>{visibleError}</FormError>
+    </div>
+  );
+}
+
 function PreviewDrawer({
   open,
   onClose,
@@ -262,6 +349,7 @@ function PreviewDrawer({
                       helpText: question.helpText,
                       minSelections: question.minSelections,
                       maxSelections: question.maxSelections,
+                      unitPriceCents: question.unitPriceCents,
                       showIf: question.showIf
                         ? {
                             questionId: question.showIf.questionKey,
@@ -363,9 +451,48 @@ export function QuestionBuilder({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  // Raw text of the money inputs while they are being edited, keyed by
+  // "option:<questionKey>:<index>" or "unit:<questionKey>".
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
 
   const validation = useMemo(() => validateQuestionSchema(value), [value]);
-  const problems = validation.ok ? [] : validation.problems;
+  const priceProblems = useMemo(() => {
+    const found: string[] = [];
+    for (const [key, raw] of Object.entries(priceDrafts)) {
+      if (raw.trim() === '') continue;
+      const parsed = parseSignedEurosInput(raw);
+      if (parsed === null) {
+        found.push(`Hinta "${raw}" ei ole kelvollinen.`);
+      } else if (key.startsWith('unit:') && parsed < 0) {
+        found.push('Yksikköhinta ei voi olla negatiivinen.');
+      }
+    }
+    return found;
+  }, [priceDrafts]);
+  const problems = [...(validation.ok ? [] : validation.problems), ...priceProblems];
+
+  function setPriceDraft(key: string, raw: string | undefined) {
+    setPriceDrafts((prev) => {
+      if (raw === undefined) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: raw };
+    });
+  }
+
+  function clearPriceDraftsForQuestion(key: string) {
+    setPriceDrafts((prev) => {
+      const next: Record<string, string> = {};
+      for (const [draftKey, raw] of Object.entries(prev)) {
+        if (draftKey.startsWith(`option:${key}:`) || draftKey === `unit:${key}`) continue;
+        next[draftKey] = raw;
+      }
+      return next;
+    });
+  }
 
   function commit(next: QuestionSchemaDraft, options?: { prune?: boolean }) {
     let result = next;
@@ -589,6 +716,7 @@ export function QuestionBuilder({
   function changeType(key: string, type: QuestionType) {
     const question = value.questions.find((candidate) => candidate.key === key);
     if (!question) return;
+    clearPriceDraftsForQuestion(key);
     const isChoice = type === 'RADIO' || type === 'CHECKBOX';
     const options =
       isChoice && question.options.length === 0
@@ -621,13 +749,14 @@ export function QuestionBuilder({
   function addOption(key: string) {
     const question = value.questions.find((candidate) => candidate.key === key);
     if (!question) return;
+    clearPriceDraftsForQuestion(key);
     updateQuestion(key, { options: [...question.options, { label: '' }] });
   }
 
   function updateOption(
     key: string,
     index: number,
-    patch: Partial<{ label: string; description?: string }>,
+    patch: Partial<{ label: string; description?: string; priceCents?: number }>,
   ) {
     const question = value.questions.find((candidate) => candidate.key === key);
     if (!question) return;
@@ -652,6 +781,7 @@ export function QuestionBuilder({
   function removeOption(key: string, index: number) {
     const question = value.questions.find((candidate) => candidate.key === key);
     if (!question) return;
+    clearPriceDraftsForQuestion(key);
     const removed = question.options[index];
     const options = question.options.filter((_, position) => position !== index);
     let questions = value.questions.map((candidate) =>
@@ -859,6 +989,12 @@ export function QuestionBuilder({
                         {sectionQuestions.map((question, questionIndex) => {
                           const isChoice =
                             question.type === 'RADIO' || question.type === 'CHECKBOX';
+                          const affectsPrice =
+                            question.type === 'NUMBER'
+                              ? (question.unitPriceCents ?? 0) !== 0
+                              : question.options.some(
+                                  (option) => (option.priceCents ?? 0) !== 0,
+                                );
                           const earlier = earlierQuestions(value, question.key);
                           const refQuestion = question.showIf
                             ? value.questions.find(
@@ -879,6 +1015,16 @@ export function QuestionBuilder({
                                     Oletus
                                   </span>
                                 )}
+                                <span
+                                  className={cn(
+                                    'rounded-full px-2 py-0.5 text-xs font-semibold',
+                                    affectsPrice
+                                      ? 'bg-primary/10 text-primary'
+                                      : 'bg-muted text-muted-foreground',
+                                  )}
+                                >
+                                  {affectsPrice ? 'Vaikuttaa hintaan' : 'Ei hintaa'}
+                                </span>
                                 <div className="ml-auto flex flex-wrap items-center gap-0.5">
                                   <Button
                                     type="button"
@@ -1106,47 +1252,64 @@ export function QuestionBuilder({
                                       <Plus /> Lisää vaihtoehto
                                     </Button>
                                   </div>
-                                  {question.options.map((option, optionIndex) => (
-                                    <div
-                                      key={optionIndex}
-                                      className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
-                                    >
-                                      <Input
-                                        aria-label={`Vaihtoehdon ${optionIndex + 1} otsikko`}
-                                        value={option.label}
-                                        onChange={(event) =>
-                                          updateOption(question.key, optionIndex, {
-                                            label: event.target.value,
-                                          })
-                                        }
-                                        placeholder={`Vaihtoehto ${optionIndex + 1}`}
-                                      />
-                                      <Input
-                                        aria-label={`Vaihtoehdon ${optionIndex + 1} kuvaus`}
-                                        value={option.description ?? ''}
-                                        onChange={(event) =>
-                                          updateOption(question.key, optionIndex, {
-                                            description: event.target.value,
-                                          })
-                                        }
-                                        placeholder="Kuvaus (valinnainen)"
-                                      />
-                                      <Button
-                                        type="button"
-                                        size="icon"
-                                        variant="ghost"
-                                        aria-label={`Poista vaihtoehto ${optionIndex + 1}`}
-                                        className="text-muted-foreground hover:text-destructive"
-                                        onClick={() => removeOption(question.key, optionIndex)}
+                                  {question.options.map((option, optionIndex) => {
+                                    const priceKey = `option:${question.key}:${optionIndex}`;
+                                    return (
+                                      <div
+                                        key={optionIndex}
+                                        className="grid gap-2 sm:grid-cols-[1fr_1fr_7rem_auto]"
                                       >
-                                        <Trash2 />
-                                      </Button>
-                                    </div>
-                                  ))}
+                                        <Input
+                                          aria-label={`Vaihtoehdon ${optionIndex + 1} otsikko`}
+                                          value={option.label}
+                                          onChange={(event) =>
+                                            updateOption(question.key, optionIndex, {
+                                              label: event.target.value,
+                                            })
+                                          }
+                                          placeholder={`Vaihtoehto ${optionIndex + 1}`}
+                                        />
+                                        <Input
+                                          aria-label={`Vaihtoehdon ${optionIndex + 1} kuvaus`}
+                                          value={option.description ?? ''}
+                                          onChange={(event) =>
+                                            updateOption(question.key, optionIndex, {
+                                              description: event.target.value,
+                                            })
+                                          }
+                                          placeholder="Kuvaus (valinnainen)"
+                                        />
+                                        <MoneyInput
+                                          valueCents={option.priceCents ?? 0}
+                                          draft={priceDrafts[priceKey]}
+                                          onDraftChange={(raw) => setPriceDraft(priceKey, raw)}
+                                          onCommit={(cents) =>
+                                            updateOption(question.key, optionIndex, {
+                                              priceCents: cents,
+                                            })
+                                          }
+                                          allowNegative
+                                          ariaLabel={`Vaihtoehdon ${optionIndex + 1} hinta`}
+                                          dataField="option-price"
+                                          placeholder="0,00"
+                                        />
+                                        <Button
+                                          type="button"
+                                          size="icon"
+                                          variant="ghost"
+                                          aria-label={`Poista vaihtoehto ${optionIndex + 1}`}
+                                          className="text-muted-foreground hover:text-destructive"
+                                          onClick={() => removeOption(question.key, optionIndex)}
+                                        >
+                                          <Trash2 />
+                                        </Button>
+                                      </div>
+                                    );
+                                  })}
                                   {question.type === 'CHECKBOX' && (
                                     <div className="flex flex-wrap items-center gap-3">
                                       <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                                        Vähintään
+                                        Valitse vähintään
                                         <Input
                                           type="number"
                                           min="0"
@@ -1163,7 +1326,7 @@ export function QuestionBuilder({
                                         />
                                       </label>
                                       <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                                        Enintään
+                                        Valitse enintään
                                         <Input
                                           type="number"
                                           min="0"
@@ -1181,6 +1344,70 @@ export function QuestionBuilder({
                                       </label>
                                     </div>
                                   )}
+                                </div>
+                              )}
+
+                              {question.type === 'NUMBER' && (
+                                <div className="space-y-2 border-t border-dashed pt-3">
+                                  <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                                    Hinta ja arvon rajat
+                                  </span>
+                                  <div className="flex flex-wrap items-end gap-3">
+                                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                                      Yksikköhinta (€ / kpl)
+                                      <MoneyInput
+                                        valueCents={question.unitPriceCents ?? 0}
+                                        draft={priceDrafts[`unit:${question.key}`]}
+                                        onDraftChange={(raw) =>
+                                          setPriceDraft(`unit:${question.key}`, raw)
+                                        }
+                                        onCommit={(cents) =>
+                                          updateQuestion(question.key, {
+                                            unitPriceCents: cents,
+                                          })
+                                        }
+                                        allowNegative={false}
+                                        ariaLabel="Yksikköhinta"
+                                        dataField="unit-price"
+                                        placeholder="0,00"
+                                        className="h-9 w-28"
+                                      />
+                                    </label>
+                                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                                      Vähintään
+                                      <Input
+                                        type="number"
+                                        min="0"
+                                        className="h-9 w-20"
+                                        value={question.minSelections ?? ''}
+                                        onChange={(event) =>
+                                          updateQuestion(question.key, {
+                                            minSelections:
+                                              event.target.value === ''
+                                                ? null
+                                                : Number(event.target.value),
+                                          })
+                                        }
+                                      />
+                                    </label>
+                                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                                      Enintään
+                                      <Input
+                                        type="number"
+                                        min="0"
+                                        className="h-9 w-20"
+                                        value={question.maxSelections ?? ''}
+                                        onChange={(event) =>
+                                          updateQuestion(question.key, {
+                                            maxSelections:
+                                              event.target.value === ''
+                                                ? null
+                                                : Number(event.target.value),
+                                          })
+                                        }
+                                      />
+                                    </label>
+                                  </div>
                                 </div>
                               )}
                             </div>

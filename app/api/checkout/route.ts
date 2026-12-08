@@ -2,10 +2,9 @@ import { NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 import { getStripe, CHECKOUT_PAYMENT_METHOD_TYPES } from '@/lib/stripe';
-import { buildCheckout, type CheckoutRequestItem } from '@/lib/checkout';
+import { buildCheckout, orderTotalCents, type CheckoutRequestItem } from '@/lib/checkout';
 import {
   validateAndBuildAnswers,
-  splitParticipantAnswers,
   resolveEventQuestions,
   normalizeOptions,
   toStoredCondition,
@@ -13,7 +12,8 @@ import {
   type ItemQuestionLike,
 } from '@/lib/questions';
 import { loadValidDiscount } from '@/lib/discountCodes';
-import { normalizeCode } from '@/lib/discount';
+import { discountApplies, normalizeCode } from '@/lib/discount';
+import { priceEventLine } from '@/lib/question-pricing';
 import {
   sendNewOrderAdminEmail,
   sendOrderReceiptEmail,
@@ -250,6 +250,7 @@ export async function POST(req: Request) {
       helpText: q.helpText,
       minSelections: q.minSelections,
       maxSelections: q.maxSelections,
+      unitPriceCents: q.unitPriceCents,
       showIf: toStoredCondition(q.showIf),
       sectionId: q.sectionId,
       defaultKey: q.defaultKey,
@@ -276,6 +277,35 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: answerResult.error }, { status: 400 });
   }
 
+  // Event lines are priced per participant from the database: the base price
+  // plus each participant's question deltas, then the discount on the full
+  // participant line. The browser's prices are never trusted.
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  const eventLinePricing = result.lines.map((line) => {
+    if (!line.isEvent) return null;
+    const item = itemById.get(line.itemId);
+    const percentOff =
+      discount && item && discountApplies(discount, item) ? discount.percentOff : 0;
+    return priceEventLine({
+      basePriceCents: line.priceCents,
+      questions: questionsByItem[line.itemId] ?? [],
+      snapshots: answerResult.snapshotsByItem[line.itemId] ?? [],
+      quantity: line.quantity,
+      discountPercent: percentOff,
+    });
+  });
+  const eventDiscountCents = eventLinePricing.reduce(
+    (sum, priced) => sum + (priced?.discountCents ?? 0),
+    0,
+  );
+  const totalCents = orderTotalCents(
+    result.lines,
+    eventLinePricing.map((priced) => priced?.lineTotalCents ?? null),
+  );
+  const discountCents = result.discountCents + eventDiscountCents;
+  const appliedCode =
+    result.appliedCode ?? (eventDiscountCents > 0 ? (discount?.code ?? null) : null);
+
   const rawEmail = typeof payload.email === 'string' ? payload.email.trim() : '';
   const email =
     rawEmail.length > 0 &&
@@ -294,7 +324,7 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  if (invoiceRequested && result.totalCents <= 0) {
+  if (invoiceRequested && totalCents <= 0) {
     return NextResponse.json(
       { error: 'Maksuttomaan ilmoittautumiseen ei tarvita laskua.' },
       { status: 400 },
@@ -306,14 +336,15 @@ export async function POST(req: Request) {
       status: 'RECEIVED',
       email,
       name,
-      totalCents: result.totalCents,
+      totalCents,
       checkoutKey: checkoutKey ?? undefined,
       invoiceAccessToken: invoiceRequested ? randomUUID() : undefined,
       paymentToken: deferredEventPayment ? randomUUID() : undefined,
       lines: {
-        create: result.lines.map((line) => {
+        create: result.lines.map((line, index) => {
           const snapshots = answerResult.snapshotsByItem[line.itemId] ?? [];
-          const isEvent = eventItemIds.has(line.itemId);
+          const isEvent = line.isEvent;
+          const priced = eventLinePricing[index];
           return {
             itemId: line.itemId,
             variantId: line.variantId,
@@ -322,15 +353,14 @@ export async function POST(req: Request) {
             priceCents: line.priceCents,
             quantity: line.quantity,
             answers: isEvent ? [] : snapshots,
-            ...(isEvent
+            ...(isEvent && priced
               ? {
                   participants: {
-                    create: splitParticipantAnswers(line.quantity, snapshots).map(
-                      (participant) => ({
-                        name: participant.name,
-                        answers: participant.answers,
-                      }),
-                    ),
+                    create: priced.participants.map((participant) => ({
+                      name: participant.name,
+                      answers: participant.snapshots,
+                      priceCents: participant.priceCents,
+                    })),
                   },
                 }
               : {}),
@@ -348,10 +378,12 @@ export async function POST(req: Request) {
         entityType: 'order',
         entityId: order.id,
         entityLabel: shortOrderId(order.id),
-        summary: `Asiakas loi tilauksen (${formatCents(result.totalCents)}).`,
+        summary: `Asiakas loi tilauksen (${formatCents(totalCents)}).`,
         changes: [
           { field: 'status', before: null, after: 'RECEIVED' },
-          { field: 'totalCents', before: null, after: result.totalCents },
+          { field: 'totalCents', before: null, after: totalCents },
+          { field: 'discountCents', before: null, after: discountCents },
+          { field: 'appliedCode', before: null, after: appliedCode },
         ],
       });
     } catch (err) {
@@ -384,7 +416,7 @@ export async function POST(req: Request) {
   try {
     if (
       eventOnly &&
-      (result.totalCents === 0 || eventItems.every((item) => item.paymentMode === 'FREE'))
+      (totalCents === 0 || eventItems.every((item) => item.paymentMode === 'FREE'))
     ) {
       await prisma.$transaction(async (tx) => {
         const lines = await tx.orderLine.findMany({
@@ -440,11 +472,37 @@ export async function POST(req: Request) {
         { idempotencyKey: `${checkoutKey ?? order.id}:customer` },
       );
       createdCustomerId = customer.id;
-      for (const line of result.lines) {
+      for (const [index, line] of result.lines.entries()) {
+        const priced = eventLinePricing[index];
+        if (priced) {
+          for (const [participantIndex, participant] of priced.participants.entries()) {
+            // Stripe rejects a zero amount; the participant row still stores it.
+            if (participant.priceCents <= 0) continue;
+            await stripe.invoiceItems.create(
+              {
+                customer: customer.id,
+                amount: participant.priceCents,
+                currency: 'eur',
+                description: `${line.name} — ${participant.name}`,
+                metadata: {
+                  orderId: order.id,
+                  itemId: line.itemId,
+                  ...(line.variantId ? { variantId: line.variantId } : {}),
+                },
+              },
+              {
+                idempotencyKey: `${checkoutKey ?? order.id}:item:${index}:${participantIndex}`,
+              },
+            );
+          }
+          continue;
+        }
+        const amount = line.priceCents * line.quantity;
+        if (amount <= 0) continue;
         await stripe.invoiceItems.create(
           {
             customer: customer.id,
-            amount: line.priceCents * line.quantity,
+            amount,
             currency: 'eur',
             description: `${line.name} × ${line.quantity}`,
             metadata: {
@@ -453,7 +511,7 @@ export async function POST(req: Request) {
               ...(line.variantId ? { variantId: line.variantId } : {}),
             },
           },
-          { idempotencyKey: `${checkoutKey ?? order.id}:item:${line.itemId}` },
+          { idempotencyKey: `${checkoutKey ?? order.id}:item:${index}` },
         );
       }
       // The payment term comes from the event item; when several event lines
@@ -539,14 +597,34 @@ export async function POST(req: Request) {
         mode: 'payment',
         ui_mode: 'elements',
         allowed_payment_method_types: [...CHECKOUT_PAYMENT_METHOD_TYPES],
-        line_items: result.lines.map((line) => ({
-          quantity: line.quantity,
-          price_data: {
-            currency: 'eur',
-            unit_amount: line.priceCents,
-            product_data: { name: line.name },
-          },
-        })),
+        line_items: result.lines.flatMap((line, index) => {
+          const priced = eventLinePricing[index];
+          if (priced) {
+            // Stripe rejects a zero unit_amount; the participant row still
+            // stores the zero price, only the payload omits it.
+            return priced.participants
+              .filter((participant) => participant.priceCents > 0)
+              .map((participant) => ({
+                quantity: 1,
+                price_data: {
+                  currency: 'eur',
+                  unit_amount: participant.priceCents,
+                  product_data: { name: `${line.name} — ${participant.name}` },
+                },
+              }));
+          }
+          if (line.priceCents <= 0) return [];
+          return [
+            {
+              quantity: line.quantity,
+              price_data: {
+                currency: 'eur',
+                unit_amount: line.priceCents,
+                product_data: { name: line.name },
+              },
+            },
+          ];
+        }),
         customer_email: email ?? undefined,
         metadata: { orderId: order.id },
         return_url: `${appUrl}/success?session_id={CHECKOUT_SESSION_ID}`,

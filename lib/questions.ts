@@ -10,7 +10,7 @@
 export const QUESTION_TYPES = ['TEXT', 'NUMBER', 'RADIO', 'CHECKBOX', 'DIETARY'] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
 
-export type QuestionOption = { label: string; description?: string };
+export type QuestionOption = { label: string; description?: string; priceCents?: number };
 
 export type ConditionOp =
   | 'equals'
@@ -41,6 +41,7 @@ export type ItemQuestionLike = {
   helpText?: string | null;
   minSelections?: number | null;
   maxSelections?: number | null;
+  unitPriceCents?: number | null;
   showIf?: StoredCondition | null;
   sectionId?: string | null;
   defaultKey?: string | null;
@@ -72,6 +73,8 @@ export type AnswerSnapshot = {
   answer: AnswerValue;
   defaultKey?: string | null;
   sectionId?: string | null;
+  /** Price delta this answer contributes, filled in by lib/question-pricing. */
+  priceCents?: number;
 };
 
 export type ParticipantAnswerRow = {
@@ -131,8 +134,10 @@ export function resolveEventQuestions(
   return rows;
 }
 
-/** Accepts legacy `string[]` and `{ label, description? }[]`, trims labels,
- * drops empties and de-dupes labels. */
+/** Accepts legacy `string[]` and `{ label, description?, priceCents? }[]`,
+ * trims labels, drops empties and de-dupes labels. `priceCents` is a signed
+ * delta (default 0); a non-numeric value falls back to 0, while a non-integer
+ * number is preserved so schema validation can reject it. */
 export function normalizeOptions(raw: unknown): QuestionOption[] {
   if (!Array.isArray(raw)) return [];
   const options: QuestionOption[] = [];
@@ -140,10 +145,16 @@ export function normalizeOptions(raw: unknown): QuestionOption[] {
   for (const entry of raw) {
     let label = '';
     let description: string | undefined;
+    let priceCents = 0;
     if (typeof entry === 'string') {
       label = entry.trim();
     } else if (entry && typeof entry === 'object') {
-      const candidate = entry as { label?: unknown; description?: unknown; desc?: unknown };
+      const candidate = entry as {
+        label?: unknown;
+        description?: unknown;
+        desc?: unknown;
+        priceCents?: unknown;
+      };
       label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
       const rawDescription =
         typeof candidate.description === 'string'
@@ -155,10 +166,15 @@ export function normalizeOptions(raw: unknown): QuestionOption[] {
         const trimmed = rawDescription.trim();
         if (trimmed) description = trimmed;
       }
+      if (typeof candidate.priceCents === 'number' && Number.isFinite(candidate.priceCents)) {
+        priceCents = candidate.priceCents;
+      }
     }
     if (!label || seen.has(label)) continue;
     seen.add(label);
-    options.push(description ? { label, description } : { label });
+    const option: QuestionOption = { label, priceCents };
+    if (description) option.description = description;
+    options.push(option);
   }
   return options;
 }
@@ -490,6 +506,26 @@ export function validateAndBuildAnswers(
               error: `Anna kysymykseen "${question.prompt}"${participantLabel} numero.`,
             };
           }
+          if (number < 0) {
+            return {
+              ok: false,
+              error: `Kysymyksen "${question.prompt}"${participantLabel} arvo ei voi olla negatiivinen.`,
+            };
+          }
+          const min = question.minSelections ?? null;
+          const max = question.maxSelections ?? null;
+          if (min !== null && number < min) {
+            return {
+              ok: false,
+              error: `Kysymyksen "${question.prompt}"${participantLabel} arvon on oltava vähintään ${min}.`,
+            };
+          }
+          if (max !== null && number > max) {
+            return {
+              ok: false,
+              error: `Kysymyksen "${question.prompt}"${participantLabel} arvon on oltava enintään ${max}.`,
+            };
+          }
         }
         answerMap[question.id] = value;
         snapshots.push(buildSnapshot(question, value, participantLabel));
@@ -567,7 +603,7 @@ export function parseQuestionDrafts(rawJson: string): ParseDraftsResult {
   return { ok: true, questions };
 }
 
-export type DraftOption = { label: string; description?: string };
+export type DraftOption = { label: string; description?: string; priceCents?: number };
 export type DraftCondition = { questionKey: string; op: ConditionOp; value?: string };
 export type DraftQuestion = {
   key: string;
@@ -578,6 +614,7 @@ export type DraftQuestion = {
   options: DraftOption[];
   minSelections?: number | null;
   maxSelections?: number | null;
+  unitPriceCents?: number | null;
   showIf?: DraftCondition | null;
   sectionKey?: string | null;
   defaultKey?: string | null;
@@ -672,6 +709,19 @@ export function validateQuestionSchema(schema: QuestionSchemaDraft): SchemaValid
         `Kysymyksen "${prompt}" vähimmäismäärä on suurempi kuin vaihtoehtojen määrä.`,
       );
     }
+    for (const option of options) {
+      if (option.priceCents !== undefined && !Number.isInteger(option.priceCents)) {
+        problems.push(`Vaihtoehdon "${option.label}" hinnan on oltava kokonaisluku.`);
+      }
+    }
+    const unitPriceCents = question.unitPriceCents ?? null;
+    if (unitPriceCents !== null) {
+      if (!Number.isInteger(unitPriceCents)) {
+        problems.push(`Kysymyksen "${prompt}" yksikköhinnan on oltava kokonaisluku.`);
+      } else if (unitPriceCents < 0) {
+        problems.push(`Kysymyksen "${prompt}" yksikköhinta ei voi olla negatiivinen.`);
+      }
+    }
     if (!question.sectionKey) {
       problems.push(`Kysymykselle "${prompt}" on valittava osio.`);
     } else if (!sectionKeys.has(question.sectionKey)) {
@@ -745,6 +795,7 @@ export function parseQuestionSchema(rawJson: string): ParseSchemaResult {
       options?: unknown;
       minSelections?: unknown;
       maxSelections?: unknown;
+      unitPriceCents?: unknown;
       showIf?: unknown;
       sectionKey?: unknown;
       defaultKey?: unknown;
@@ -756,6 +807,10 @@ export function parseQuestionSchema(rawJson: string): ParseSchemaResult {
     const maxSelections =
       typeof question.maxSelections === 'number' && Number.isInteger(question.maxSelections)
         ? question.maxSelections
+        : null;
+    const unitPriceCents =
+      typeof question.unitPriceCents === 'number' && Number.isFinite(question.unitPriceCents)
+        ? question.unitPriceCents
         : null;
     let showIf: DraftCondition | null = null;
     if (question.showIf && typeof question.showIf === 'object' && !Array.isArray(question.showIf)) {
@@ -779,6 +834,7 @@ export function parseQuestionSchema(rawJson: string): ParseSchemaResult {
       options: normalizeOptions(question.options),
       minSelections,
       maxSelections,
+      unitPriceCents,
       showIf,
       sectionKey:
         typeof question.sectionKey === 'string' && question.sectionKey.trim()
@@ -935,6 +991,7 @@ export function buildInitialQuestionSchema(input: {
       options: normalizeOptions(question.options),
       minSelections: question.minSelections ?? null,
       maxSelections: question.maxSelections ?? null,
+      unitPriceCents: question.unitPriceCents ?? null,
       showIf: stored && refKey ? { questionKey: refKey, op: stored.op, value: stored.value } : null,
       sectionKey,
       defaultKey: question.defaultKey ?? null,

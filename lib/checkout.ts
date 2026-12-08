@@ -16,6 +16,8 @@ export type BuildableItem = {
   name: string;
   stock: number | null;
   active: boolean;
+  /** Event registrations are priced per participant by the checkout route. */
+  isEvent?: boolean;
   /** Event opted into the leaders' discount (ignored by non-leader codes). */
   leaderDiscount?: boolean;
   variants?: { id: string; name: string | null; priceCents: number; active: boolean }[];
@@ -28,6 +30,7 @@ export type ComputedLine = {
   name: string;
   priceCents: number;
   quantity: number;
+  isEvent: boolean;
 };
 
 export type BuildResult =
@@ -107,11 +110,14 @@ export function buildCheckout(
 
     // Apply the discount per unit so Stripe line items and the order snapshot
     // stay in integer cents. A leaderOnly code skips lines that didn't opt in.
+    // Event lines keep the base price here: the checkout route prices them per
+    // participant (question deltas + discount) from the database.
+    const isEvent = item.isEvent === true;
     const basePriceCents = variant.priceCents;
     let priceCents = basePriceCents;
     const variantName = variant?.name ?? null;
     let name = variantName ? `${item.name} - ${variantName}` : item.name;
-    if (discount && discount.percentOff > 0 && discountApplies(discount, item)) {
+    if (!isEvent && discount && discount.percentOff > 0 && discountApplies(discount, item)) {
       const discounted = discountedUnitCents(basePriceCents, discount.percentOff);
       if (discounted < basePriceCents) {
         discountCents += (basePriceCents - discounted) * quantity;
@@ -129,6 +135,7 @@ export function buildCheckout(
       name,
       priceCents,
       quantity,
+      isEvent,
     });
   }
 
@@ -136,4 +143,38 @@ export function buildCheckout(
   // here rather than trusting whatever the browser sent.
   const totalCents = lines.reduce((sum, l) => sum + l.priceCents * l.quantity, 0);
   return { ok: true, lines, totalCents, discountCents, appliedCode };
+}
+
+/**
+ * The total for one order line: the sum of its participants' prices when it has
+ * participants (event registrations), otherwise the unit price × quantity.
+ * Cancelled participants are excluded, so a line whose participants are all
+ * cancelled totals 0 rather than falling back to the unit price.
+ */
+export function orderLineTotalCents(line: {
+  priceCents: number;
+  quantity: number;
+  participants?: { priceCents: number; cancelledAt?: Date | null }[];
+}): number {
+  if (line.participants?.length) {
+    return line.participants
+      .filter((participant) => !participant.cancelledAt)
+      .reduce((sum, participant) => sum + participant.priceCents, 0);
+  }
+  return line.priceCents * line.quantity;
+}
+
+/**
+ * The order total: event lines use their per-participant total, other lines
+ * their unit price × quantity. `eventLineTotals` is parallel to `lines`; a
+ * null/undefined entry means the line is not an event line.
+ */
+export function orderTotalCents(
+  lines: { priceCents: number; quantity: number }[],
+  eventLineTotals: (number | null | undefined)[] = [],
+): number {
+  return lines.reduce((sum, line, index) => {
+    const eventTotal = eventLineTotals[index];
+    return sum + (eventTotal != null ? eventTotal : line.priceCents * line.quantity);
+  }, 0);
 }

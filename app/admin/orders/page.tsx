@@ -6,6 +6,7 @@ import { SearchX, ShoppingBag } from 'lucide-react';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { orderLineTotalCents } from '@/lib/checkout';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { Badge } from '@/components/ui/badge';
@@ -95,7 +96,10 @@ export default async function AdminOrdersPage({
           priceCents: true,
           answers: true,
           item: { select: { id: true, name: true, isEvent: true } },
-          participants: { select: { refundedAt: true } },
+          participants: {
+            select: { id: true, name: true, priceCents: true, refundedAt: true, cancelledAt: true },
+            orderBy: { createdAt: 'asc' },
+          },
         },
       },
     },
@@ -258,11 +262,19 @@ export default async function AdminOrdersPage({
                             </Link>
                           </span>
                           <span className="shrink-0 text-muted-foreground">
-                            {line.quantity > 1
-                              ? `${line.quantity} × ${formatCents(line.priceCents)}`
-                              : formatCents(line.priceCents)}
+                            {formatCents(orderLineTotalCents(line))}
                           </span>
                         </div>
+                        {line.participants.length > 0 && (
+                          <ul className="ml-4 space-y-0.5 text-xs text-muted-foreground">
+                            {line.participants.map((participant) => (
+                              <li key={participant.id} className="flex justify-between gap-3">
+                                <span>{participant.name}</span>
+                                <span>{formatCents(participant.priceCents)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                         {answers.length > 0 && (
                           <ul className="ml-4 space-y-0.5 text-xs text-muted-foreground">
                             {answers.map((answer) => (

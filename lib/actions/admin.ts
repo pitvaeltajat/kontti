@@ -184,6 +184,7 @@ async function persistQuestionSchema(
           value: question.showIf.value,
         }
       : null;
+    const bounded = question.type === 'CHECKBOX' || question.type === 'NUMBER';
     const created = await tx.itemQuestion.create({
       data: {
         itemId,
@@ -192,8 +193,9 @@ async function persistQuestionSchema(
         required: question.required,
         options: question.options,
         helpText: question.helpText ?? null,
-        minSelections: question.type === 'CHECKBOX' ? (question.minSelections ?? null) : null,
-        maxSelections: question.type === 'CHECKBOX' ? (question.maxSelections ?? null) : null,
+        minSelections: bounded ? (question.minSelections ?? null) : null,
+        maxSelections: bounded ? (question.maxSelections ?? null) : null,
+        unitPriceCents: question.type === 'NUMBER' ? (question.unitPriceCents ?? null) : null,
         showIf: showIf && showIf.questionId ? showIf : Prisma.DbNull,
         sectionId,
         defaultKey: question.defaultKey ?? null,

@@ -49,6 +49,125 @@ describe('parseQuestionSchema', () => {
     });
   });
 
+  it('parses option price deltas and a NUMBER unit price', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Koko',
+            type: 'RADIO',
+            required: false,
+            sectionKey: 's1',
+            options: [
+              { label: 'S', priceCents: -200 },
+              { label: 'L', priceCents: 500 },
+            ],
+          },
+          {
+            key: 'q2',
+            prompt: 'Määrä',
+            type: 'NUMBER',
+            required: false,
+            sectionKey: 's1',
+            unitPriceCents: 150,
+            minSelections: 1,
+            maxSelections: 10,
+          },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.schema.questions[0].options).toEqual([
+      { label: 'S', priceCents: -200 },
+      { label: 'L', priceCents: 500 },
+    ]);
+    expect(result.schema.questions[1].unitPriceCents).toBe(150);
+    expect(result.schema.questions[1].minSelections).toBe(1);
+    expect(result.schema.questions[1].maxSelections).toBe(10);
+  });
+
+  it('rejects a non-integer option price or unit price', () => {
+    const badOption = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Koko',
+            type: 'RADIO',
+            required: false,
+            sectionKey: 's1',
+            options: [{ label: 'S', priceCents: 1.5 }],
+          },
+        ],
+      }),
+    );
+    expect(badOption.ok).toBe(false);
+    if (!badOption.ok) expect(badOption.error).toContain('kokonaisluku');
+
+    const badUnit = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Määrä',
+            type: 'NUMBER',
+            required: false,
+            sectionKey: 's1',
+            unitPriceCents: 1.5,
+          },
+        ],
+      }),
+    );
+    expect(badUnit.ok).toBe(false);
+    if (!badUnit.ok) expect(badUnit.error).toContain('kokonaisluku');
+  });
+
+  it('rejects a negative NUMBER unit price', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Määrä',
+            type: 'NUMBER',
+            required: false,
+            sectionKey: 's1',
+            unitPriceCents: -100,
+          },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('negatiivinen');
+  });
+
+  it('rejects NUMBER value bounds where min > max', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Määrä',
+            type: 'NUMBER',
+            required: false,
+            sectionKey: 's1',
+            minSelections: 5,
+            maxSelections: 1,
+          },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('suurempi');
+  });
+
   it('rejects duplicate question keys', () => {
     const result = parseQuestionSchema(
       JSON.stringify({
@@ -312,6 +431,47 @@ describe('buildInitialQuestionSchema', () => {
     ]);
     expect(schema.questions[0].sectionKey).toBe('sec-other');
   });
+
+  it('carries option price deltas and a NUMBER unit price into drafts', () => {
+    const schema = buildInitialQuestionSchema({
+      isEvent: false,
+      questionsInitialized: true,
+      sections: [{ id: 's1', title: 'Koko', description: '', sortOrder: 0 }],
+      questions: [
+        {
+          id: 'q1',
+          prompt: 'Koko',
+          type: 'RADIO',
+          required: true,
+          options: [
+            { label: 'S', priceCents: -200 },
+            { label: 'L', priceCents: 500 },
+          ],
+          sectionId: 's1',
+        },
+        {
+          id: 'q2',
+          prompt: 'Määrä',
+          type: 'NUMBER',
+          required: false,
+          options: [],
+          unitPriceCents: 150,
+          minSelections: 1,
+          maxSelections: 10,
+          sectionId: 's1',
+        },
+      ],
+    });
+    const radio = schema.questions.find((question) => question.key === 'q-q1');
+    expect(radio?.options).toEqual([
+      { label: 'S', priceCents: -200 },
+      { label: 'L', priceCents: 500 },
+    ]);
+    const number = schema.questions.find((question) => question.key === 'q-q2');
+    expect(number?.unitPriceCents).toBe(150);
+    expect(number?.minSelections).toBe(1);
+    expect(number?.maxSelections).toBe(10);
+  });
 });
 
 describe('validateQuestionSchema', () => {
@@ -377,5 +537,34 @@ describe('remapTemplatePayload', () => {
     });
     // The original payload is untouched.
     expect(parsed.schema.questions[2].showIf?.questionKey).toBe('q2');
+  });
+
+  it('carries option price deltas and unit prices through a remap', () => {
+    const schema: QuestionSchemaDraft = {
+      sections: [{ key: 's1', title: 'A' }],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Koko',
+          type: 'RADIO',
+          required: false,
+          options: [{ label: 'S', priceCents: -200 }],
+          sectionKey: 's1',
+        },
+        {
+          key: 'q2',
+          prompt: 'Määrä',
+          type: 'NUMBER',
+          required: false,
+          options: [],
+          unitPriceCents: 150,
+          sectionKey: 's1',
+        },
+      ],
+    };
+    let counter = 0;
+    const remapped = remapTemplatePayload(schema, () => `new-${++counter}`);
+    expect(remapped.questions[0].options).toEqual([{ label: 'S', priceCents: -200 }]);
+    expect(remapped.questions[1].unitPriceCents).toBe(150);
   });
 });

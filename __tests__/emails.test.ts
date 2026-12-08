@@ -25,7 +25,7 @@ describe('renderOrderReceiptEmail', () => {
     expect(html).toContain('32,00'); // 2 × 16,00 total
   });
 
-  it('shows event participants and their answers', () => {
+  it('shows event participants, their answers and their prices', () => {
     const { html } = renderOrderReceiptEmail({
       ...base,
       lines: [
@@ -34,12 +34,36 @@ describe('renderOrderReceiptEmail', () => {
           quantity: 2,
           priceCents: 1600,
           answers: [],
-          participants: [{ name: 'Aatu', answers: [{ prompt: 'Ikä', answer: '12' }] }],
+          participants: [
+            { name: 'Aatu', answers: [{ prompt: 'Ikä', answer: '12' }], priceCents: 1500 },
+          ],
         },
       ],
     });
     expect(html).toContain('Osallistuja: Aatu');
     expect(html).toContain('Ikä: 12');
+    expect(html).toContain('Osallistuja: Aatu — 15,00');
+  });
+
+  it('totals an event line from participant prices, not unit × quantity', () => {
+    const { html } = renderOrderReceiptEmail({
+      ...base,
+      totalCents: 2500,
+      lines: [
+        {
+          name: 'Johtajistoretki',
+          quantity: 2,
+          priceCents: 1600,
+          answers: [],
+          participants: [
+            { name: 'Aatu', answers: [], priceCents: 1000 },
+            { name: 'Bertta', answers: [], priceCents: 1500 },
+          ],
+        },
+      ],
+    });
+    expect(html).toContain('25,00');
+    expect(html).not.toContain('32,00');
   });
 
   it('formats array and dietary answers through formatAnswer', () => {

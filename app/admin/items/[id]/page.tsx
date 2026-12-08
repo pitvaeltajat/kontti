@@ -72,6 +72,7 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
       helpText: q.helpText,
       minSelections: q.minSelections,
       maxSelections: q.maxSelections,
+      unitPriceCents: q.unitPriceCents,
       showIf: toStoredCondition(q.showIf),
       sectionId: q.sectionId,
       defaultKey: q.defaultKey,

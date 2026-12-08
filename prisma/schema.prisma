@@ -158,30 +158,35 @@ model ItemSlug {
 
 /// One question asked at checkout for an item ("Hupparin koko", "Nimikyltin
 /// teksti"). RADIO, CHECKBOX and DIETARY read their choices from `options`,
-/// which is `{ label, description? }[]` (legacy `string[]` is still read);
-/// TEXT and NUMBER ignore it. `required` applies to every type, and CHECKBOX
-/// can additionally bound its answer with `minSelections`/`maxSelections`.
-/// `showIf` hides a question until an earlier answer matches, `sectionId`
-/// groups it under a QuestionSection, and `defaultKey` marks a seeded default
-/// ("participantName", "dietary") so the admin can restore it.
+/// which is `{ label, description?, priceCents? }[]` (legacy `string[]` is
+/// still read); TEXT and NUMBER ignore it. An option's `priceCents` is a signed
+/// delta added to the base price: RADIO adds the one chosen delta, CHECKBOX the
+/// sum of the chosen deltas. `unitPriceCents` is the NUMBER unit price (null =
+/// 0), multiplied by the parsed value. `required` applies to every type.
+/// `minSelections`/`maxSelections` are generic bounds: for CHECKBOX they bound
+/// the selection count, for NUMBER they bound the value. `showIf` hides a
+/// question until an earlier answer matches, `sectionId` groups it under a
+/// QuestionSection, and `defaultKey` marks a seeded default ("participantName",
+/// "dietary") so the admin can restore it.
 model ItemQuestion {
-  id            String           @id @default(cuid())
-  itemId        String
-  item          Item             @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  prompt        String
-  type          QuestionType     @default(TEXT)
-  required      Boolean          @default(false)
-  options       Json             @default("[]")
-  helpText      String?
-  minSelections Int?
-  maxSelections Int?
-  showIf        Json?
-  sectionId     String?
-  section       QuestionSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
-  defaultKey    String?
-  sortOrder     Int              @default(0)
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+  id             String           @id @default(cuid())
+  itemId         String
+  item           Item             @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  prompt         String
+  type           QuestionType     @default(TEXT)
+  required       Boolean          @default(false)
+  options        Json             @default("[]")
+  helpText       String?
+  minSelections  Int?
+  maxSelections  Int?
+  unitPriceCents Int?
+  showIf         Json?
+  sectionId      String?
+  section        QuestionSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  defaultKey     String?
+  sortOrder      Int              @default(0)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   @@index([itemId])
   @@index([sectionId])
@@ -303,12 +308,15 @@ model OrderLine {
 
 /// One person occupying one spot on an event order line. The buyer on Order
 /// remains the billing/contact person; this row is the actual attendee.
+/// `priceCents` is this participant's share of the line after question price
+/// deltas and any discount, clamped at ≥ 0.
 model Participant {
   id          String    @id @default(cuid())
   orderLineId String
   orderLine   OrderLine @relation(fields: [orderLineId], references: [id], onDelete: Cascade)
   name        String
   answers     Json?
+  priceCents  Int       @default(0)
   createdAt   DateTime  @default(now())
   cancelledAt DateTime?
   refundedAt  DateTime?

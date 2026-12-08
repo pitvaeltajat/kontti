@@ -29,7 +29,17 @@ export async function GET(
       invoiceNumber: true,
       invoiceDueAt: true,
       stripeCustomerId: true,
-      lines: { select: { name: true, quantity: true, priceCents: true } },
+      lines: {
+        select: {
+          name: true,
+          quantity: true,
+          priceCents: true,
+          participants: {
+            select: { name: true, priceCents: true, cancelledAt: true },
+            orderBy: { createdAt: 'asc' },
+          },
+        },
+      },
     },
   });
   if (!order) {
@@ -78,12 +88,26 @@ export async function GET(
     vatNote: settings?.vatNote ?? '',
     footer: settings?.footer ?? '',
   };
-  const lines = order.lines.map((line) => ({
-    name: line.name,
-    quantity: line.quantity,
-    unitCents: line.priceCents,
-    totalCents: line.priceCents * line.quantity,
-  }));
+  const lines = order.lines.flatMap((line) => {
+    const active = line.participants.filter((participant) => !participant.cancelledAt);
+    if (active.length > 0) {
+      return active.map((participant) => ({
+        name: `${line.name} — ${participant.name}`,
+        quantity: 1,
+        unitCents: participant.priceCents,
+        totalCents: participant.priceCents,
+      }));
+    }
+    if (line.participants.length > 0) return [];
+    return [
+      {
+        name: line.name,
+        quantity: line.quantity,
+        unitCents: line.priceCents,
+        totalCents: line.priceCents * line.quantity,
+      },
+    ];
+  });
   const payment = {
     accountHolder: iban?.account_holder_name ?? seller.legalName,
     iban: iban?.iban ?? '',

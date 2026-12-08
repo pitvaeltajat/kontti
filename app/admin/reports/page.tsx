@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { ChartColumn, SearchX } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { orderLineTotalCents } from '@/lib/checkout';
 import { periodWindow, refundForOrder } from '@/lib/dashboard';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { ButtonLink } from '@/components/ui/button-link';
@@ -57,6 +58,7 @@ export default async function AdminReportsPage({
         name: true,
         priceCents: true,
         quantity: true,
+        participants: { select: { priceCents: true, cancelledAt: true } },
         item: { select: { category: { select: { name: true } } } },
       },
     }),
@@ -77,16 +79,19 @@ export default async function AdminReportsPage({
         refundedAt: true,
         lines: {
           select: {
-            priceCents: true,
-            participants: { where: { refundedAt: { not: null } }, select: { refundedAt: true } },
+            participants: {
+              where: { refundedAt: { not: null } },
+              select: { refundedAt: true, priceCents: true },
+            },
           },
         },
       },
     }),
   ]);
 
-  // Aggregate in JS: line revenue is priceCents × quantity, which the DB cannot
-  // sum directly. The data volume (a troop store) makes this trivial.
+  // Aggregate in JS: an event line's revenue is the sum of its participants'
+  // prices, which the DB cannot sum directly. The data volume (a troop store)
+  // makes this trivial.
   const orderIds = new Set<string>();
   let revenueCents = 0;
   let unitsSold = 0;
@@ -94,7 +99,7 @@ export default async function AdminReportsPage({
   const byCategory = new Map<string, { units: number; revenueCents: number }>();
 
   for (const line of lines) {
-    const lineRevenue = line.priceCents * line.quantity;
+    const lineRevenue = orderLineTotalCents(line);
     orderIds.add(line.orderId);
     revenueCents += lineRevenue;
     unitsSold += line.quantity;

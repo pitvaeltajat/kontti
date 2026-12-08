@@ -3,6 +3,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { orderLineTotalCents } from '@/lib/checkout';
 import {
   participantCount,
   periodWindow,
@@ -125,7 +126,11 @@ export async function loadSuperadminDashboard(
           ...windowFilter,
         },
       },
-      select: { priceCents: true, quantity: true },
+      select: {
+        priceCents: true,
+        quantity: true,
+        participants: { select: { priceCents: true, cancelledAt: true } },
+      },
     }),
     prisma.order.findMany({
       where: {
@@ -144,8 +149,10 @@ export async function loadSuperadminDashboard(
         refundedAt: true,
         lines: {
           select: {
-            priceCents: true,
-            participants: { where: { refundedAt: { not: null } }, select: { refundedAt: true } },
+            participants: {
+              where: { refundedAt: { not: null } },
+              select: { refundedAt: true, priceCents: true },
+            },
           },
         },
       },
@@ -192,7 +199,7 @@ export async function loadSuperadminDashboard(
     }),
   ]);
 
-  const grossCents = grossLines.reduce((sum, line) => sum + line.priceCents * line.quantity, 0);
+  const grossCents = grossLines.reduce((sum, line) => sum + orderLineTotalCents(line), 0);
   const refundsCents = refundOrders.reduce((sum, order) => sum + refundForOrder(order), 0);
 
   return {

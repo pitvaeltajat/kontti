@@ -44,7 +44,10 @@ const perks: ItemQuestionLike = {
 
 describe('normalizeOptions', () => {
   it('accepts legacy string[] and trims, drops empties and de-dupes', () => {
-    expect(normalizeOptions([' S ', 'M', '', 'S', '  '])).toEqual([{ label: 'S' }, { label: 'M' }]);
+    expect(normalizeOptions([' S ', 'M', '', 'S', '  '])).toEqual([
+      { label: 'S', priceCents: 0 },
+      { label: 'M', priceCents: 0 },
+    ]);
   });
 
   it('accepts { label, description } objects', () => {
@@ -54,7 +57,26 @@ describe('normalizeOptions', () => {
         { label: 'M' },
         { label: 'S', description: 'dup' },
       ]),
-    ).toEqual([{ label: 'S', description: 'Pieni' }, { label: 'M' }]);
+    ).toEqual([
+      { label: 'S', description: 'Pieni', priceCents: 0 },
+      { label: 'M', priceCents: 0 },
+    ]);
+  });
+
+  it('parses signed option price deltas and defaults missing ones to 0', () => {
+    expect(
+      normalizeOptions([
+        { label: 'S', priceCents: -200 },
+        { label: 'M', priceCents: 300 },
+        { label: 'L' },
+        { label: 'XL', priceCents: 'nope' },
+      ]),
+    ).toEqual([
+      { label: 'S', priceCents: -200 },
+      { label: 'M', priceCents: 300 },
+      { label: 'L', priceCents: 0 },
+      { label: 'XL', priceCents: 0 },
+    ]);
   });
 
   it('returns [] for non-arrays', () => {
@@ -301,6 +323,50 @@ describe('validateAndBuildAnswers', () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain('numero');
+  });
+
+  it('enforces NUMBER value bounds from min/max selections', () => {
+    const bounded: ItemQuestionLike = {
+      id: 'q9',
+      prompt: 'Osallistujien määrä',
+      type: 'NUMBER',
+      required: false,
+      options: [],
+      minSelections: 1,
+      maxSelections: 5,
+    };
+    const tooLow = validateAndBuildAnswers({ itemA: [bounded] }, { itemA: { q9: '0' } });
+    expect(tooLow.ok).toBe(false);
+    if (!tooLow.ok) expect(tooLow.error).toContain('vähintään 1');
+
+    const tooHigh = validateAndBuildAnswers({ itemA: [bounded] }, { itemA: { q9: '6' } });
+    expect(tooHigh.ok).toBe(false);
+    if (!tooHigh.ok) expect(tooHigh.error).toContain('enintään 5');
+
+    const ok = validateAndBuildAnswers({ itemA: [bounded] }, { itemA: { q9: '3' } });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.snapshotsByItem.itemA[0].answer).toBe('3');
+  });
+
+  it('rejects a negative NUMBER value regardless of bounds', () => {
+    const unbounded: ItemQuestionLike = {
+      id: 'q10',
+      prompt: 'Kappalemäärä',
+      type: 'NUMBER',
+      required: false,
+      options: [],
+    };
+    const result = validateAndBuildAnswers({ itemA: [unbounded] }, { itemA: { q10: '-2' } });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('negatiivinen');
+
+    const bounded: ItemQuestionLike = { ...unbounded, minSelections: -5, maxSelections: 5 };
+    const boundedResult = validateAndBuildAnswers(
+      { itemA: [bounded] },
+      { itemA: { q10: '-1' } },
+    );
+    expect(boundedResult.ok).toBe(false);
+    if (!boundedResult.ok) expect(boundedResult.error).toContain('negatiivinen');
   });
 
   it('accepts a missing answers map when nothing requires an answer', () => {

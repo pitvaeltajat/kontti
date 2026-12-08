@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { orderLineTotalCents } from '@/lib/checkout';
 import { formatEventDates } from '@/lib/catalog';
 import { getStripe } from '@/lib/stripe';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
@@ -23,7 +24,12 @@ export type OrderEmailData = {
     imageUrl?: string | null;
     eventDates?: string;
     answers: Answer[];
-    participants?: { name: string; answers: Answer[] }[];
+    participants?: {
+      name: string;
+      answers: Answer[];
+      priceCents: number;
+      cancelledAt?: Date | null;
+    }[];
   }[];
 };
 
@@ -56,13 +62,13 @@ function renderLinesTable(data: OrderEmailData): string {
       const participantDetails = (line.participants ?? [])
         .map(
           (participant) =>
-            `<div class="answers">Osallistuja: ${escapeHtml(participant.name)}${renderAnswers(participant.answers)}</div>`,
+            `<div class="answers">Osallistuja: ${escapeHtml(participant.name)} — ${formatCents(participant.priceCents)}${renderAnswers(participant.answers)}</div>`,
         )
         .join('');
       return `
       <tr>
         <td>${line.imageUrl ? `<img src="${escapeHtml(line.imageUrl)}" alt="" width="56" height="56" style="width:56px;height:56px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:10px">` : ''}<strong>${escapeHtml(line.name)} × ${line.quantity}</strong>${line.eventDates ? `<br><span style="color:#5A5874">${escapeHtml(line.eventDates)}</span>` : ''}${participantDetails || renderAnswers(line.answers)}</td>
-        <td class="num">${formatCents(line.priceCents * line.quantity)}</td>
+        <td class="num">${formatCents(orderLineTotalCents(line))}</td>
       </tr>`;
     })
     .join('');
@@ -147,7 +153,10 @@ async function loadOrderEmailData(orderId: string): Promise<OrderEmailData | nul
           priceCents: true,
           item: { select: { imageUrl: true, isEvent: true, startsAt: true, endsAt: true } },
           answers: true,
-          participants: { select: { name: true, answers: true }, orderBy: { createdAt: 'asc' } },
+          participants: {
+            select: { name: true, answers: true, priceCents: true, cancelledAt: true },
+            orderBy: { createdAt: 'asc' },
+          },
         },
       },
     },
@@ -167,6 +176,8 @@ async function loadOrderEmailData(orderId: string): Promise<OrderEmailData | nul
       participants: line.participants.map((participant) => ({
         name: participant.name,
         answers: Array.isArray(participant.answers) ? (participant.answers as Answer[]) : [],
+        priceCents: participant.priceCents,
+        cancelledAt: participant.cancelledAt,
       })),
     })),
     notificationEmails: [],
@@ -293,7 +304,17 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
       stripeCustomerId: true,
       invoiceNumber: true,
       invoiceDueAt: true,
-      lines: { select: { name: true, quantity: true, priceCents: true } },
+      lines: {
+        select: {
+          name: true,
+          quantity: true,
+          priceCents: true,
+          participants: {
+            select: { name: true, priceCents: true, cancelledAt: true },
+            orderBy: { createdAt: 'asc' },
+          },
+        },
+      },
     },
   });
   if (!order?.email || !order.stripeCustomerId) return;
@@ -330,12 +351,26 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     vatNote: settings?.vatNote ?? '',
     footer: settings?.footer ?? '',
   };
-  const lines = order.lines.map((line) => ({
-    name: line.name,
-    quantity: line.quantity,
-    unitCents: line.priceCents,
-    totalCents: line.priceCents * line.quantity,
-  }));
+  const lines = order.lines.flatMap((line) => {
+    const active = line.participants.filter((participant) => !participant.cancelledAt);
+    if (active.length > 0) {
+      return active.map((participant) => ({
+        name: `${line.name} — ${participant.name}`,
+        quantity: 1,
+        unitCents: participant.priceCents,
+        totalCents: participant.priceCents,
+      }));
+    }
+    if (line.participants.length > 0) return [];
+    return [
+      {
+        name: line.name,
+        quantity: line.quantity,
+        unitCents: line.priceCents,
+        totalCents: line.priceCents * line.quantity,
+      },
+    ];
+  });
   const payment = {
     accountHolder: iban?.account_holder_name ?? seller.legalName,
     iban: iban?.iban ?? '',
@@ -371,6 +406,12 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
         quantity: line.quantity,
         priceCents: line.priceCents,
         answers: [],
+        participants: line.participants.map((participant) => ({
+          name: participant.name,
+          answers: [],
+          priceCents: participant.priceCents,
+          cancelledAt: participant.cancelledAt,
+        })),
       })),
     })}
     <div class="info-box">

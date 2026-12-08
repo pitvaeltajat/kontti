@@ -12,6 +12,7 @@ import {
   discountedUnitCents,
   normalizeCode,
 } from '@/lib/discount';
+import { priceParticipant } from '@/lib/question-pricing';
 import { Button } from '@/components/ui/button';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Field, describedBy } from '@/components/ui/field';
@@ -34,10 +35,11 @@ type CheckoutQuestion = {
   prompt: string;
   type: 'TEXT' | 'NUMBER' | 'RADIO' | 'CHECKBOX' | 'DIETARY';
   required: boolean;
-  options: { label: string; description?: string }[];
+  options: { label: string; description?: string; priceCents?: number }[];
   helpText?: string | null;
   minSelections?: number | null;
   maxSelections?: number | null;
+  unitPriceCents?: number | null;
   showIf?: StoredCondition | null;
   sectionId?: string | null;
   defaultKey?: string | null;
@@ -193,6 +195,79 @@ function participantDisplayName(
   return typeof value === 'string' ? value.trim() : '';
 }
 
+type PricedParticipantPreview = {
+  priceCents: number;
+  baseCents: number;
+  modifierCents: number;
+  discountCents: number;
+};
+
+type PricedLinePreview = {
+  /** The line's final charge: participant prices for events, discounted unit × quantity otherwise. */
+  totalCents: number;
+  /** Cents saved by the discount on this line. */
+  discountCents: number;
+  /** The line total before the discount (totalCents + discountCents). */
+  subtotalCents: number;
+  /** One entry per participant for events; empty for non-events. */
+  participants: PricedParticipantPreview[];
+};
+
+/**
+ * Client-side mirror of the server's line pricing. Non-events keep the old
+ * per-unit discount; events are priced per participant from the visible
+ * question answers so the preview matches what the checkout route charges.
+ */
+function priceCartLine(
+  item: FetchedItem,
+  variant: { priceCents: number },
+  quantity: number,
+  answers: Answers,
+  discount: DiscountCodeLike | null,
+): PricedLinePreview {
+  const percentOff = discount && discountApplies(discount, item) ? discount.percentOff : 0;
+
+  if (!item.isEvent) {
+    const base = variant.priceCents;
+    const discounted = discountedUnitCents(base, percentOff);
+    const totalCents = discounted * quantity;
+    const discountCents = (base - discounted) * quantity;
+    return {
+      totalCents,
+      discountCents,
+      subtotalCents: totalCents + discountCents,
+      participants: [],
+    };
+  }
+
+  const participants: PricedParticipantPreview[] = [];
+  for (let participantIndex = 0; participantIndex < quantity; participantIndex++) {
+    const participantAnswers: Record<string, AnswerValue> = {};
+    for (const question of visibleQuestionsForParticipant(item, participantIndex, answers)) {
+      participantAnswers[question.id] = answerFor(answers, item.id, question, participantIndex);
+    }
+    const priced = priceParticipant({
+      basePriceCents: variant.priceCents,
+      questions: item.questions,
+      answers: participantAnswers,
+      discountPercent: percentOff,
+    });
+    participants.push({
+      priceCents: priced.priceCents,
+      baseCents: priced.baseCents,
+      modifierCents: priced.modifierCents,
+      discountCents: priced.discountCents,
+    });
+  }
+
+  const totalCents = participants.reduce((sum, participant) => sum + participant.priceCents, 0);
+  const discountCents = participants.reduce(
+    (sum, participant) => sum + participant.discountCents,
+    0,
+  );
+  return { totalCents, discountCents, subtotalCents: totalCents + discountCents, participants };
+}
+
 function focusFirstInvalid() {
   const first = document.querySelector('[aria-invalid="true"]');
   if (!first) return;
@@ -269,19 +344,20 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     return [{ cartItem, item, variant }];
   });
 
-  const totalCents = lines.reduce((sum, { cartItem, variant }) => {
-    return sum + (variant?.priceCents ?? 0) * cartItem.quantity;
-  }, 0);
-
-  // Discount preview (UX only - checkout re-validates against the database).
-  const discountCents = discount
-    ? lines.reduce((sum, { cartItem, item, variant }) => {
-        if (!item || !discountApplies(discount, item)) return sum;
-        const priceCents = variant?.priceCents ?? 0;
-        const saved = priceCents - discountedUnitCents(priceCents, discount.percentOff);
-        return sum + saved * cartItem.quantity;
-      }, 0)
-    : 0;
+  // Client preview of the server's line pricing (UX only - checkout
+  // re-validates prices, stock and answers against the database).
+  const pricedLines = useMemo(
+    () =>
+      lines.map(({ cartItem, item, variant }) =>
+        item && variant
+          ? priceCartLine(item, variant, cartItem.quantity, answers, discount)
+          : { totalCents: 0, discountCents: 0, subtotalCents: 0, participants: [] },
+      ),
+    [lines, answers, discount],
+  );
+  const totalCents = pricedLines.reduce((sum, line) => sum + line.totalCents, 0);
+  const discountCents = pricedLines.reduce((sum, line) => sum + line.discountCents, 0);
+  const subtotalCents = totalCents + discountCents;
 
   const eventOnly = lines.length > 0 && lines.every(({ item }) => item?.isEvent === true);
   const hasInvalidVariant = lines.some(({ item, variant }) => item && !variant);
@@ -293,8 +369,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       ? firstPaymentMode
       : null;
   const mixedEventPaymentModes = eventOnly && eventPaymentMode === null;
-  const invoiceCheckout =
-    eventOnly && eventPaymentMode === 'INVOICE' && totalCents - discountCents > 0;
+  const invoiceCheckout = eventOnly && eventPaymentMode === 'INVOICE' && totalCents > 0;
   const deferredCheckout =
     eventOnly && eventPaymentMode === 'INSTANT' && paymentMethod === 'deferred';
   const hasQuestions = lines.some(({ item }) => item && item.questions.length > 0);
@@ -331,7 +406,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     !mixedEventPaymentModes &&
     catalogLoaded &&
     !hasInvalidVariant &&
-    (eventPaymentMode === 'FREE' || totalCents - discountCents === 0);
+    (eventPaymentMode === 'FREE' || totalCents === 0);
   const ctaLabel = invoiceCheckout
     ? 'Ilmoittaudu ja laskutetaan'
     : deferredCheckout
@@ -422,7 +497,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       );
       return;
     }
-    const invoice = eventOnly && eventPaymentMode === 'INVOICE' && totalCents - discountCents > 0;
+    const invoice = eventOnly && eventPaymentMode === 'INVOICE' && totalCents > 0;
     const invalidEmail = invoice
       ? !EMAIL_RE.test(email.trim())
       : email.trim() !== '' && !EMAIL_RE.test(email);
@@ -541,7 +616,6 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     answers,
     deferredCheckout,
     discount,
-    discountCents,
     email,
     eventOnly,
     eventPaymentMode,
@@ -576,7 +650,8 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
         {/* Lines */}
         <div className="space-y-3">
           {hasQuestions && <p className="text-sm text-muted-foreground">* – pakollinen</p>}
-          {lines.map(({ cartItem, item, variant }) => {
+          {lines.map(({ cartItem, item, variant }, lineIndex) => {
+            const priced = pricedLines[lineIndex];
             const stock = item?.stock ?? null;
             const atStock = stock !== null && cartItem.quantity >= stock;
             const stockHintId = `stock-cap-${cartItem.id}-${cartItem.variantId ?? 'default'}`;
@@ -674,7 +749,13 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                       </div>
                       {item && (
                         <span className="text-sm font-semibold">
-                          {variant ? formatCents(variant.priceCents * cartItem.quantity) : '–'}
+                          {variant
+                            ? formatCents(
+                                item.isEvent
+                                  ? priced.totalCents
+                                  : variant.priceCents * cartItem.quantity,
+                              )
+                            : '–'}
                         </span>
                       )}
                       <button
@@ -699,6 +780,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                         answers,
                       );
                       if (visible.length === 0) return null;
+                      const participantPrice = priced.participants[participantIndex];
                       const answeredCount = visible.filter((question) =>
                         isAnsweredValue(
                           question,
@@ -757,14 +839,21 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                                       participantIndex + 1
                                     }`}
                                 </p>
-                                {showProgress && (
-                                  <span
-                                    className="text-xs text-muted-foreground"
-                                    aria-live="polite"
-                                  >
-                                    {answeredCount}/{totalQuestions} vastattu
-                                  </span>
-                                )}
+                                <div className="flex items-baseline gap-3">
+                                  {showProgress && (
+                                    <span
+                                      className="text-xs text-muted-foreground"
+                                      aria-live="polite"
+                                    >
+                                      {answeredCount}/{totalQuestions} vastattu
+                                    </span>
+                                  )}
+                                  {participantPrice && (
+                                    <span className="text-sm font-semibold">
+                                      Yhteensä {formatCents(participantPrice.priceCents)}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                               {showProgress && (
                                 <div
@@ -785,6 +874,23 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                                   />
                                 </div>
                               )}
+                              {participantPrice &&
+                                (participantPrice.modifierCents !== 0 ||
+                                  participantPrice.discountCents > 0) && (
+                                  <p className="text-xs text-muted-foreground">
+                                    {formatCents(participantPrice.baseCents)}
+                                    {participantPrice.modifierCents !== 0 && (
+                                      <>
+                                        {' '}
+                                        {participantPrice.modifierCents > 0 ? '+' : '−'}
+                                        {formatCents(Math.abs(participantPrice.modifierCents))}
+                                      </>
+                                    )}
+                                    {participantPrice.discountCents > 0 && (
+                                      <> − {formatCents(participantPrice.discountCents)}</>
+                                    )}
+                                  </p>
+                                )}
                             </div>
                           )}
                           {sections.length === 0 ? (
@@ -940,7 +1046,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
               <>
                 <div className="flex items-center justify-between text-muted-foreground">
                   <span>Välisumma</span>
-                  <span>{formatCents(totalCents)}</span>
+                  <span>{formatCents(subtotalCents)}</span>
                 </div>
                 <div className="flex items-center justify-between text-primary">
                   <span>Alennus ({discount?.code})</span>
@@ -948,7 +1054,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                 </div>
                 <div className="flex items-center justify-between pt-1 font-bold">
                   <span>Yhteensä</span>
-                  <span className="text-lg">{formatCents(totalCents - discountCents)}</span>
+                  <span className="text-lg">{formatCents(totalCents)}</span>
                 </div>
               </>
             ) : (
@@ -1077,7 +1183,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       </div>
       {showStickyCta && (
         <StickySummaryBar
-          totalCents={totalCents - discountCents}
+          totalCents={totalCents}
           ctaLabel={ctaLabel}
           onCta={goToCheckout}
           disabled={loading || lines.length === 0 || mixedEventPaymentModes}

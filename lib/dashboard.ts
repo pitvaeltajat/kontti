@@ -37,18 +37,21 @@ export function periodWindow(
 
 /**
  * Refunded amount for one order. An order-level refund covers the whole total;
- * otherwise only the participants refunded individually are counted, so the two
- * paths never double count.
+ * otherwise only the participants refunded individually are counted, each at
+ * their own price, so the two paths never double count.
  */
 export function refundForOrder(order: {
   totalCents: number;
   refundedAt: Date | null;
-  lines: { priceCents: number; participants: { refundedAt: Date | null }[] }[];
+  lines: { participants: { refundedAt: Date | null; priceCents: number }[] }[];
 }): number {
   if (order.refundedAt) return order.totalCents;
   return order.lines.reduce(
     (sum, line) =>
-      sum + line.priceCents * line.participants.filter((p) => p.refundedAt !== null).length,
+      sum +
+      line.participants
+        .filter((participant) => participant.refundedAt !== null)
+        .reduce((participantSum, participant) => participantSum + participant.priceCents, 0),
     0,
   );
 }
