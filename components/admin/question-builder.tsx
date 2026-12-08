@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, useActionState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useActionState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
@@ -130,6 +130,24 @@ function emptyAnswerFor(type: QuestionType): AnswerValue {
   if (type === 'CHECKBOX') return [];
   if (type === 'DIETARY') return { chips: [], text: '' };
   return '';
+}
+
+/** A question affects the price when any option carries a non-zero delta, or a
+ * NUMBER question has a non-zero unit price. */
+function questionHasPrice(question: DraftQuestion): boolean {
+  if (question.type === 'NUMBER') {
+    return typeof question.unitPriceCents === 'number' && question.unitPriceCents !== 0;
+  }
+  return question.options.some((option) => (option.priceCents ?? 0) !== 0);
+}
+
+/** Recover the question key from a price-draft key ("option:<key>:<index>" or
+ * "unit:<key>"). */
+function draftQuestionKey(draftKey: string): string {
+  if (draftKey.startsWith('unit:')) return draftKey.slice('unit:'.length);
+  const rest = draftKey.slice('option:'.length);
+  const separator = rest.lastIndexOf(':');
+  return separator < 0 ? rest : rest.slice(0, separator);
 }
 
 function ConditionValueInput({
@@ -454,12 +472,24 @@ export function QuestionBuilder({
   // Raw text of the money inputs while they are being edited, keyed by
   // "option:<questionKey>:<index>" or "unit:<questionKey>".
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  // Questions the admin explicitly marked as price-affecting before entering a
+  // price. A question with existing prices is priced even without an entry.
+  const [pricedKeys, setPricedKeys] = useState<Set<string>>(new Set());
+
+  const isPriced = useCallback(
+    (question: DraftQuestion) => pricedKeys.has(question.key) || questionHasPrice(question),
+    [pricedKeys],
+  );
 
   const validation = useMemo(() => validateQuestionSchema(value), [value]);
   const priceProblems = useMemo(() => {
     const found: string[] = [];
     for (const [key, raw] of Object.entries(priceDrafts)) {
       if (raw.trim() === '') continue;
+      const question = value.questions.find(
+        (candidate) => candidate.key === draftQuestionKey(key),
+      );
+      if (!question || !isPriced(question)) continue;
       const parsed = parseSignedEurosInput(raw);
       if (parsed === null) {
         found.push(`Hinta "${raw}" ei ole kelvollinen.`);
@@ -468,7 +498,7 @@ export function QuestionBuilder({
       }
     }
     return found;
-  }, [priceDrafts]);
+  }, [priceDrafts, value, isPriced]);
   const problems = [...(validation.ok ? [] : validation.problems), ...priceProblems];
 
   function setPriceDraft(key: string, raw: string | undefined) {
@@ -492,6 +522,28 @@ export function QuestionBuilder({
       }
       return next;
     });
+  }
+
+  function togglePriced(key: string, checked: boolean) {
+    if (checked) {
+      setPricedKeys((prev) => new Set(prev).add(key));
+      return;
+    }
+    setPricedKeys((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    clearPriceDraftsForQuestion(key);
+    const question = value.questions.find((candidate) => candidate.key === key);
+    if (!question) return;
+    if (question.type === 'NUMBER') {
+      updateQuestion(key, { unitPriceCents: null });
+    } else {
+      updateQuestion(key, {
+        options: question.options.map((option) => ({ ...option, priceCents: 0 })),
+      });
+    }
   }
 
   function commit(next: QuestionSchemaDraft, options?: { prune?: boolean }) {
@@ -989,12 +1041,9 @@ export function QuestionBuilder({
                         {sectionQuestions.map((question, questionIndex) => {
                           const isChoice =
                             question.type === 'RADIO' || question.type === 'CHECKBOX';
-                          const affectsPrice =
-                            question.type === 'NUMBER'
-                              ? (question.unitPriceCents ?? 0) !== 0
-                              : question.options.some(
-                                  (option) => (option.priceCents ?? 0) !== 0,
-                                );
+                          const priceCapable =
+                            isChoice || question.type === 'NUMBER';
+                          const priced = isPriced(question);
                           const earlier = earlierQuestions(value, question.key);
                           const refQuestion = question.showIf
                             ? value.questions.find(
@@ -1015,16 +1064,6 @@ export function QuestionBuilder({
                                     Oletus
                                   </span>
                                 )}
-                                <span
-                                  className={cn(
-                                    'rounded-full px-2 py-0.5 text-xs font-semibold',
-                                    affectsPrice
-                                      ? 'bg-primary/10 text-primary'
-                                      : 'bg-muted text-muted-foreground',
-                                  )}
-                                >
-                                  {affectsPrice ? 'Vaikuttaa hintaan' : 'Ei hintaa'}
-                                </span>
                                 <div className="ml-auto flex flex-wrap items-center gap-0.5">
                                   <Button
                                     type="button"
@@ -1113,19 +1152,42 @@ export function QuestionBuilder({
                                 />
                               </Field>
 
-                              <label className="flex items-center gap-2 text-sm">
-                                <input
-                                  type="checkbox"
-                                  checked={question.required}
-                                  onChange={(event) =>
-                                    updateQuestion(question.key, {
-                                      required: event.target.checked,
-                                    })
-                                  }
-                                  className="size-4 accent-primary"
-                                />
-                                Pakollinen
-                              </label>
+                              <div className="flex flex-wrap items-center gap-4">
+                                <label
+                                  className="flex items-center gap-2 text-sm"
+                                  htmlFor={`q-required-${question.key}`}
+                                >
+                                  <input
+                                    id={`q-required-${question.key}`}
+                                    type="checkbox"
+                                    checked={question.required}
+                                    onChange={(event) =>
+                                      updateQuestion(question.key, {
+                                        required: event.target.checked,
+                                      })
+                                    }
+                                    className="size-4 accent-primary"
+                                  />
+                                  Pakollinen
+                                </label>
+                                {priceCapable && (
+                                  <label
+                                    className="flex items-center gap-2 text-sm"
+                                    htmlFor={`q-priced-${question.key}`}
+                                  >
+                                    <input
+                                      id={`q-priced-${question.key}`}
+                                      type="checkbox"
+                                      checked={priced}
+                                      onChange={(event) =>
+                                        togglePriced(question.key, event.target.checked)
+                                      }
+                                      className="size-4 accent-primary"
+                                    />
+                                    Muuttaa hintaa
+                                  </label>
+                                )}
+                              </div>
 
                               <div className="max-w-xs space-y-1.5">
                                 <Label htmlFor={`q-section-${question.key}`}>Siirrä osioon</Label>
@@ -1257,7 +1319,12 @@ export function QuestionBuilder({
                                     return (
                                       <div
                                         key={optionIndex}
-                                        className="grid gap-2 sm:grid-cols-[1fr_1fr_7rem_auto]"
+                                        className={cn(
+                                          'grid gap-2',
+                                          priced
+                                            ? 'sm:grid-cols-[1fr_1fr_7rem_auto]'
+                                            : 'sm:grid-cols-[1fr_1fr_auto]',
+                                        )}
                                       >
                                         <Input
                                           aria-label={`Vaihtoehdon ${optionIndex + 1} otsikko`}
@@ -1279,20 +1346,22 @@ export function QuestionBuilder({
                                           }
                                           placeholder="Kuvaus (valinnainen)"
                                         />
-                                        <MoneyInput
-                                          valueCents={option.priceCents ?? 0}
-                                          draft={priceDrafts[priceKey]}
-                                          onDraftChange={(raw) => setPriceDraft(priceKey, raw)}
-                                          onCommit={(cents) =>
-                                            updateOption(question.key, optionIndex, {
-                                              priceCents: cents,
-                                            })
-                                          }
-                                          allowNegative
-                                          ariaLabel={`Vaihtoehdon ${optionIndex + 1} hinta`}
-                                          dataField="option-price"
-                                          placeholder="0,00"
-                                        />
+                                        {priced && (
+                                          <MoneyInput
+                                            valueCents={option.priceCents ?? 0}
+                                            draft={priceDrafts[priceKey]}
+                                            onDraftChange={(raw) => setPriceDraft(priceKey, raw)}
+                                            onCommit={(cents) =>
+                                              updateOption(question.key, optionIndex, {
+                                                priceCents: cents,
+                                              })
+                                            }
+                                            allowNegative
+                                            ariaLabel={`Vaihtoehdon ${optionIndex + 1} hinta`}
+                                            dataField="option-price"
+                                            placeholder="0,00"
+                                          />
+                                        )}
                                         <Button
                                           type="button"
                                           size="icon"
@@ -1350,29 +1419,31 @@ export function QuestionBuilder({
                               {question.type === 'NUMBER' && (
                                 <div className="space-y-2 border-t border-dashed pt-3">
                                   <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                                    Hinta ja arvon rajat
+                                    {priced ? 'Hinta ja arvon rajat' : 'Arvon rajat'}
                                   </span>
                                   <div className="flex flex-wrap items-end gap-3">
-                                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                                      Yksikköhinta (€ / kpl)
-                                      <MoneyInput
-                                        valueCents={question.unitPriceCents ?? 0}
-                                        draft={priceDrafts[`unit:${question.key}`]}
-                                        onDraftChange={(raw) =>
-                                          setPriceDraft(`unit:${question.key}`, raw)
-                                        }
-                                        onCommit={(cents) =>
-                                          updateQuestion(question.key, {
-                                            unitPriceCents: cents,
-                                          })
-                                        }
-                                        allowNegative={false}
-                                        ariaLabel="Yksikköhinta"
-                                        dataField="unit-price"
-                                        placeholder="0,00"
-                                        className="h-9 w-28"
-                                      />
-                                    </label>
+                                    {priced && (
+                                      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                                        Yksikköhinta (€ / kpl)
+                                        <MoneyInput
+                                          valueCents={question.unitPriceCents ?? 0}
+                                          draft={priceDrafts[`unit:${question.key}`]}
+                                          onDraftChange={(raw) =>
+                                            setPriceDraft(`unit:${question.key}`, raw)
+                                          }
+                                          onCommit={(cents) =>
+                                            updateQuestion(question.key, {
+                                              unitPriceCents: cents,
+                                            })
+                                          }
+                                          allowNegative={false}
+                                          ariaLabel="Yksikköhinta"
+                                          dataField="unit-price"
+                                          placeholder="0,00"
+                                          className="h-9 w-28"
+                                        />
+                                      </label>
+                                    )}
                                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
                                       Vähintään
                                       <Input
