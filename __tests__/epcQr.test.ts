@@ -13,13 +13,14 @@ const payment: EpcPayment = {
   bic: 'ABNANL2A',
   reference: 'RF18 1234 5678 9',
   amountCents: 3500,
+  dueDate: new Date('2026-12-14T00:00:00.000Z'),
 };
 
 describe('buildEpcPayload', () => {
-  it('emits the EPC069-12 fields in order with an empty Purpose field', () => {
+  it('emits the Finance Finland QR fields in order with empty optional lines', () => {
     const fields = buildEpcPayload(payment).split('\n');
     expect(fields[0]).toBe('BCD');
-    expect(fields[1]).toBe('002');
+    expect(fields[1]).toBe('001');
     expect(fields[2]).toBe('1');
     expect(fields[3]).toBe('SCT');
     expect(fields[4]).toBe('ABNANL2A');
@@ -27,6 +28,14 @@ describe('buildEpcPayload', () => {
     expect(fields[6]).toBe('NL91ABNA0417164300');
     expect(fields[7]).toBe('EUR35.00');
     expect(fields[8]).toBe('');
+    expect(fields[9]).toBe('RF18123456789');
+    expect(fields[10]).toBe('');
+    expect(fields[11]).toBe('ReqdExctnDt/2026-12-14');
+  });
+
+  it('ends at the RF field when no due date is given', () => {
+    const fields = buildEpcPayload({ ...payment, dueDate: undefined }).split('\n');
+    expect(fields).toHaveLength(10);
     expect(fields[9]).toBe('RF18123456789');
   });
 
@@ -51,8 +60,12 @@ describe('isEpcQrEligible', () => {
     expect(isEpcQrEligible(payment)).toBe(true);
   });
 
-  it('accepts an empty BIC when the other fields are valid', () => {
-    expect(isEpcQrEligible({ ...payment, bic: '' })).toBe(true);
+  it('rejects an empty BIC (BIC is mandatory)', () => {
+    expect(isEpcQrEligible({ ...payment, bic: '' })).toBe(false);
+  });
+
+  it('accepts an 11-character BIC', () => {
+    expect(isEpcQrEligible({ ...payment, bic: 'ABNANL2AXXX' })).toBe(true);
   });
 
   it('rejects a newline in a field', () => {

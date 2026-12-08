@@ -1,6 +1,7 @@
-// EPC069-12 (EPC QR) payload and QR layout for SEPA credit transfers. The
-// payload is one field per line in the exact spec order; the empty Purpose
-// field keeps the RF reference in field 10 (structured creditor reference).
+// Finance Finland QR spec (EPC-compatible version 001) payload and QR layout
+// for credit-transfer forms. The payload is one field per line in the exact
+// spec order; the empty Purpose field keeps the RF reference in field 10
+// (structured creditor reference).
 
 import { create as createQrCode } from 'qrcode';
 import { isValidRfReference } from '@/lib/rfReference';
@@ -11,6 +12,7 @@ export type EpcPayment = {
   bic: string;
   reference: string;
   amountCents: number;
+  dueDate?: Date;
 };
 
 const EPC_MAX = { name: 70, iban: 34, reference: 35, bic: 11 };
@@ -33,19 +35,22 @@ export function isEpcQrEligible(payment: EpcPayment): boolean {
     return false;
   }
   const holder = accountHolder.trim();
+  const compactBic = bic.replace(/\s+/g, '').toUpperCase();
   const compactIban = iban.replace(/\s+/g, '');
   const compactReference = reference.replace(/\s+/g, '');
   if (!compactIban) return false;
+  if (!compactBic) return false;
   if (!isValidRfReference(compactReference)) return false;
   if (!(payment.amountCents > 0 && payment.amountCents <= EPC_MAX_AMOUNT_CENTS)) return false;
   if (!holder || holder.length > EPC_MAX.name) return false;
   if (compactIban.length > EPC_MAX.iban) return false;
   if (compactReference.length > EPC_MAX.reference) return false;
-  if (bic.length > EPC_MAX.bic) return false;
+  if (compactBic.length > EPC_MAX.bic) return false;
   return true;
 }
 
-/** EPC069-12 payload, newline-separated in the exact field order. */
+/** Finance Finland QR payload (EPC-compatible version 001), newline-separated
+ * in the exact field order. Optional fields are kept as empty lines. */
 export function buildEpcPayload(payment: EpcPayment): string {
   const accountHolder = String(payment.accountHolder ?? '')
     .replace(/[\r\n]+/g, '')
@@ -59,18 +64,23 @@ export function buildEpcPayload(payment: EpcPayment): string {
   const reference = String(payment.reference ?? '')
     .replace(/\s+/g, '')
     .toUpperCase();
-  return [
+  const fields = [
     'BCD', // 1 service tag
-    '002', // 2 version
+    '001', // 2 version (Finance Finland QR spec)
     '1', // 3 charset (UTF-8)
     'SCT', // 4 identification (SEPA credit transfer)
     bic, // 5 BIC
-    accountHolder, // 6 creditor name
+    accountHolder, // 6 beneficiary name
     iban, // 7 IBAN
     `EUR${(payment.amountCents / 100).toFixed(2)}`, // 8 amount
     '', // 9 purpose (empty)
     reference, // 10 structured creditor reference
-  ].join('\n');
+  ];
+  if (payment.dueDate) {
+    fields.push(''); // 11 remittance information (empty)
+    fields.push(`ReqdExctnDt/${payment.dueDate.toISOString().slice(0, 10)}`); // 12 information
+  }
+  return fields.join('\n');
 }
 
 /** Fixed 106 pt tile with a quiet zone of at least four modules. */
