@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { renderInvoicePdf, type InvoicePdfData } from '@/lib/invoicePdf';
 
 const fixture: InvoicePdfData = {
@@ -30,6 +31,84 @@ const fixture: InvoicePdfData = {
   },
 };
 
+type Placement = { text: string; x: number; y: number };
+
+/** Decode a PDF hex string (`<...>`) as WinAnsi/latin1 text. */
+function decodeHex(hex: string): string {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return Buffer.from(bytes).toString('latin1');
+}
+
+/** Decode a PDF literal string (`(...)`) with its escape sequences. */
+function decodeLiteral(literal: string): string {
+  return literal.replace(/\\([nrtbf()\\]|[0-7]{1,3})/g, (_, esc: string) => {
+    switch (esc) {
+      case 'n':
+        return '\n';
+      case 'r':
+        return '\r';
+      case 't':
+        return '\t';
+      case 'b':
+        return '\b';
+      case 'f':
+        return '\f';
+      case '(':
+        return '(';
+      case ')':
+        return ')';
+      case '\\':
+        return '\\';
+      default:
+        return String.fromCharCode(parseInt(esc, 8));
+    }
+  });
+}
+
+/** Concatenate and decode every content stream of a page. */
+function readPageContent(doc: PDFDocument, pageIndex: number): string {
+  const contents = doc.getPage(pageIndex).node.Contents();
+  if (!contents) return '';
+  const streams: PDFRawStream[] = [];
+  if (contents instanceof PDFArray) {
+    for (let i = 0; i < contents.size(); i++) {
+      const stream = contents.lookup(i);
+      if (stream instanceof PDFRawStream) streams.push(stream);
+    }
+  } else if (contents instanceof PDFRawStream) {
+    streams.push(contents);
+  }
+  return streams
+    .map((stream) => Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1'))
+    .join('\n');
+}
+
+/** Extract `{ text, x, y }` for every single-line `drawText` in a content stream. */
+function extractPlacements(content: string): Placement[] {
+  const tjs: { index: number; text: string }[] = [];
+  const tjRe = /(?:<([0-9A-Fa-f]*)>|\(((?:\\.|[^\\()])*)\))\s*Tj/g;
+  let match: RegExpExecArray | null;
+  while ((match = tjRe.exec(content)) !== null) {
+    tjs.push({
+      index: match.index,
+      text: match[1] !== undefined ? decodeHex(match[1]) : decodeLiteral(match[2]),
+    });
+  }
+
+  const placements: Placement[] = [];
+  const tmRe = /([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+Tm/g;
+  let ti = 0;
+  while ((match = tmRe.exec(content)) !== null) {
+    while (ti < tjs.length && tjs[ti].index < match.index) ti++;
+    if (ti >= tjs.length) break;
+    placements.push({ text: tjs[ti].text, x: parseFloat(match[5]), y: parseFloat(match[6]) });
+  }
+  return placements;
+}
+
 describe('renderInvoicePdf', () => {
   it('returns bytes starting with %PDF', async () => {
     const bytes = await renderInvoicePdf(fixture);
@@ -38,5 +117,60 @@ describe('renderInvoicePdf', () => {
 
   it('renders Finnish characters and the euro sign without throwing', async () => {
     await expect(renderInvoicePdf(fixture)).resolves.toBeInstanceOf(Uint8Array);
+  });
+
+  it('renders a single-line invoice as exactly one page', async () => {
+    const bytes = await renderInvoicePdf(fixture);
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getPageCount()).toBe(1);
+  });
+
+  it('paginates a long invoice across multiple pages', async () => {
+    const lines = Array.from({ length: 80 }, (_, i) => ({
+      name: `Kesäleiri 2026 — osallistuja ${i + 1}`,
+      quantity: 1,
+      unitCents: 12000,
+      totalCents: 12000,
+    }));
+    const totalCents = lines.reduce((sum, line) => sum + line.totalCents, 0);
+    const bytes = await renderInvoicePdf({
+      ...fixture,
+      lines,
+      totalCents,
+      payment: { ...fixture.payment, amountCents: totalCents },
+    });
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getPageCount()).toBeGreaterThan(1);
+  });
+
+  it('renders very long unbreakable text without throwing', async () => {
+    const longName = 'A'.repeat(400);
+    const bytes = await renderInvoicePdf({
+      ...fixture,
+      seller: {
+        ...fixture.seller,
+        legalName: longName,
+        website: `https://example.fi/${'b'.repeat(300)}`,
+      },
+      lines: [{ name: longName, quantity: 1, unitCents: 3500, totalCents: 3500 }],
+    });
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getPageCount()).toBeGreaterThanOrEqual(1);
+  });
+
+  it('keeps the ALV status line clear of the bill-to block', async () => {
+    const bytes = await renderInvoicePdf(fixture);
+    const doc = await PDFDocument.load(bytes);
+    const placements = extractPlacements(readPageContent(doc, 0));
+
+    const alv = placements.find((p) => p.text === 'Ei ALV-rekisterissä');
+    const billTo = placements.find((p) => p.text === 'LASKUTETTAVA');
+
+    expect(alv).toBeDefined();
+    expect(billTo).toBeDefined();
+    // Fixed renderer leaves ~52pt; the old buggy renderer left ~7pt.
+    expect(alv!.y - billTo!.y).toBeGreaterThanOrEqual(30);
+    // Sanity: the ALV line was actually rendered below the top margin.
+    expect(alv!.y).toBeLessThan(841.89 - 50);
   });
 });

@@ -32,10 +32,27 @@ export type InvoicePdfData = {
 
 const A4: [number, number] = [595.28, 841.89];
 const MARGIN = 50;
+const LEFT = MARGIN;
+const RIGHT = A4[0] - MARGIN;
+const CONTENT_W = RIGHT - LEFT;
+
 const PRIMARY = rgb(0.133, 0.118, 0.365);
 const MUTED = rgb(0.35, 0.34, 0.45);
 const BORDER = rgb(0.87, 0.85, 0.84);
 const WASH = rgb(0.945, 0.949, 0.996);
+
+const LEFT_COL_MAX = 285;
+const RIGHT_COL_MAX = 195;
+
+const NAME_MAX = 290;
+const COL_QTY = 390;
+const COL_UNIT = 465;
+const COL_TOTAL = RIGHT;
+
+const ROW_LINE_H = 12;
+const PAYMENT_H = 118;
+const TOTALS_H = 48;
+const FOOTER_LINE_H = 10;
 
 function formatDate(date: Date): string {
   return new Intl.DateTimeFormat('fi-FI', {
@@ -55,175 +72,349 @@ function fit(text: string, font: PDFFont, size: number, maxWidth: number): strin
   return `${cut}…`;
 }
 
+/** Hard-split a single token wider than maxWidth (long URLs, product codes). */
+function breakWord(word: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const parts: string[] = [];
+  let current = '';
+  for (const ch of word) {
+    const test = current + ch;
+    if (current && font.widthOfTextAtSize(test, size) > maxWidth) {
+      parts.push(current);
+      current = ch;
+    } else {
+      current = test;
+    }
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+/** Word-wrap, hard-splitting any token that is itself wider than maxWidth. */
+function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const words = String(text).split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const pieces =
+      font.widthOfTextAtSize(word, size) > maxWidth ? breakWord(word, font, size, maxWidth) : [word];
+    for (const piece of pieces) {
+      const test = current ? `${current} ${piece}` : piece;
+      if (!current || font.widthOfTextAtSize(test, size) <= maxWidth) {
+        current = test;
+      } else {
+        lines.push(current);
+        current = piece;
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : [''];
+}
+
 /**
- * Render a single-page A4 invoice PDF. Pure: it only reads its argument and
- * returns bytes, so it can be unit-tested without a database.
+ * Render an A4 invoice PDF. Pure: it only reads its argument and returns bytes,
+ * so it can be unit-tested without a database.
  */
 export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const courier = await doc.embedFont(StandardFonts.Courier);
+  const courierBold = await doc.embedFont(StandardFonts.CourierBold);
 
-  const page: PDFPage = doc.addPage(A4);
-  const { width, height } = page.getSize();
-  const left = MARGIN;
-  const right = width - MARGIN;
-  let y = height - MARGIN;
+  const height = A4[1];
 
-  const line = (at: number) =>
-    page.drawLine({ start: { x: left, y: at }, end: { x: right, y: at }, thickness: 1, color: BORDER });
-
-  const text = (
-    value: string,
-    opts: { x?: number; size?: number; f?: PDFFont; color?: ReturnType<typeof rgb>; align?: 'left' | 'right' } = {},
-  ) => {
-    const size = opts.size ?? 9;
-    const usedFont = opts.f ?? font;
-    const value2 = fit(value, usedFont, size, right - left);
-    const x = opts.align === 'right' ? (opts.x ?? right) - usedFont.widthOfTextAtSize(value2, size) : (opts.x ?? left);
-    page.drawText(value2, { x, y, size, font: usedFont, color: opts.color ?? PRIMARY });
+  type DrawOpts = {
+    x?: number;
+    y: number;
+    size?: number;
+    font?: PDFFont;
+    color?: ReturnType<typeof rgb>;
+    align?: 'left' | 'right';
+    maxWidth?: number;
   };
 
-  // ── Header: seller top-left, invoice meta top-right ────────────────────────
-  text(data.seller.legalName || ' ', { size: 13, f: bold });
-  y -= 17;
-  if (data.seller.businessId) {
-    text(`Y-tunnus ${data.seller.businessId}`, { size: 9, color: MUTED });
-    y -= 12;
-  }
-  if (data.seller.address || data.seller.postal) {
-    text([data.seller.address, data.seller.postal].filter(Boolean).join(', '), { size: 9, color: MUTED });
-    y -= 12;
-  }
-  if (data.seller.email || data.seller.phone) {
-    text([data.seller.email, data.seller.phone].filter(Boolean).join(' · '), { size: 9, color: MUTED });
-    y -= 12;
-  }
-  if (data.seller.website) {
-    text(data.seller.website, { size: 9, color: MUTED });
-    y -= 12;
-  }
-  if (data.seller.vatStatus) {
-    text(data.seller.vatStatus, { size: 9, color: MUTED });
-    y -= 12;
-  }
+  const draw = (page: PDFPage, value: string, opts: DrawOpts) => {
+    const size = opts.size ?? 9;
+    const usedFont = opts.font ?? font;
+    const display = opts.maxWidth != null ? fit(value, usedFont, size, opts.maxWidth) : value;
+    const x =
+      opts.align === 'right'
+        ? (opts.x ?? RIGHT) - usedFont.widthOfTextAtSize(display, size)
+        : (opts.x ?? LEFT);
+    page.drawText(display, { x, y: opts.y, size, font: usedFont, color: opts.color ?? PRIMARY });
+  };
 
-  const metaY = height - MARGIN;
-  y = metaY;
-  text('LASKU', { align: 'right', size: 20, f: bold });
-  y -= 20;
-  text(`Nro ${data.invoiceNumber}`, { align: 'right', size: 9, color: MUTED });
-  y -= 12;
-  text(`Päiväys ${formatDate(data.issuedAt)}`, { align: 'right', size: 9, color: MUTED });
-  y -= 12;
-  text(`Eräpäivä ${formatDate(data.dueDate)}`, { align: 'right', size: 9, color: MUTED });
-  y -= 14;
+  const hLine = (page: PDFPage, at: number) =>
+    page.drawLine({
+      start: { x: LEFT, y: at },
+      end: { x: RIGHT, y: at },
+      thickness: 1,
+      color: BORDER,
+    });
 
-  line(y);
-  y -= 26;
+  // ── Header (page 1): seller left, invoice meta right ───────────────────────
+  const drawHeader = (page: PDFPage) => {
+    let ly = height - MARGIN;
+    let ry = height - MARGIN;
+    let leftBottom = ly;
+    let rightBottom = ry;
+
+    const putLeft = (
+      value: string,
+      size: number,
+      color: ReturnType<typeof rgb>,
+      leading: number,
+      usedFont: PDFFont = font,
+    ) => {
+      const lines = wrapText(value, usedFont, size, LEFT_COL_MAX);
+      lines.forEach((ln, i) => {
+        draw(page, ln, { x: LEFT, y: ly - i * leading, size, font: usedFont, color });
+        leftBottom = ly - i * leading;
+      });
+      ly -= lines.length * leading;
+    };
+
+    putLeft(data.seller.legalName || ' ', 13, PRIMARY, 17, bold);
+    if (data.seller.businessId) putLeft(`Y-tunnus ${data.seller.businessId}`, 9, MUTED, 12);
+    if (data.seller.address || data.seller.postal) {
+      putLeft([data.seller.address, data.seller.postal].filter(Boolean).join(', '), 9, MUTED, 12);
+    }
+    if (data.seller.email || data.seller.phone) {
+      putLeft([data.seller.email, data.seller.phone].filter(Boolean).join(' · '), 9, MUTED, 12);
+    }
+    if (data.seller.website) putLeft(data.seller.website, 9, MUTED, 12);
+    if (data.seller.vatStatus) putLeft(data.seller.vatStatus, 9, MUTED, 12);
+    if (data.seller.vatNote) putLeft(data.seller.vatNote, 8, MUTED, 11);
+
+    const putRight = (
+      value: string,
+      size: number,
+      usedFont: PDFFont,
+      color: ReturnType<typeof rgb>,
+      leading: number,
+    ) => {
+      draw(page, value, {
+        x: RIGHT,
+        y: ry,
+        size,
+        font: usedFont,
+        color,
+        align: 'right',
+        maxWidth: RIGHT_COL_MAX,
+      });
+      rightBottom = ry;
+      ry -= leading;
+    };
+
+    putRight('LASKU', 20, bold, PRIMARY, 20);
+    putRight(`Nro ${data.invoiceNumber}`, 9, courier, MUTED, 12);
+    putRight(`Päiväys ${formatDate(data.issuedAt)}`, 9, font, MUTED, 12);
+    putRight(`Eräpäivä ${formatDate(data.dueDate)}`, 9, font, MUTED, 12);
+
+    // The divider sits below the TALLER column so the seller block can never
+    // collide with the bill-to block.
+    const dividerY = Math.min(leftBottom, rightBottom) - 14;
+    hLine(page, dividerY);
+    return dividerY - 26;
+  };
+
+  // ── Compact running header for pages 2+ ────────────────────────────────────
+  const drawRunningHeader = (page: PDFPage) => {
+    let y = height - MARGIN;
+    draw(page, data.seller.legalName, { x: LEFT, y, size: 10, font: bold, maxWidth: 280 });
+    draw(page, `Lasku ${data.invoiceNumber}`, {
+      x: RIGHT,
+      y,
+      size: 9,
+      font: courier,
+      color: MUTED,
+      align: 'right',
+      maxWidth: 195,
+    });
+    y -= 12;
+    hLine(page, y);
+    return y - 20;
+  };
 
   // ── Bill-to ────────────────────────────────────────────────────────────────
-  text('LASKUTETTAVA', { size: 8, f: bold, color: MUTED });
-  y -= 13;
-  text(data.billTo.name || ' ', { size: 11, f: bold });
-  y -= 13;
-  if (data.billTo.email) {
-    text(data.billTo.email, { size: 9, color: MUTED });
+  const drawBillTo = (page: PDFPage, startY: number) => {
+    let y = startY;
+    draw(page, 'LASKUTETTAVA', { x: LEFT, y, size: 8, font: bold, color: MUTED });
     y -= 13;
-  }
-  y -= 12;
-
-  // ── Line items table ───────────────────────────────────────────────────────
-  const colQty = right - 210;
-  const colUnit = right - 120;
-  const colTotal = right;
-  const colNameMax = colQty - left - 100;
-
-  const row = (
-    name: string,
-    qty: string,
-    unit: string,
-    total: string,
-    opts: { header?: boolean } = {},
-  ) => {
-    const usedFont = opts.header ? bold : font;
-    const size = opts.header ? 8 : 9;
-    const color = opts.header ? MUTED : PRIMARY;
-    page.drawText(fit(name, usedFont, size, colNameMax), { x: left, y, size, font: usedFont, color });
-    page.drawText(qty, { x: colQty - usedFont.widthOfTextAtSize(qty, size), y, size, font: usedFont, color });
-    page.drawText(unit, { x: colUnit - usedFont.widthOfTextAtSize(unit, size), y, size, font: usedFont, color });
-    page.drawText(total, { x: colTotal - usedFont.widthOfTextAtSize(total, size), y, size, font: usedFont, color });
+    draw(page, data.billTo.name || ' ', { x: LEFT, y, size: 11, font: bold, maxWidth: 300 });
+    y -= 13;
+    if (data.billTo.email) {
+      draw(page, data.billTo.email, { x: LEFT, y, size: 9, color: MUTED, maxWidth: 300 });
+      y -= 13;
+    }
+    return y - 12;
   };
 
-  row('Tuote', 'Määrä', 'A-hinta', 'Yhteensä', { header: true });
-  y -= 6;
-  line(y);
-  y -= 16;
-  for (const item of data.lines) {
-    row(item.name, String(item.quantity), formatCents(item.unitCents), formatCents(item.totalCents));
-    y -= 15;
-  }
-  y -= 2;
-  line(y);
-  y -= 16;
-  row('Yhteensä', '', '', formatCents(data.totalCents), { header: true });
-  y -= 30;
+  // ── Line items table ───────────────────────────────────────────────────────
+  const drawRowCells = (
+    page: PDFPage,
+    cells: { name: string; qty: string; unit: string; total: string },
+    y: number,
+    header: boolean,
+  ) => {
+    const size = header ? 8 : 9;
+    const usedFont = header ? bold : font;
+    const color = header ? MUTED : PRIMARY;
+    draw(page, cells.name, { x: LEFT, y, size, font: usedFont, color, maxWidth: NAME_MAX });
+    draw(page, cells.qty, { x: COL_QTY, y, size, font: usedFont, color, align: 'right', maxWidth: 45 });
+    draw(page, cells.unit, { x: COL_UNIT, y, size, font: usedFont, color, align: 'right', maxWidth: 70 });
+    draw(page, cells.total, { x: COL_TOTAL, y, size, font: usedFont, color, align: 'right', maxWidth: 80 });
+  };
+
+  const drawTableHeader = (page: PDFPage, startY: number) => {
+    drawRowCells(
+      page,
+      { name: 'Tuote', qty: 'Määrä', unit: 'A-hinta', total: 'Yhteensä' },
+      startY,
+      true,
+    );
+    const y = startY - 6;
+    hLine(page, y);
+    return y - 16;
+  };
+
+  const rowHeight = (name: string) => {
+    const lines = wrapText(name, font, 9, NAME_MAX);
+    return Math.max(15, lines.length * ROW_LINE_H + 3);
+  };
+
+  // Draw a row, capping the wrapped name to the lines that actually fit above
+  // the safe bottom so an absurdly long name can never reach the footer. Returns
+  // the effective vertical advance.
+  const drawRow = (
+    page: PDFPage,
+    item: InvoicePdfData['lines'][number],
+    y: number,
+    maxLines: number,
+  ) => {
+    const allLines = wrapText(item.name, font, 9, NAME_MAX);
+    const truncated = allLines.length > maxLines;
+    const lines = truncated ? allLines.slice(0, maxLines) : allLines;
+    if (truncated) {
+      lines[lines.length - 1] = fit(`${lines[lines.length - 1]}…`, font, 9, NAME_MAX);
+    }
+    lines.forEach((ln, i) => draw(page, ln, { x: LEFT, y: y - i * ROW_LINE_H, size: 9 }));
+    draw(page, String(item.quantity), { x: COL_QTY, y, size: 9, align: 'right', maxWidth: 45 });
+    draw(page, formatCents(item.unitCents), { x: COL_UNIT, y, size: 9, align: 'right', maxWidth: 70 });
+    draw(page, formatCents(item.totalCents), { x: COL_TOTAL, y, size: 9, align: 'right', maxWidth: 80 });
+    return Math.max(15, lines.length * ROW_LINE_H + 3);
+  };
+
+  const drawTotals = (page: PDFPage, startY: number) => {
+    let y = startY - 2;
+    hLine(page, y);
+    y -= 16;
+    draw(page, 'Yhteensä', { x: LEFT, y, size: 8, font: bold, color: MUTED });
+    draw(page, formatCents(data.totalCents), {
+      x: RIGHT,
+      y,
+      size: 8,
+      font: bold,
+      color: MUTED,
+      align: 'right',
+    });
+    return y - 30;
+  };
 
   // ── Maksutiedot ────────────────────────────────────────────────────────────
-  const boxHeight = 118;
-  page.drawRectangle({
-    x: left,
-    y: y - boxHeight,
-    width: right - left,
-    height: boxHeight,
-    color: WASH,
-    borderColor: BORDER,
-    borderWidth: 1,
-  });
-  let payY = y - 18;
-  page.drawText('Maksutiedot', { x: left + 14, y: payY, size: 11, font: bold, color: PRIMARY });
-  payY -= 20;
-  const rows: [string, string][] = [
-    ['Saaja', data.payment.accountHolder],
-    ['IBAN', data.payment.iban],
-    ['BIC', data.payment.bic],
-    ['Viitenumero', data.payment.reference],
-    ['Eräpäivä', formatDate(data.payment.dueDate)],
-    ['Summa', formatCents(data.payment.amountCents)],
-  ];
-  for (const [label, value] of rows) {
-    page.drawText(label, { x: left + 14, y: payY, size: 9, font: font, color: MUTED });
-    page.drawText(fit(value, bold, 9, right - left - 130), {
-      x: left + 130,
-      y: payY,
-      size: 9,
-      font: bold,
-      color: PRIMARY,
+  const drawPayment = (page: PDFPage, startY: number) => {
+    page.drawRectangle({
+      x: LEFT,
+      y: startY - PAYMENT_H,
+      width: CONTENT_W,
+      height: PAYMENT_H,
+      color: WASH,
+      borderColor: BORDER,
+      borderWidth: 1,
     });
-    payY -= 14;
-  }
-  y -= boxHeight + 22;
+    let py = startY - 18;
+    draw(page, 'Maksutiedot', { x: LEFT + 14, y: py, size: 11, font: bold });
+    py -= 20;
+    const rows: [string, string, PDFFont][] = [
+      ['Saaja', data.payment.accountHolder, bold],
+      ['IBAN', data.payment.iban, courierBold],
+      ['BIC', data.payment.bic, courierBold],
+      ['Viitenumero', data.payment.reference, courierBold],
+      ['Eräpäivä', formatDate(data.payment.dueDate), bold],
+      ['Summa', formatCents(data.payment.amountCents), bold],
+    ];
+    for (const [label, value, valueFont] of rows) {
+      draw(page, label, { x: LEFT + 14, y: py, size: 9, color: MUTED });
+      draw(page, value, { x: LEFT + 130, y: py, size: 9, font: valueFont, maxWidth: CONTENT_W - 130 - 8 });
+      py -= 14;
+    }
+    return startY - PAYMENT_H - 22;
+  };
 
-  // ── Notes / footer ─────────────────────────────────────────────────────────
-  if (data.seller.vatNote) {
-    page.drawText(fit(data.seller.vatNote, font, 8, right - left), {
-      x: left,
-      y,
-      size: 8,
-      font,
-      color: MUTED,
+  // ── Footer (two-pass: page count known only after layout) ──────────────────
+  const footerLines = (): string[] => {
+    const raw = String(data.seller.footer || '');
+    if (!raw.trim()) return [];
+    const out: string[] = [];
+    for (const line of raw.split('\n')) {
+      for (const wrapped of wrapText(line, font, 8, CONTENT_W - 90)) out.push(wrapped);
+    }
+    return out;
+  };
+
+  const fLines = footerLines();
+  const contentBottom = MARGIN + (fLines.length ? fLines.length * FOOTER_LINE_H + 14 : 24);
+
+  const drawFooter = (page: PDFPage, pageNum: number, pageCount: number) => {
+    fLines.forEach((ln, i) => {
+      draw(page, ln, { x: LEFT, y: MARGIN + (fLines.length - 1 - i) * FOOTER_LINE_H, size: 8, color: MUTED });
     });
-    y -= 13;
-  }
-  if (data.seller.footer) {
-    page.drawText(fit(data.seller.footer, font, 8, right - left), {
-      x: left,
-      y,
+    draw(page, `Sivu ${pageNum} / ${pageCount}`, {
+      x: RIGHT,
+      y: MARGIN,
       size: 8,
-      font,
       color: MUTED,
+      align: 'right',
     });
+  };
+
+  // ── Paginated layout ───────────────────────────────────────────────────────
+  const pages: PDFPage[] = [];
+  let page = doc.addPage(A4);
+  let y = height - MARGIN;
+
+  y = drawHeader(page);
+  y = drawBillTo(page, y);
+  y = drawTableHeader(page, y);
+
+  const startNewPage = () => {
+    pages.push(page);
+    page = doc.addPage(A4);
+    y = drawRunningHeader(page);
+    y = drawTableHeader(page, y);
+  };
+
+  for (const item of data.lines) {
+    const h = rowHeight(item.name);
+    if (y - h < contentBottom) startNewPage();
+    // Cap the wrapped lines to what fits above the safe bottom on this page.
+    const maxLines = Math.max(1, Math.floor((y - contentBottom) / ROW_LINE_H) + 1);
+    y -= drawRow(page, item, y, maxLines);
   }
+
+  // Totals + payment are one atomic unit: never orphan the totals row.
+  if (y - TOTALS_H - PAYMENT_H < contentBottom) {
+    pages.push(page);
+    page = doc.addPage(A4);
+    y = drawRunningHeader(page);
+  }
+  y = drawTotals(page, y);
+  y = drawPayment(page, y);
+
+  pages.push(page);
+
+  pages.forEach((p, i) => drawFooter(p, i + 1, pages.length));
 
   return doc.save();
 }
