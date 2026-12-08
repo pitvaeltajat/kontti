@@ -179,9 +179,17 @@ export function normalizeOptions(raw: unknown): QuestionOption[] {
   return options;
 }
 
+/** The parts of a question the price check needs; both ItemQuestionLike and
+ * DraftQuestion satisfy it. */
+type PriceableQuestion = {
+  type: string;
+  options?: unknown;
+  unitPriceCents?: number | null;
+};
+
 /** True when a question can add a non-zero price: a RADIO/CHECKBOX option with a
  * non-zero delta, or a NUMBER question with a non-zero unit price. */
-export function questionCanAddPrice(question: ItemQuestionLike): boolean {
+export function questionCanAddPrice(question: PriceableQuestion): boolean {
   if (question.type === 'NUMBER') return (question.unitPriceCents ?? 0) !== 0;
   if (question.type === 'RADIO' || question.type === 'CHECKBOX') {
     return normalizeOptions(question.options).some((option) => (option.priceCents ?? 0) !== 0);
@@ -190,7 +198,7 @@ export function questionCanAddPrice(question: ItemQuestionLike): boolean {
 }
 
 /** True when any of the questions can add a non-zero price. */
-export function questionsCanAddPrice(questions: ItemQuestionLike[]): boolean {
+export function questionsCanAddPrice(questions: PriceableQuestion[]): boolean {
   return questions.some(questionCanAddPrice);
 }
 

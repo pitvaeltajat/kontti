@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useActionState } from 'react';
 import Link from 'next/link';
 import { Plus, Trash2, Upload, X } from 'lucide-react';
@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { LoadingPill } from '@/components/ui/loading-pill';
 import { Textarea } from '@/components/ui/textarea';
 import { Select } from '@/components/ui/select';
+import { useToast } from '@/components/ui/toast';
 import { ItemImage } from '@/components/item-image';
 import { KuvatPicker } from '@/components/admin/kuvat-picker';
 import { QuestionBuilder } from '@/components/admin/question-builder';
@@ -167,6 +168,7 @@ export function ItemForm({
   canManageTemplates?: boolean;
 }) {
   const [state, action, pending] = useActionState(saveItem, undefined);
+  const toast = useToast();
   const [schema, setSchema] = useState<QuestionSchemaDraft>(() =>
     buildInitialQuestionSchema({
       isEvent: eventMode,
@@ -226,6 +228,12 @@ export function ItemForm({
     submitAttempted && (nameInvalid || stockInvalid || invoiceBlocked)
       ? 'Tarkista merkityt kentät.'
       : undefined;
+
+  useEffect(() => {
+    if (state?.error) {
+      toast.error('Tallennus epäonnistui', { description: state.error, id: 'item-save-error' });
+    }
+  }, [state, toast]);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     setTouched({ name: true, stock: true });
@@ -304,9 +312,15 @@ export function ItemForm({
 
   return (
     <form action={action} onSubmit={handleSubmit} noValidate className="max-w-3xl space-y-6">
-      <FormError className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm">
-        {state?.error ?? formError}
-      </FormError>
+      {state?.error ? (
+        <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm">
+          {state.error}
+        </p>
+      ) : (
+        <FormError className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm">
+          {formError}
+        </FormError>
+      )}
       <p className="text-sm text-muted-foreground">
         Täytä perustiedot ja julkaisuasetukset. Tähdellä (*) merkityt kentät ovat pakollisia.
       </p>

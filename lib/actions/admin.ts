@@ -15,6 +15,7 @@ import {
   orderQuestionsBySection,
   parseQuestionDrafts,
   parseQuestionSchema,
+  questionsCanAddPrice,
   type ParsedQuestion,
   type QuestionSchemaDraft,
 } from '@/lib/questions';
@@ -520,7 +521,11 @@ export async function saveItem(
 
   // An invoiced event with no price would issue a €0 invoice and dead-end the
   // registration; require at least one priced variant.
-  if (paymentMode === 'INVOICE' && variantRows.every((variant) => variant.priceCents === 0)) {
+  if (
+    paymentMode === 'INVOICE' &&
+    variantRows.every((variant) => variant.priceCents === 0) &&
+    !(schema && questionsCanAddPrice(schema.questions))
+  ) {
     return { error: 'Laskutettavalla tapahtumalla on oltava hinta.' };
   }
 
