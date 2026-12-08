@@ -1,7 +1,12 @@
 import type { Prisma } from '@prisma/client';
 import { format } from 'date-fns';
 import { fi } from 'date-fns/locale';
-import { questionsCanAddPrice, type ItemQuestionLike } from '@/lib/questions';
+import {
+  questionsCanAddPrice,
+  hasUnansweredPriceQuestion,
+  type AnswerInput,
+  type ItemQuestionLike,
+} from '@/lib/questions';
 
 /** How long after an event ends before the admin marks it as over. */
 const EVENT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -101,5 +106,26 @@ export function priceFromQuestions(item: {
     item.variants.length > 0 &&
     item.variants.every((variant) => variant.priceCents === 0) &&
     questionsCanAddPrice(item.questions)
+  );
+}
+
+/**
+ * True when an item's price comes from its checkout questions and at least one
+ * visible price-affecting question is still unanswered for a purchased
+ * participant. Fixed-price items (including INVOICE events with a non-zero
+ * variant) are never "unknown".
+ */
+export function priceUnknownFromQuestions(
+  item: {
+    isEvent: boolean;
+    paymentMode: string;
+    variants: { priceCents: number }[];
+    questions: ItemQuestionLike[];
+  },
+  answersForItem: Record<string, AnswerInput> | undefined,
+  quantity: number,
+): boolean {
+  return (
+    priceFromQuestions(item) && hasUnansweredPriceQuestion(item.questions, answersForItem, quantity)
   );
 }

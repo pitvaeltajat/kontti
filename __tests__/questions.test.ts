@@ -6,6 +6,7 @@ import {
   clearQuestionPrices,
   evaluateCondition,
   formatAnswer,
+  hasUnansweredPriceQuestion,
   normalizeOptions,
   parseQuestionDrafts,
   questionCanAddPrice,
@@ -154,6 +155,96 @@ describe('questionCanAddPrice / questionsCanAddPrice', () => {
       ]),
     ).toBe(true);
     expect(questionsCanAddPrice([{ type: 'TEXT', options: [] }])).toBe(false);
+  });
+});
+
+describe('hasUnansweredPriceQuestion', () => {
+  const radioPrice: ItemQuestionLike = {
+    id: 'r',
+    prompt: 'Majoitus',
+    type: 'RADIO',
+    required: false,
+    options: [
+      { label: 'Ei', priceCents: 0 },
+      { label: 'Kyllä', priceCents: 5000 },
+    ],
+  };
+  const checkboxPrice: ItemQuestionLike = {
+    id: 'c',
+    prompt: 'Lisät',
+    type: 'CHECKBOX',
+    required: false,
+    options: [
+      { label: 'Ei lisää', priceCents: 0 },
+      { label: 'Pipo', priceCents: 900 },
+    ],
+  };
+  const numberPrice: ItemQuestionLike = {
+    id: 'n',
+    prompt: 'Osallistujat',
+    type: 'NUMBER',
+    required: false,
+    options: [],
+    unitPriceCents: 1500,
+  };
+  const textQuestion: ItemQuestionLike = {
+    id: 't',
+    prompt: 'Nimi',
+    type: 'TEXT',
+    required: true,
+    options: [],
+  };
+
+  it('is true for an unanswered radio/checkbox/number price question', () => {
+    expect(hasUnansweredPriceQuestion([radioPrice], {}, 1)).toBe(true);
+    expect(hasUnansweredPriceQuestion([checkboxPrice], {}, 1)).toBe(true);
+    expect(hasUnansweredPriceQuestion([numberPrice], {}, 1)).toBe(true);
+  });
+
+  it('is false once a price question is answered with zero', () => {
+    expect(hasUnansweredPriceQuestion([radioPrice], { r: 'Ei' }, 1)).toBe(false);
+    expect(hasUnansweredPriceQuestion([checkboxPrice], { c: ['Ei lisää'] }, 1)).toBe(false);
+    expect(hasUnansweredPriceQuestion([numberPrice], { n: '0' }, 1)).toBe(false);
+  });
+
+  it('is false once a price question is answered with a priced option', () => {
+    expect(hasUnansweredPriceQuestion([radioPrice], { r: 'Kyllä' }, 1)).toBe(false);
+    expect(hasUnansweredPriceQuestion([checkboxPrice], { c: ['Pipo'] }, 1)).toBe(false);
+    expect(hasUnansweredPriceQuestion([numberPrice], { n: '2' }, 1)).toBe(false);
+  });
+
+  it('is false for a non-price text question', () => {
+    expect(hasUnansweredPriceQuestion([textQuestion], {}, 1)).toBe(false);
+  });
+
+  it('ignores a hidden price question and checks a visible one', () => {
+    const driver: ItemQuestionLike = {
+      id: 'd',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const conditional: ItemQuestionLike = {
+      ...radioPrice,
+      id: 'cond',
+      showIf: { questionId: 'd', op: 'equals', value: 'Kyllä' },
+    };
+    expect(hasUnansweredPriceQuestion([driver, conditional], { d: 'Ei' }, 1)).toBe(false);
+    expect(hasUnansweredPriceQuestion([driver, conditional], { d: 'Kyllä' }, 1)).toBe(true);
+  });
+
+  it('checks every purchased participant', () => {
+    expect(hasUnansweredPriceQuestion([radioPrice], { r: ['Kyllä'] }, 2)).toBe(true);
+    expect(hasUnansweredPriceQuestion([radioPrice], { r: ['Kyllä', 'Ei'] }, 2)).toBe(false);
+  });
+
+  it('treats an omitted optional price question as unknown', () => {
+    expect(hasUnansweredPriceQuestion([radioPrice], {}, 1)).toBe(true);
+  });
+
+  it('is false for an empty question list', () => {
+    expect(hasUnansweredPriceQuestion([], {}, 1)).toBe(false);
   });
 });
 

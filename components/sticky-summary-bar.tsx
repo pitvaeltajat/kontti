@@ -11,6 +11,7 @@ type StickySummaryBarProps = {
   disabled?: boolean;
   loading?: boolean;
   free?: boolean;
+  unknownLabel?: string;
 };
 
 export function StickySummaryBar({
@@ -20,6 +21,7 @@ export function StickySummaryBar({
   disabled = false,
   loading = false,
   free = false,
+  unknownLabel,
 }: StickySummaryBarProps) {
   return (
     <div
@@ -28,9 +30,15 @@ export function StickySummaryBar({
     >
       <span className="text-xs text-muted-foreground">
         Yhteensä{' '}
-        <strong className="block text-base font-bold text-foreground">
-          {free ? 'Maksuton' : formatCents(totalCents)}
-        </strong>
+        {unknownLabel ? (
+          <strong className="block max-w-[150px] text-xs font-semibold leading-tight">
+            {unknownLabel}
+          </strong>
+        ) : (
+          <strong className="block text-base font-bold text-foreground">
+            {free ? 'Maksuton' : formatCents(totalCents)}
+          </strong>
+        )}
       </span>
       <Button variant="cta" size="lg" onClick={onCta} disabled={disabled || loading}>
         {loading ? <LoadingPill className="bg-current/25" /> : ctaLabel}

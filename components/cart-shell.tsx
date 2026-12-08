@@ -6,7 +6,8 @@ import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, Minus, Plus, Trash2, ShoppingCart } from 'lucide-react';
 import { cartStore, requestCartClear, useCart } from '@/lib/cart';
 import { formatCents } from '@/lib/money';
-import { priceFromQuestions } from '@/lib/catalog';
+import { priceFromQuestions, priceUnknownFromQuestions } from '@/lib/catalog';
+import { resolveCartPaymentMethod } from '@/lib/cart-checkout';
 import {
   type DiscountCodeLike,
   discountApplies,
@@ -25,6 +26,7 @@ import { QuestionField } from '@/components/question-fields';
 import { StickySummaryBar } from '@/components/sticky-summary-bar';
 import { TrustCard } from '@/components/trust-card';
 import {
+  emptyAnswerFor,
   evaluateCondition,
   type AnswerValue,
   type DietaryAnswer,
@@ -72,12 +74,6 @@ type Answers = Record<string, Record<string, AnswerValue[]>>;
 
 const EMPTY_DIETARY: DietaryAnswer = { chips: [], text: '' };
 const QUESTION_ERROR_SUMMARY = 'Täytä puuttuvat tiedot.';
-
-function emptyAnswerFor(question: CheckoutQuestion): AnswerValue {
-  if (question.type === 'CHECKBOX') return [];
-  if (question.type === 'DIETARY') return { chips: [], text: '' };
-  return '';
-}
 
 function answerFor(
   answers: Answers,
@@ -371,16 +367,23 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       ? firstPaymentMode
       : null;
   const mixedEventPaymentModes = eventOnly && eventPaymentMode === null;
-  const invoiceCheckout = eventOnly && eventPaymentMode === 'INVOICE' && totalCents > 0;
+  const invoiceFlow = eventOnly && eventPaymentMode === 'INVOICE';
+  const priceUnknown = lines.some(
+    ({ cartItem, item }) =>
+      item != null && priceUnknownFromQuestions(item, answers[item.id] ?? {}, cartItem.quantity),
+  );
+  const invoiceUnknown = invoiceFlow && priceUnknown;
+  const invoiceFree = invoiceFlow && !priceUnknown && totalCents === 0;
+  const emailRequired = invoiceFlow && !invoiceFree;
   const batchInvoicing =
-    invoiceCheckout && lines.every(({ item }) => item?.invoiceSendMode === 'BATCH');
+    invoiceFlow && lines.every(({ item }) => item?.invoiceSendMode === 'BATCH');
   const mixedInvoiceSendModes =
     eventPaymentMode === 'INVOICE' &&
     lines.some(({ item }) => item?.invoiceSendMode !== lines[0]?.item?.invoiceSendMode);
   const deferredCheckout =
     eventOnly && eventPaymentMode === 'INSTANT' && paymentMethod === 'deferred';
   const hasQuestions = lines.some(({ item }) => item && item.questions.length > 0);
-  const emailInvalid = invoiceCheckout
+  const emailInvalid = emailRequired
     ? !EMAIL_RE.test(email.trim())
     : email.trim() !== '' && !EMAIL_RE.test(email);
   const showEmailError = emailTouched && emailInvalid;
@@ -414,18 +417,17 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     !mixedEventPaymentModes &&
     catalogLoaded &&
     !hasInvalidVariant &&
-    (eventPaymentMode === 'FREE' || totalCents === 0);
-  const ctaLabel = invoiceCheckout
-    ? batchInvoicing
-      ? 'Ilmoittaudu'
-      : 'Ilmoittaudu ja laskutetaan'
-    : deferredCheckout
-      ? 'Ilmoittaudu ja maksa myöhemmin'
-      : isFreeEvent
-        ? 'Ilmoittaudu (maksuton)'
-        : 'Siirry maksamaan';
+    (eventPaymentMode === 'FREE' || (totalCents === 0 && !invoiceUnknown));
+  const ctaLabel =
+    invoiceFree || isFreeEvent
+      ? 'Ilmoittaudu (maksuton)'
+      : invoiceFlow
+        ? 'Ilmoittaudu'
+        : deferredCheckout
+          ? 'Ilmoittaudu ja maksa myöhemmin'
+          : 'Siirry maksamaan';
   const showStickyCta =
-    stripeConfigured || deferredCheckout || freeEventRegistration || invoiceCheckout;
+    stripeConfigured || deferredCheckout || freeEventRegistration || invoiceFlow;
 
   async function applyCode() {
     const code = normalizeCode(codeInput);
@@ -518,8 +520,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       );
       return;
     }
-    const invoice = eventOnly && eventPaymentMode === 'INVOICE' && totalCents > 0;
-    const invalidEmail = invoice
+    const invalidEmail = emailRequired
       ? !EMAIL_RE.test(email.trim())
       : email.trim() !== '' && !EMAIL_RE.test(email);
     if (invalidEmail) return;
@@ -564,6 +565,16 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       return;
     }
     setQuestionErrors({});
+    const decision = resolveCartPaymentMethod({
+      invoiceFlow,
+      priceUnknown,
+      totalCents,
+      deferred: deferredCheckout,
+    });
+    if ('blocked' in decision) {
+      setError('Valitse hintaan vaikuttavat vaihtoehdot ennen ilmoittautumista.');
+      return;
+    }
     setLoading(true);
     const requestKey = checkoutRequestKey.current ?? crypto.randomUUID();
     checkoutRequestKey.current = requestKey;
@@ -584,7 +595,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           // address when the parent-payment flow is selected.
           email: deferredCheckout ? undefined : email.trim() || undefined,
           discountCode: discount?.code,
-          paymentMethod: invoice ? 'invoice' : deferredCheckout ? 'deferred_event' : 'card',
+          paymentMethod: decision.method,
           requestKey,
         }),
       });
@@ -638,12 +649,13 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     deferredCheckout,
     discount,
     email,
-    eventOnly,
-    eventPaymentMode,
+    emailRequired,
     initialUser.name,
+    invoiceFlow,
     items,
     lines,
     hasInvalidVariant,
+    priceUnknown,
     router,
     totalCents,
   ]);
@@ -1060,10 +1072,17 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           </div>
 
           <div className="space-y-1.5 text-sm">
-            {isFreeEvent ? (
+            {isFreeEvent || invoiceFree ? (
               <div className="flex items-center justify-between">
                 <span>Ilmoittautuminen</span>
                 <span className="text-lg font-bold">Maksuton</span>
+              </div>
+            ) : invoiceUnknown ? (
+              <div className="flex items-center justify-between">
+                <span>Yhteensä</span>
+                <span className="max-w-[60%] text-right text-sm font-medium text-muted-foreground">
+                  Hinta määräytyy valintojen mukaan
+                </span>
               </div>
             ) : discountCents > 0 ? (
               <>
@@ -1093,16 +1112,18 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           <div className="space-y-3 border-t pt-4">
             <Field
               label={
-                invoiceCheckout
-                  ? batchInvoicing
-                    ? 'Sähköposti (lasku lähetetään myöhemmin tähän)'
-                    : 'Sähköposti (lasku lähetetään tähän)'
-                  : deferredCheckout
-                    ? 'Sähköposti (valinnainen, kuitti lähetetään tähän)'
-                    : 'Sähköposti (kuitti lähetetään tähän)'
+                invoiceFree
+                  ? 'Sähköposti (kuitti lähetetään tähän)'
+                  : invoiceFlow
+                    ? batchInvoicing
+                      ? 'Sähköposti (lasku lähetetään myöhemmin tähän)'
+                      : 'Sähköposti (lasku lähetetään tähän)'
+                    : deferredCheckout
+                      ? 'Sähköposti (valinnainen, kuitti lähetetään tähän)'
+                      : 'Sähköposti (kuitti lähetetään tähän)'
               }
               htmlFor="email"
-              required={invoiceCheckout}
+              required={emailRequired}
               error={showEmailError ? 'Anna kelvollinen sähköpostiosoite.' : undefined}
             >
               <Input
@@ -1113,7 +1134,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                 onBlur={() => setEmailTouched(true)}
                 placeholder={deferredCheckout ? 'vanhempi@example.com' : 'etunimi@example.com'}
                 aria-invalid={showEmailError || undefined}
-                aria-required={invoiceCheckout || undefined}
+                aria-required={emailRequired || undefined}
                 aria-describedby={describedBy('email', { error: showEmailError })}
               />
             </Field>
@@ -1180,7 +1201,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
 
           {!deferredCheckout &&
           !freeEventRegistration &&
-          !invoiceCheckout &&
+          !invoiceFlow &&
           !stripeConfigured &&
           !mixedEventPaymentModes ? (
             <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
@@ -1202,9 +1223,9 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
           )}
           {!mixedEventPaymentModes && !mixedInvoiceSendModes && (
             <p className="text-center text-xs text-muted-foreground">
-              {isFreeEvent
+              {isFreeEvent || invoiceFree
                 ? 'Tämä tapahtuma on maksuton. Ilmoittautuminen vahvistetaan heti.'
-                : invoiceCheckout
+                : invoiceFlow
                   ? batchInvoicing
                     ? 'Lasku lähetetään myöhemmin sähköpostiisi PDF-liitteenä. Ilmoittautuminen vahvistuu, kun lasku on maksettu.'
                     : 'Saat laskun sähköpostiisi PDF-liitteenä. Ilmoittautuminen vahvistuu, kun lasku on maksettu.'
@@ -1226,7 +1247,8 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
             loading || lines.length === 0 || mixedEventPaymentModes || mixedInvoiceSendModes
           }
           loading={loading}
-          free={isFreeEvent}
+          free={isFreeEvent || invoiceFree}
+          unknownLabel={invoiceUnknown ? 'Määräytyy valinnoista' : undefined}
         />
       )}
     </>

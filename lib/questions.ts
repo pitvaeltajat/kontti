@@ -235,6 +235,13 @@ function isNonEmptyAnswer(answer: AnswerValue | undefined): boolean {
   return answer.chips.length > 0 || answer.text.trim() !== '';
 }
 
+/** The empty value for a question type, shared by the cart's controlled inputs. */
+export function emptyAnswerFor(question: { type: string }): AnswerValue {
+  if (question.type === 'CHECKBOX') return [];
+  if (question.type === 'DIETARY') return { chips: [], text: '' };
+  return '';
+}
+
 function answerMatchesValue(answer: AnswerValue | undefined, value: string): boolean {
   if (answer === undefined || answer === null) return value === '';
   if (typeof answer === 'string') return answer === value;
@@ -572,6 +579,48 @@ export function validateAndBuildAnswers(
   }
 
   return { ok: true, snapshotsByItem };
+}
+
+/** Coerce one participant's raw answer into the canonical AnswerValue shape. */
+function answerValueForParticipant(raw: unknown, type: string): AnswerValue {
+  if (type === 'CHECKBOX') {
+    if (Array.isArray(raw)) {
+      return raw
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+    }
+    return typeof raw === 'string' && raw.trim() !== '' ? [raw.trim()] : [];
+  }
+  if (type === 'DIETARY') return normalizeDietaryAnswer(raw);
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/**
+ * True when a visible price-affecting question has no answer yet for any
+ * purchased participant. Questions are walked in order per participant,
+ * mirroring `validateAndBuildAnswers` and the cart's visibility logic, so a
+ * question hidden by `showIf` never forces the price to be unknown. An answered
+ * zero counts as known.
+ */
+export function hasUnansweredPriceQuestion(
+  questions: ItemQuestionLike[],
+  answersForItem: Record<string, AnswerInput> | undefined,
+  quantity: number,
+): boolean {
+  const count = Math.max(1, quantity);
+  const answers = answersForItem ?? {};
+  for (let participantIndex = 0; participantIndex < count; participantIndex++) {
+    const answerMap: Record<string, AnswerValue> = {};
+    for (const question of questions) {
+      if (!evaluateCondition(question.showIf, answerMap)) continue;
+      const raw = rawForParticipant(answers[question.id], participantIndex, count, question.type);
+      const answer = answerValueForParticipant(raw, question.type);
+      answerMap[question.id] = answer;
+      if (questionCanAddPrice(question) && !isNonEmptyAnswer(answer)) return true;
+    }
+  }
+  return false;
 }
 
 export type ParsedQuestion = {

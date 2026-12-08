@@ -5,6 +5,7 @@ import {
   isEventOver,
   formatEventDates,
   priceFromQuestions,
+  priceUnknownFromQuestions,
 } from '@/lib/catalog';
 
 const NOW = new Date('2026-11-06T12:00:00Z');
@@ -190,5 +191,43 @@ describe('priceFromQuestions', () => {
         questions: [freeQuestion],
       }),
     ).toBe(false);
+  });
+});
+
+describe('priceUnknownFromQuestions', () => {
+  const pricedQuestion = {
+    id: 'q',
+    prompt: 'Majoitus',
+    type: 'RADIO',
+    required: false,
+    options: [{ label: 'Kyllä', priceCents: 5000 }],
+  };
+  const baseItem = {
+    isEvent: true,
+    paymentMode: 'INVOICE',
+    variants: [{ priceCents: 0 }],
+    questions: [pricedQuestion],
+  };
+
+  it('is true for a price-from-questions item with an unanswered question', () => {
+    expect(priceUnknownFromQuestions(baseItem, {}, 1)).toBe(true);
+  });
+
+  it('is false once the price question is answered', () => {
+    expect(priceUnknownFromQuestions(baseItem, { q: 'Kyllä' }, 1)).toBe(false);
+  });
+
+  it('is false for a fixed-price invoice event', () => {
+    expect(
+      priceUnknownFromQuestions({ ...baseItem, variants: [{ priceCents: 2500 }] }, {}, 1),
+    ).toBe(false);
+  });
+
+  it('is false for a FREE event', () => {
+    expect(priceUnknownFromQuestions({ ...baseItem, paymentMode: 'FREE' }, {}, 1)).toBe(false);
+  });
+
+  it('is false for a non-event', () => {
+    expect(priceUnknownFromQuestions({ ...baseItem, isEvent: false }, {}, 1)).toBe(false);
   });
 });
