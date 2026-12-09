@@ -679,6 +679,14 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
 
   return (
     <>
+      {lines.length === 1 && (
+        <p className="mb-4 rounded-md border bg-card px-4 py-3 text-sm">
+          Haluatko ostaa useita tuotteita?{' '}
+          <Link href="/" className="font-semibold text-primary underline underline-offset-2">
+            Jatka ostoksia etusivulla
+          </Link>
+        </p>
+      )}
       {hasQuestions && <p className="mb-3 text-sm text-muted-foreground">* – pakollinen</p>}
       <div className="grid gap-6 pb-24 lg:grid-cols-[minmax(0,1fr)_400px] lg:pb-0">
         {/* Lines */}

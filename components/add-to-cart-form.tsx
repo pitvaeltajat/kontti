@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ArrowRight, Minus, Plus } from 'lucide-react';
 import { cartStore } from '@/lib/cart';
 import { cn } from '@/lib/cn';
@@ -35,6 +36,7 @@ export function AddToCartForm({
   className?: string;
 }) {
   const toast = useToast();
+  const router = useRouter();
   const [quantity, setQuantity] = useState(() =>
     stock === null ? 1 : Math.max(0, Math.min(1, stock)),
   );
@@ -56,7 +58,13 @@ export function AddToCartForm({
   const [hasAdded, setHasAdded] = useState(false);
 
   function handleAdd() {
+    // Most buyers take a single item: send them straight to the cart on the first add.
+    const firstItem = cartStore.getItems().length === 0;
     cartStore.add(itemId, quantity, variantId || undefined);
+    if (firstItem) {
+      router.push('/cart');
+      return;
+    }
     setHasAdded(true);
     const variant = variants.find((candidate) => candidate.id === variantId);
     const variantSuffix = variant?.name ? ` (${variant.name})` : '';
