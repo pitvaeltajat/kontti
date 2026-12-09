@@ -679,10 +679,10 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
 
   return (
     <>
+      {hasQuestions && <p className="mb-3 text-sm text-muted-foreground">* – pakollinen</p>}
       <div className="grid gap-6 pb-24 lg:grid-cols-[minmax(0,1fr)_400px] lg:pb-0">
         {/* Lines */}
         <div className="space-y-3">
-          {hasQuestions && <p className="text-sm text-muted-foreground">* – pakollinen</p>}
           {lines.map(({ cartItem, item, variant }, lineIndex) => {
             const priced = pricedLines[lineIndex];
             const stock = item?.stock ?? null;
