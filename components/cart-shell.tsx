@@ -1118,9 +1118,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                     ? batchInvoicing
                       ? 'Sähköposti (lasku lähetetään myöhemmin tähän)'
                       : 'Sähköposti (lasku lähetetään tähän)'
-                    : deferredCheckout
-                      ? 'Sähköposti (valinnainen, kuitti lähetetään tähän)'
-                      : 'Sähköposti (kuitti lähetetään tähän)'
+                    : 'Sähköposti (kuitti lähetetään tähän)'
               }
               htmlFor="email"
               required={emailRequired}

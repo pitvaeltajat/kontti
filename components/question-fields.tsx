@@ -57,9 +57,7 @@ function FieldLabel({ question }: { question: QuestionFieldQuestion }) {
           </span>
           <span className="sr-only"> (pakollinen)</span>
         </>
-      ) : (
-        <span className="font-normal text-muted-foreground">(valinnainen)</span>
-      )}
+      ) : null}
     </>
   );
 }
@@ -134,7 +132,7 @@ export function QuestionField({
         </legend>
         {help}
         {bounds}
-        <div className="grid gap-2">
+        <div className="flex flex-wrap gap-2">
           {question.options.map((option) => {
             const checked =
               question.type === 'RADIO'
@@ -145,7 +143,7 @@ export function QuestionField({
               <label
                 key={option.label}
                 className={cn(
-                  'flex min-h-11 cursor-pointer items-start gap-2.5 rounded-md border bg-card px-3 py-2.5 transition-colors',
+                  'inline-flex min-h-10 max-w-full cursor-pointer items-start gap-2.5 rounded-md border bg-card px-3 py-2 transition-colors',
                   checked
                     ? 'border-primary bg-cta/30 ring-1 ring-primary'
                     : 'border-input hover:border-primary',
@@ -218,7 +216,7 @@ export function QuestionField({
                 aria-pressed={active}
                 disabled={disabled}
                 className={cn(
-                  'inline-flex min-h-11 cursor-pointer items-center rounded-full border px-3.5 text-sm font-semibold transition-colors',
+                  'inline-flex min-h-8 cursor-pointer items-center rounded-full border px-3 text-[13px] font-medium transition-colors',
                   active
                     ? 'border-primary bg-primary text-primary-foreground'
                     : 'border-input bg-card text-foreground hover:border-primary',
@@ -242,6 +240,7 @@ export function QuestionField({
           id={inputId}
           value={dietary.text}
           disabled={disabled}
+          className="sm:max-w-md"
           placeholder="Lisätiedot, esim. pähkinäallergia"
           aria-label="Ruokavalion lisätiedot"
           aria-invalid={error ? true : undefined}
@@ -266,6 +265,7 @@ export function QuestionField({
       <Input
         id={inputId}
         type={question.type === 'NUMBER' ? 'number' : 'text'}
+        className={question.type === 'NUMBER' ? 'max-w-32' : 'sm:max-w-md'}
         inputMode={question.type === 'NUMBER' ? 'decimal' : undefined}
         value={textValue}
         disabled={disabled}
