@@ -5,8 +5,9 @@ See `CLAUDE.md` for the full conventions. The short version:
 - **UI in Finnish, code in English.**
 - **URL slugs are in English** (e.g. `/admin/orders`), even though UI copy is
   Finnish.
-- Run `pnpm type-check`, `pnpm lint` and `pnpm test` before finishing; build
-  with `pnpm build` when touching pages/routes.
+- Run `pnpm type-check`, `pnpm lint`, `pnpm test` and `pnpm build` before
+  finishing. The site is live and can handle real money: never commit an
+  unverified or untested change.
 - Money is integer cents; format with `lib/money.ts`.
 - Cart state lives in `lib/cart.ts` (ids + quantities only); DB is always the
   source of truth for prices/stock.
@@ -85,9 +86,19 @@ against production from an agent.
 
 ## Delivery
 
-- After making changes, commit them and push to the remote `main` branch once
-  validation passes. Never force-push; if the push cannot be completed safely,
-  report the blocker instead.
+The site is live and can handle real money. Every commit must be verified and
+tested before it reaches `main`.
+
+- Run the full gate locally before committing: `pnpm type-check`, `pnpm lint`,
+  `pnpm test`, and `pnpm build`. All four must pass.
+- `main` is protected by the `protect-main` ruleset: no direct pushes, no
+  force-pushes, no branch deletion, linear history, and the `ci` status check
+  must pass. Changes go through a pull request.
+- Workflow: create a branch, commit, push the branch, and open a pull request.
+  CI (`.github/workflows/ci.yml`) runs the same four checks against a Postgres
+  service; merge only once it is green.
+- Never force-push. If a push or merge cannot be completed safely, report the
+  blocker instead.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
