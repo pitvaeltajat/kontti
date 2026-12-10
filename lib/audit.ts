@@ -176,7 +176,7 @@ const ENUM_LABELS: Record<string, string> = {
   INVOICE: 'Lasku',
   IMMEDIATE: 'Heti',
   BATCH: 'Erälähetyksenä',
-  SCOUT: 'Partiolainen',
+  SCOUT: 'Partiotoiminta',
   OTHER: 'Muu',
   PITVA: 'PitVan käyttöön',
 };

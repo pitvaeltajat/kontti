@@ -143,7 +143,7 @@ export function KammiSettingsForm({
         <div className="space-y-3">
           <h3 className="text-sm font-semibold">Viikonloppu (pe–su, kiinteä hinta)</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <PriceField id="weekendScout" label="Partiolainen" cents={settings.weekendScoutCents} />
+            <PriceField id="weekendScout" label="Partiotoiminta" cents={settings.weekendScoutCents} />
             <PriceField id="weekendOther" label="Muu varaaja" cents={settings.weekendOtherCents} />
           </div>
         </div>
@@ -151,7 +151,7 @@ export function KammiSettingsForm({
         <div className="space-y-3 border-t pt-4">
           <h3 className="text-sm font-semibold">Arkivuorokausi (€/yö)</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <PriceField id="weekdayScout" label="Partiolainen" cents={settings.weekdayScoutCents} />
+            <PriceField id="weekdayScout" label="Partiotoiminta" cents={settings.weekdayScoutCents} />
             <PriceField id="weekdayOther" label="Muu varaaja" cents={settings.weekdayOtherCents} />
           </div>
         </div>
