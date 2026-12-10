@@ -312,6 +312,9 @@ function MaksuPaymentForm() {
   const checkoutState = useCheckoutElements();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Payment Element reports `complete` once a method is chosen and its details
+  // filled; until then "Maksa" stays disabled.
+  const [complete, setComplete] = useState(false);
 
   async function submitPayment(event?: StripeExpressCheckoutElementConfirmEvent) {
     if (checkoutState.type !== 'success') {
@@ -367,7 +370,7 @@ function MaksuPaymentForm() {
         }}
         onConfirm={submitPayment}
       />
-      <PaymentElement />
+      <PaymentElement onChange={(event) => setComplete(event.complete)} />
       {error && (
         <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
       )}
@@ -375,7 +378,7 @@ function MaksuPaymentForm() {
         variant="cta"
         size="lg"
         className="w-full"
-        disabled={loading || checkoutState.type !== 'success'}
+        disabled={loading || checkoutState.type !== 'success' || !complete}
         onClick={() => void submitPayment()}
       >
         {loading ? <LoadingPill className="bg-current/25" /> : 'Maksa'}

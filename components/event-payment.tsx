@@ -434,6 +434,9 @@ function EventPaymentForm() {
   const checkoutState = useCheckoutElements();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Payment Element reports `complete` once a method is chosen and its details
+  // filled; until then "Maksa" stays disabled.
+  const [complete, setComplete] = useState(false);
 
   async function submit(expressCheckoutConfirmEvent?: StripeExpressCheckoutElementConfirmEvent) {
     if (checkoutState.type !== 'success') {
@@ -483,14 +486,14 @@ function EventPaymentForm() {
         }}
         onConfirm={(event) => void submit(event)}
       />
-      <PaymentElement />
+      <PaymentElement onChange={(event) => setComplete(event.complete)} />
       {error && <p className="text-sm text-destructive">{error}</p>}
       <Button
         type="button"
         variant="cta"
         className="w-full"
         onClick={() => void submit()}
-        disabled={loading || checkoutState.type !== 'success'}
+        disabled={loading || checkoutState.type !== 'success' || !complete}
       >
         {loading ? <LoadingPill className="bg-current/25" /> : 'Maksa'}
       </Button>
