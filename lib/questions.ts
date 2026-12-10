@@ -107,6 +107,20 @@ export const DIETARY_REQUIREMENTS_QUESTION: ItemQuestionLike = {
   defaultKey: 'dietary',
 };
 
+/**
+ * Every product (not an event) asks for a name, required and first - injected
+ * server-side like the legacy participant name, so it can't be removed and
+ * needs no backfill. Answered per unit, like the product's other questions.
+ */
+export const PRODUCT_NAME_QUESTION: ItemQuestionLike = {
+  id: 'tilaajan-nimi',
+  prompt: 'Nimi',
+  type: 'TEXT',
+  required: true,
+  options: [],
+  helpText: 'Kenelle tuote on? Nimellä tunnistetaan tilaus noudettaessa.',
+};
+
 /** Chips shown beside a DIETARY question's free-text field. */
 export const DIETARY_CHIP_OPTIONS = [
   'Ei erityisruokavaliota',
@@ -120,8 +134,9 @@ export const DIETARY_CHIP_OPTIONS = [
 
 /**
  * Prepends the mandatory participant-name and dietary questions for a legacy
- * event whose questions were never seeded. An event whose questions have been
- * initialized (seeded or deliberately emptied by an admin) is returned as-is.
+ * event whose questions were never seeded, and the mandatory name question for
+ * every product. An event whose questions have been initialized (seeded or
+ * deliberately emptied by an admin) is returned as-is.
  */
 export function resolveEventQuestions(
   isEvent: boolean,
@@ -131,6 +146,7 @@ export function resolveEventQuestions(
   if (isEvent && !questionsInitialized) {
     return [PARTICIPANT_NAME_QUESTION, DIETARY_REQUIREMENTS_QUESTION, ...rows];
   }
+  if (!isEvent) return [PRODUCT_NAME_QUESTION, ...rows];
   return rows;
 }
 

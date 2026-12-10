@@ -11,6 +11,7 @@ import {
   parseQuestionDrafts,
   questionCanAddPrice,
   questionsCanAddPrice,
+  PRODUCT_NAME_QUESTION,
   resolveEventQuestions,
   splitParticipantAnswers,
   validateAndBuildAnswers,
@@ -708,8 +709,12 @@ describe('resolveEventQuestions', () => {
     expect(resolveEventQuestions(true, true, [nameQuestion])).toEqual([nameQuestion]);
   });
 
-  it('leaves non-events untouched', () => {
-    expect(resolveEventQuestions(false, false, [nameQuestion])).toEqual([nameQuestion]);
+  it('prepends the required name question for products', () => {
+    expect(resolveEventQuestions(false, false, [nameQuestion])).toEqual([
+      PRODUCT_NAME_QUESTION,
+      nameQuestion,
+    ]);
+    expect(PRODUCT_NAME_QUESTION.required).toBe(true);
   });
 });
 
