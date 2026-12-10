@@ -1,10 +1,13 @@
 import type { Metadata } from 'next';
+import { CalendarDays } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
 import { toISODate } from '@/lib/kammi';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { cancelKammiBookingAction } from '@/lib/actions/kammi';
 import { Badge } from '@/components/ui/badge';
+import { EmptyState } from '@/components/ui/empty-state';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { FormButton } from '@/components/admin/form-button';
 
 export const metadata: Metadata = { title: 'Kammi' };
@@ -21,80 +24,77 @@ export default async function AdminKammiPage() {
   });
 
   return (
-    <div className="space-y-10">
-      <div>
-        <h1 className="mb-2 text-2xl font-bold">Kammin varauskalenteri ({bookings.length})</h1>
-        <p className="mb-4 text-sm text-muted-foreground">
-          Kaikki varaukset aikajärjestyksessä. Perutut varaukset näkyvät historiassa.
-        </p>
-        {bookings.length === 0 ? (
-          <p className="rounded-lg border border-dashed bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-            Ei varauksia vielä.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {bookings.map((b) => (
-              <div
-                key={b.id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-card p-4 shadow-sm"
-              >
-                <div className="min-w-0 text-sm">
-                  <p className="font-semibold">
-                    {fi(b.startDate)} – {fi(b.endDate)}
-                    <span className="ml-2 font-normal text-muted-foreground">
-                      {b.nights} yötä · {b.tier === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}
-                    </span>
-                  </p>
-                  <p className="mt-0.5 text-muted-foreground">
-                    {b.name ?? 'Ei nimeä'}
-                    {b.organization ? ` · ${b.organization}` : ''}
-                    {b.email ? ` · ${b.email}` : ''}
-                    {b.phone ? ` · ${b.phone}` : ''}
-                  </p>
-                  {b.eventInfo && <p className="mt-1 text-muted-foreground">{b.eventInfo}</p>}
-                  {b.hostQuestions && (
-                    <p className="mt-1 text-muted-foreground">
-                      <span className="font-medium text-foreground">Viesti kämppäisännälle:</span>{' '}
-                      {b.hostQuestions}
-                    </p>
-                  )}
-                  {b.billingEmail && (
-                    <p className="mt-1 text-xs text-muted-foreground">Laskutus: {b.billingEmail}</p>
-                  )}
-                </div>
-                <div className="flex items-center gap-3">
-                  {b.status === 'CONFIRMED' ? (
-                    <Badge variant="success">Vahvistettu</Badge>
-                  ) : b.status === 'CANCELLED' ? (
-                    <Badge variant="outline">Peruttu</Badge>
-                  ) : (
-                    <Badge variant="warning">Maksu odottaa</Badge>
-                  )}
-                  <span className="font-bold">{formatCents(b.totalCents)}</span>
-                  {b.status !== 'CANCELLED' && (
-                    <form action={cancelKammiBookingAction}>
-                      <input type="hidden" name="id" value={b.id} />
-                      <FormButton
-                        size="sm"
-                        variant="ghost"
-                        confirm={{
-                          title: 'Peru varaus',
-                          description: `Perutaanko varaus ${fi(b.startDate)}–${fi(b.endDate)}? Päivät vapautuvat.`,
-                          confirmLabel: 'Peru varaus',
-                          cancelLabel: 'Älä peru',
-                          tone: 'destructive',
-                        }}
-                      >
-                        Peru
-                      </FormButton>
-                    </form>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h1 className="text-2xl font-bold">Kammin varauskalenteri</h1>
+        <Badge variant="secondary">{bookings.length} varausta</Badge>
       </div>
+      <p className="mb-4 text-sm text-muted-foreground">
+        Kaikki varaukset aikajärjestyksessä. Perutut varaukset näkyvät historiassa.
+      </p>
+      {bookings.length === 0 ? (
+        <EmptyState
+          icon={<CalendarDays className="size-6" />}
+          title="Ei varauksia vielä"
+          description="Kun varauksia tulee, ne näkyvät tässä aikajärjestyksessä."
+        />
+      ) : (
+        <div className="space-y-3">
+          {bookings.map((b) => (
+            <div
+              key={b.id}
+              className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-card p-4 shadow-sm"
+            >
+              <div className="min-w-0 text-sm">
+                <p className="font-semibold">
+                  {fi(b.startDate)} – {fi(b.endDate)}
+                  <span className="ml-2 font-normal text-muted-foreground">
+                    {b.nights} yötä · {b.tier === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}
+                  </span>
+                </p>
+                <p className="mt-0.5 text-muted-foreground">
+                  {b.name ?? 'Ei nimeä'}
+                  {b.organization ? ` · ${b.organization}` : ''}
+                  {b.email ? ` · ${b.email}` : ''}
+                  {b.phone ? ` · ${b.phone}` : ''}
+                </p>
+                {b.eventInfo && <p className="mt-1 text-muted-foreground">{b.eventInfo}</p>}
+                {b.hostQuestions && (
+                  <p className="mt-1 text-muted-foreground">
+                    <span className="font-medium text-foreground">Viesti kämppäisännälle:</span>{' '}
+                    {b.hostQuestions}
+                  </p>
+                )}
+                {b.billingEmail && (
+                  <p className="mt-1 text-xs text-muted-foreground">Laskutus: {b.billingEmail}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                <StatusBadge status={b.status} kind="kammi" />
+                <span className="font-bold">{formatCents(b.totalCents)}</span>
+                {b.status !== 'CANCELLED' && (
+                  <form action={cancelKammiBookingAction}>
+                    <input type="hidden" name="id" value={b.id} />
+                    <FormButton
+                      size="sm"
+                      variant="ghost"
+                      confirm={{
+                        title: 'Peru varaus',
+                        description: `Perutaanko varaus ${fi(b.startDate)}–${fi(b.endDate)}? Päivät vapautuvat.`,
+                        confirmLabel: 'Peru varaus',
+                        cancelLabel: 'Älä peru',
+                        tone: 'destructive',
+                      }}
+                    >
+                      Peru
+                    </FormButton>
+                  </form>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -12,9 +12,9 @@ import {
   type KammiTier,
 } from '@/lib/kammi';
 import { Button } from '@/components/ui/button';
-import { FormError } from '@/components/ui/field';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Field, FormError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { LoadingPill } from '@/components/ui/loading-pill';
 
@@ -55,7 +55,7 @@ function monthOf(iso: string): MonthRef {
 
 function addMonths({ year, month }: MonthRef, delta: number): MonthRef {
   const index = year * 12 + (month - 1) + delta;
-  return { year: Math.floor(index / 12), month: ((index % 12) + 12) % 12 + 1 };
+  return { year: Math.floor(index / 12), month: (((index % 12) + 12) % 12) + 1 };
 }
 
 function monthNumber({ year, month }: MonthRef): number {
@@ -111,6 +111,7 @@ export function KammiBooking({
   const [billingEmail, setBillingEmail] = useState('');
   const [paymentMode, setPaymentMode] = useState<'now' | 'request'>('now');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; email?: string }>({});
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const bookingRequestKey = useRef<string | null>(null);
@@ -199,10 +200,17 @@ export function KammiBooking({
 
   async function book() {
     setError(null);
+    setFieldErrors({});
     if (!start || !end) return setError('Valitse tulo- ja lähtöpäivä kalenterista.');
     if (nights < minNights) return setError(`Vähimmäisvaraus on ${minNights} yötä.`);
-    if (!name.trim()) return setError('Anna nimi.');
-    if (!email.includes('@')) return setError('Anna sähköposti.');
+    if (!name.trim()) {
+      setFieldErrors({ name: 'Anna nimi.' });
+      return;
+    }
+    if (!email.includes('@')) {
+      setFieldErrors({ email: 'Anna sähköposti.' });
+      return;
+    }
     setLoading(true);
     try {
       bookingRequestKey.current ??= crypto.randomUUID();
@@ -289,17 +297,6 @@ export function KammiBooking({
     setViewStart(nextStart);
   }
 
-  function dayCellStyle(iso: string): React.CSSProperties {
-    const inRange = !!(start && ((end && iso >= start && iso < end) || iso === start));
-    if (inRange) return { background: 'hsl(var(--cta))' };
-    const s = statuses[iso];
-    const busy = 'hsl(var(--destructive) / 0.28)';
-    if (s?.m && s?.n) return { background: busy };
-    if (s?.m) return { background: `linear-gradient(135deg, ${busy} 0 50%, transparent 50% 100%)` };
-    if (s?.n) return { background: `linear-gradient(135deg, transparent 0 50%, ${busy} 50% 100%)` };
-    return {};
-  }
-
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
       <div>
@@ -309,28 +306,15 @@ export function KammiBooking({
             <span className="inline-block size-3.5 rounded-sm border" /> Vapaa
           </span>
           <span className="flex items-center gap-1.5">
-            <span
-              className="inline-block size-3.5 rounded-sm"
-              style={{ background: 'hsl(var(--destructive) / 0.28)' }}
-            />
+            <span className="inline-block size-3.5 rounded-sm bg-destructive/30" />
             Varattu
           </span>
           <span className="flex items-center gap-1.5">
-            <span
-              className="inline-block size-3.5 rounded-sm border"
-              style={{
-                background:
-                  'linear-gradient(135deg, hsl(var(--destructive) / 0.28) 0 50%, transparent 50% 100%)',
-              }}
-            />
+            <span className="inline-block size-3.5 rounded-sm border bg-[linear-gradient(135deg,hsl(var(--destructive)_/_0.3)_0_50%,transparent_50%_100%)]" />
             Vaihtopäivä (osittain vapaa)
           </span>
           <span className="flex items-center gap-1.5">
-            <span
-              className="inline-block size-3.5 rounded-sm"
-              style={{ background: 'hsl(var(--cta))' }}
-            />{' '}
-            Valittu
+            <span className="inline-block size-3.5 rounded-sm bg-cta" /> Valittu
           </span>
         </div>
 
@@ -341,13 +325,15 @@ export function KammiBooking({
             className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
           >
             <span>{selectionError}</span>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0 border-destructive/30 text-destructive hover:bg-destructive/10"
               onClick={resetSelection}
-              className="shrink-0 rounded-md border border-destructive/30 px-2.5 py-1.5 font-medium text-destructive transition-colors hover:bg-destructive/10"
             >
               Aloita valinta alusta
-            </button>
+            </Button>
           </div>
         )}
 
@@ -356,15 +342,16 @@ export function KammiBooking({
         </p>
 
         <div className="mb-3 flex items-center justify-between gap-3">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="icon"
             onClick={showPrev}
             disabled={prevDisabled}
             aria-label="Edelliset kuukaudet"
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-card text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
           >
             <ChevronLeft className="size-4" aria-hidden="true" />
-          </button>
+          </Button>
           <p className="text-center text-sm font-semibold capitalize" aria-live="polite">
             {MONTHS[viewStart.month - 1]} {viewStart.year}
             <span className="hidden sm:inline">
@@ -372,19 +359,20 @@ export function KammiBooking({
               · {MONTHS[secondMonth.month - 1]} {secondMonth.year}
             </span>
           </p>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="icon"
             onClick={showNext}
             disabled={loadingMore}
             aria-label="Seuraavat kuukaudet"
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-card text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
           >
             {loadingMore ? (
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             ) : (
               <ChevronRight className="size-4" aria-hidden="true" />
             )}
-          </button>
+          </Button>
         </div>
 
         {loadMoreError && (
@@ -419,20 +407,34 @@ export function KammiBooking({
                     const past = iso < today || iso >= windowEnd;
                     const selected = !!(start && iso === start) || !!(end && iso === end);
                     const currentDay = iso === today;
+                    const inRange = !!(
+                      start &&
+                      ((end && iso >= start && iso < end) || iso === start)
+                    );
+                    const s = statuses[iso];
+                    const busyClass = inRange
+                      ? 'bg-cta'
+                      : s?.m && s?.n
+                        ? 'bg-destructive/30'
+                        : s?.m
+                          ? 'bg-[linear-gradient(135deg,hsl(var(--destructive)_/_0.3)_0_50%,transparent_50%_100%)]'
+                          : s?.n
+                            ? 'bg-[linear-gradient(135deg,transparent_0_50%,hsl(var(--destructive)_/_0.3)_50%_100%)]'
+                            : '';
+                    const manage = canManageBookings && bookingIds[iso];
                     return (
                       <button
                         key={iso}
                         type="button"
                         disabled={past}
                         onClick={() => {
-                          if (canManageBookings && bookingIds[iso]) {
+                          if (manage) {
                             router.push(`/admin/kammi/${bookingIds[iso]}`);
                             return;
                           }
                           handleDay(iso);
                         }}
-                        style={dayCellStyle(iso)}
-                        className={`flex aspect-square flex-col items-center justify-center overflow-hidden rounded-md border text-sm leading-none transition-colors ${
+                        className={`flex aspect-square flex-col items-center justify-center overflow-hidden rounded-md border text-sm leading-none transition-colors ${busyClass} ${
                           past
                             ? 'cursor-not-allowed text-muted-foreground/40'
                             : 'hover:border-primary'
@@ -441,20 +443,23 @@ export function KammiBooking({
                             ? 'font-semibold ring-1 ring-primary/40 ring-inset'
                             : ''
                         }`}
-                        title={labels[iso] ? `${fiDate(iso)}: ${labels[iso]}` : undefined}
+                        title={
+                          manage
+                            ? 'Avaa varaus'
+                            : labels[iso]
+                              ? `${fiDate(iso)}: ${labels[iso]}`
+                              : undefined
+                        }
                         aria-current={currentDay ? 'date' : undefined}
-                        aria-label={`${fiDate(iso)}${labels[iso] ? ` – varattu: ${labels[iso]}` : statuses[iso]?.n ? ' (varattu)' : ''}`}
+                        aria-label={
+                          manage
+                            ? `Avaa varaus ${fiDate(iso)}`
+                            : `${fiDate(iso)}${labels[iso] ? ` – varattu: ${labels[iso]}` : statuses[iso]?.n ? ' (varattu)' : ''}`
+                        }
                       >
                         <span>{day}</span>
                         {labels[iso] && (
-                          <span
-                            className={`mt-0.5 w-full truncate px-0.5 text-[8px] font-medium leading-none opacity-80 ${canManageBookings && bookingIds[iso] ? 'cursor-pointer underline' : ''}`}
-                            onClick={(event) => {
-                              if (!canManageBookings || !bookingIds[iso]) return;
-                              event.stopPropagation();
-                              router.push(`/admin/kammi/${bookingIds[iso]}`);
-                            }}
-                          >
+                          <span className="mt-0.5 w-full truncate px-0.5 text-[10px] font-medium leading-none opacity-80">
                             {labels[iso]}
                           </span>
                         )}
@@ -487,25 +492,22 @@ export function KammiBooking({
                   yötä)
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={resetSelection}
-                className="shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-accent"
-              >
+              <Button type="button" variant="outline" size="sm" onClick={resetSelection}>
                 Tyhjennä valinta
-              </button>
+              </Button>
             </div>
           ) : start ? (
             <div className="space-y-2">
               <p className="text-muted-foreground">Valitse seuraavaksi lähtöpäivä.</p>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                className="w-full justify-start"
                 onClick={() => selectSingleNight(start)}
                 disabled={minNights > 1}
-                className="w-full rounded-md border px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Varaa tämä päivä (1 yö)
-              </button>
+              </Button>
               {minNights > 1 && (
                 <p className="text-xs text-muted-foreground">
                   Yhden yön varausta ei voi tehdä: vähimmäisvaraus on {minNights} yötä.
@@ -517,36 +519,31 @@ export function KammiBooking({
           )}
         </div>
 
-        <div className="space-y-1.5">
-          <Label>Hinnoittelu</Label>
-          <div className="flex gap-2" role="radiogroup" aria-label="Hinnoittelu">
-            {(['SCOUT', 'OTHER'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={tier === t}
-                onClick={() => {
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Hinnoittelu</legend>
+          {(['SCOUT', 'OTHER'] as const).map((t) => (
+            <label key={t} className="flex cursor-pointer items-start gap-2 text-sm">
+              <input
+                type="radio"
+                name="tier"
+                value={t}
+                className="mt-0.5 size-4 accent-primary"
+                checked={tier === t}
+                onChange={() => {
                   setTier(t);
                   if (t === 'SCOUT' && pitvaMember) setOrganization('PitVa');
                 }}
-                className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
-                  tier === t
-                    ? 'border-primary bg-primary text-primary-foreground'
-                    : 'hover:bg-accent'
-                }`}
-              >
-                {t === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}
-              </button>
-            ))}
-          </div>
-        </div>
+              />
+              <span className="font-medium">{t === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}</span>
+            </label>
+          ))}
+        </fieldset>
 
         {price && (
           <div className="space-y-1 border-t pt-3 text-sm">
             {!isFree && price.weekendNights > 0 && (
               <div className="flex items-center justify-between text-muted-foreground">
-                <span>Viikonloppupaketti (pe–su)</span>
+                <span>Viikonloppu (pe–su)</span>
                 <span>{formatCents(weekendFlat)}</span>
               </div>
             )}
@@ -561,7 +558,7 @@ export function KammiBooking({
             <div className="flex items-center justify-between font-bold">
               <span>Hinta yhteensä</span>
               {isFree ? (
-                <span className="text-lg font-bold text-success">Maksuton (PitVa-jäsen)</span>
+                <span className="text-lg font-bold text-success">Maksuton (pitvalainen)</span>
               ) : (
                 <span className="text-lg font-bold">{formatCents(price.totalCents)}</span>
               )}
@@ -570,22 +567,25 @@ export function KammiBooking({
         )}
         {pitvaMember && (
           <p className="text-xs text-muted-foreground">
-            PitVa-jäsenen partiolaisvaraus on maksuton. Muille partiolaisille alennettu hinta.
+            Käyttö PitVan toimintaan maksutonta. Muille partiolaisille alennettu hinta.
           </p>
         )}
 
         <div className="space-y-3 border-t pt-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="k-name">Nimi</Label>
+          <Field label="Nimi" htmlFor="k-name" required error={fieldErrors.name}>
             <Input
               id="k-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Etunimi Sukunimi"
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="k-email">Sähköposti (ohjeet ja ovikoodi tähän)</Label>
+          </Field>
+          <Field
+            label="Sähköposti (ohjeet ja ovikoodi tähän)"
+            htmlFor="k-email"
+            required
+            error={fieldErrors.email}
+          >
             <Input
               id="k-email"
               type="email"
@@ -593,18 +593,24 @@ export function KammiBooking({
               onChange={(e) => setEmail(e.target.value)}
               placeholder="etunimi@example.com"
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="k-phone">Puhelinnumero</Label>
+          </Field>
+          <Field label="Puhelinnumero" htmlFor="k-phone">
             <Input
               id="k-phone"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="040 1234567"
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="k-org">Edustamasi taho</Label>
+          </Field>
+          <Field
+            label="Edustamasi taho"
+            htmlFor="k-org"
+            hint={
+              forcedOrganization
+                ? 'Partiohinnalla kirjautuneen pitvalaisen edustama taho on PitVa.'
+                : undefined
+            }
+          >
             <Input
               id="k-org"
               value={forcedOrganization ? 'PitVa' : organization}
@@ -612,14 +618,8 @@ export function KammiBooking({
               readOnly={forcedOrganization}
               placeholder="esim. lippukunta tai yksityinen"
             />
-            {forcedOrganization && (
-              <p className="text-xs text-muted-foreground">
-                Partiohinnalla kirjautuneen PitVa-jäsenen edustama taho on PitVa.
-              </p>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="k-info">Tapahtuman tiedot</Label>
+          </Field>
+          <Field label="Tapahtuman tiedot" htmlFor="k-info">
             <Textarea
               id="k-info"
               rows={3}
@@ -627,18 +627,16 @@ export function KammiBooking({
               onChange={(e) => setEventInfo(e.target.value)}
               placeholder="Millainen tapahtuma, osallistujamäärä…"
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="k-q">Kysymykset kämppäisännälle (valinnainen)</Label>
+          </Field>
+          <Field label="Kysymykset kämppäisännälle (valinnainen)" htmlFor="k-q">
             <Textarea
               id="k-q"
               rows={2}
               value={hostQuestions}
               onChange={(e) => setHostQuestions(e.target.value)}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="k-bill">Laskutussähköposti (valinnainen)</Label>
+          </Field>
+          <Field label="Laskutussähköposti (valinnainen)" htmlFor="k-bill">
             <Input
               id="k-bill"
               type="email"
@@ -646,13 +644,14 @@ export function KammiBooking({
               onChange={(e) => setBillingEmail(e.target.value)}
               placeholder="jos eri kuin yllä"
             />
-          </div>
+          </Field>
           {!isFree && (
             <fieldset className="space-y-2 border-t pt-3">
               <legend className="text-sm font-medium">Maksu</legend>
               <label className="flex cursor-pointer items-start gap-2 text-sm">
                 <input
                   type="radio"
+                  name="payment-mode"
                   className="mt-0.5 size-4"
                   checked={paymentMode === 'now'}
                   onChange={() => setPaymentMode('now')}
@@ -665,6 +664,7 @@ export function KammiBooking({
               <label className="flex cursor-pointer items-start gap-2 text-sm">
                 <input
                   type="radio"
+                  name="payment-mode"
                   className="mt-0.5 size-4"
                   checked={paymentMode === 'request'}
                   onChange={() => setPaymentMode('request')}
@@ -709,32 +709,16 @@ export function KammiBooking({
       </div>
 
       {/* Mobile: confirm the picked dates, then scroll to the form. */}
-      {confirmOpen && start && end && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center"
-          onClick={() => setConfirmOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Vahvista päivämäärät"
-        >
-          <div
-            className="w-full max-w-sm rounded-xl border bg-card p-5 shadow-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-base font-bold">Vahvista päivämäärät</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Tulo {fiDate(start)} – lähtö {fiDate(end)} ({nights} yötä). Täytä vielä varauslomake.
-            </p>
-            <div className="mt-4 flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={() => setConfirmOpen(false)}>
-                Muuta
-              </Button>
-              <Button variant="cta" className="flex-1" onClick={confirmDates}>
-                Jatka lomakkeeseen
-              </Button>
-            </div>
-          </div>
-        </div>
+      {start && end && (
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title="Vahvista päivämäärät"
+          description={`Tulo ${fiDate(start)} – lähtö ${fiDate(end)} (${nights} yötä). Täytä vielä varauslomake.`}
+          confirmLabel="Jatka lomakkeeseen"
+          cancelLabel="Muuta"
+          onConfirm={confirmDates}
+        />
       )}
     </div>
   );

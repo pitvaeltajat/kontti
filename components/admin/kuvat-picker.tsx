@@ -24,10 +24,12 @@ export function KuvatPicker({
   onSelect,
   folderPath,
   buttonLabel = 'Valitse Kuvat.fi:stä',
+  id,
 }: {
   onSelect: (url: string) => void;
   folderPath?: string;
   buttonLabel?: string;
+  id?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -123,7 +125,7 @@ export function KuvatPicker({
 
   return (
     <>
-      <Button type="button" size="sm" variant="outline" onClick={() => void loadFolders()}>
+      <Button type="button" size="sm" variant="outline" id={id} onClick={() => void loadFolders()}>
         <Images /> {buttonLabel}
       </Button>
       {open && (

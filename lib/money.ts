@@ -11,6 +11,14 @@ export function formatCents(cents: number): string {
 }
 
 /**
+ * Format cents as a plain Finnish decimal string for admin price inputs, e.g.
+ * "40,00". No currency symbol, so the input's `pattern` accepts the value.
+ */
+export function formatCentsInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', ',');
+}
+
+/**
  * Normalize an admin-entered euro amount to a plain decimal string. Accepts a
  * Finnish or English decimal separator ("," or ".") and tolerates a thousands
  * separator: "1.234,56", "1,234.56", "1 234,56" and "1234,56" all normalize to

@@ -6,6 +6,7 @@ import { auth } from '@/lib/auth';
 import { getUserRole, isSuperAdmin, isEventAdmin } from '@/lib/admin';
 import { getKammiSettings, getBusyRanges, bookingWindow } from '@/lib/kammiBookings';
 import { KammiBooking } from '@/components/kammi-booking';
+import { Card } from '@/components/ui/card';
 
 export const metadata: Metadata = {
   title: 'Kammin varaus',
@@ -64,12 +65,12 @@ export default async function KammiPage() {
         <div
           className="relative mb-8 flex min-h-64 items-end overflow-hidden rounded-lg border bg-muted bg-cover bg-center shadow-sm sm:min-h-80"
           style={{
-            backgroundImage: `linear-gradient(90deg, rgb(0 0 0 / 0.68), rgb(0 0 0 / 0.16)), url("${settings.heroImageUrl}")`,
+            backgroundImage: `linear-gradient(90deg, hsl(var(--foreground) / 0.72), hsl(var(--foreground) / 0.18)), url("${settings.heroImageUrl}")`,
           }}
         >
-          <div className="relative max-w-xl p-6 text-white sm:p-8">
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-white/80">
-              Pitkäjärven vaeltajat
+          <div className="relative max-w-xl p-6 text-header-foreground sm:p-8">
+            <p className="text-sm font-semibold uppercase tracking-[0.14em] text-header-foreground/80">
+              Pitkäjärven Vaeltajat
             </p>
             <h1 className="mt-2 text-3xl font-bold sm:text-4xl">Kammin varaus</h1>
           </div>
@@ -83,7 +84,7 @@ export default async function KammiPage() {
 
       {/* Price list */}
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        <div className="rounded-lg border bg-card p-4 text-sm shadow-sm">
+        <Card className="p-5 text-sm">
           <p className="font-semibold">Viikonloppu (pe–su)</p>
           <p className="mt-1 text-muted-foreground">
             Partiolainen (alennettu hinta) {formatCents(settings.weekendScoutCents)} · Muu varaaja{' '}
@@ -93,8 +94,8 @@ export default async function KammiPage() {
             Viikonloppuhinta on sama, vaikka varaisit vain pe–la tai la–su. Toisen yön voi varata
             toinen seurue.
           </p>
-        </div>
-        <div className="rounded-lg border bg-card p-4 text-sm shadow-sm">
+        </Card>
+        <Card className="p-5 text-sm">
           <p className="font-semibold">Arkivuorokausi</p>
           <p className="mt-1 text-muted-foreground">
             Partiolainen (alennettu hinta) {formatCents(settings.weekdayScoutCents)}/yö · Muu
@@ -103,7 +104,7 @@ export default async function KammiPage() {
           <p className="mt-1 text-xs text-muted-foreground">
             Pidemmät varaukset sovitaan erikseen kämppäisännän kanssa.
           </p>
-        </div>
+        </Card>
       </div>
 
       <div className="mt-8">
@@ -126,7 +127,7 @@ export default async function KammiPage() {
         />
       </div>
 
-      <div className="mt-10 rounded-lg border bg-card p-5 text-sm shadow-sm">
+      <Card className="mt-10 p-5 text-sm">
         <p className="font-medium">Ehdot ja yhteystiedot</p>
         <p className="mt-2 text-muted-foreground">
           Varaaja huolehtii loppusiivouksesta. Jos siivous jää tekemättä, siitä veloitetaan
@@ -137,7 +138,7 @@ export default async function KammiPage() {
             href={settings.bookingTermsUrl}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 inline-block font-medium text-primary underline underline-offset-4 hover:no-underline"
+            className="mt-3 inline-block font-medium text-primary underline underline-offset-2 hover:underline"
           >
             Tutustu varausehtoihin (PDF)
           </a>
@@ -150,7 +151,7 @@ export default async function KammiPage() {
             <Mail className="size-4" /> paavali.keppo@pitkajarvenvaeltajat.fi
           </span>
         </div>
-      </div>
+      </Card>
     </div>
   );
 }

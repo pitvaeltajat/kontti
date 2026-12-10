@@ -10,7 +10,8 @@ export type StatusKind =
   | 'user'
   | 'payout'
   | 'registrant'
-  | 'actor';
+  | 'actor'
+  | 'kammi';
 
 type BadgeVariant = NonNullable<BadgeProps['variant']>;
 
@@ -70,6 +71,11 @@ export const STATUS_REGISTRY: Record<StatusKind, Record<string, StatusMeta>> = {
     SYSTEM: { label: 'Järjestelmä', variant: 'outline' },
     STRIPE: { label: 'Stripe', variant: 'outline' },
     CUSTOMER: { label: 'Asiakas', variant: 'secondary' },
+  },
+  kammi: {
+    PENDING: { label: 'Maksu odottaa', variant: 'warning' },
+    CONFIRMED: { label: 'Vahvistettu', variant: 'success' },
+    CANCELLED: { label: 'Peruutettu', variant: 'secondary' },
   },
 };
 

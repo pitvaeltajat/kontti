@@ -5,8 +5,8 @@ import { formatCents } from '@/lib/money';
 import { toISODate } from '@/lib/kammi';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { cancelKammiBookingAction } from '@/lib/actions/kammi';
-import { Badge } from '@/components/ui/badge';
 import { ButtonLink } from '@/components/ui/button-link';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { FormButton } from '@/components/admin/form-button';
 
 export const metadata: Metadata = { title: 'Kammin varaus' };
@@ -43,13 +43,7 @@ export default async function AdminKammiBookingPage({
       <div className="rounded-lg border bg-card p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
           <div className="flex items-center gap-2">
-            {booking.status === 'CONFIRMED' ? (
-              <Badge variant="success">Vahvistettu</Badge>
-            ) : booking.status === 'CANCELLED' ? (
-              <Badge variant="outline">Peruttu</Badge>
-            ) : (
-              <Badge variant="warning">Maksu odottaa</Badge>
-            )}
+            <StatusBadge status={booking.status} kind="kammi" />
             <span className="text-sm text-muted-foreground">
               {booking.nights} yötä · {booking.tier === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}
             </span>

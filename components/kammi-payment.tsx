@@ -2,12 +2,14 @@
 
 import { useState, useSyncExternalStore } from 'react';
 import { Copy, Share2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { FormError } from '@/components/ui/field';
 import { HoldCountdown } from '@/components/hold-countdown';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LoadingPill } from '@/components/ui/loading-pill';
+import { useToast } from '@/components/ui/toast';
 
 export function KammiPayment({
   token,
@@ -28,8 +30,8 @@ export function KammiPayment({
 }) {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { success } = useToast();
   const url = useSyncExternalStore(
     () => () => {},
     () => window.location.href,
@@ -40,7 +42,7 @@ export function KammiPayment({
     if (navigator.share) await navigator.share({ title: 'Kammin maksu', text: message, url });
     else {
       await navigator.clipboard.writeText(message);
-      setCopied(true);
+      success('Linkki kopioitu', { description: 'Voit lähettää sen maksajalle.' });
     }
   }
   async function pay() {
@@ -91,25 +93,25 @@ export function KammiPayment({
             </p>
           )}
           <div className="grid gap-2 sm:grid-cols-2">
-            <Button variant="cta" onClick={share}>
+            <Button variant="outline" className="sm:col-span-2" onClick={share}>
               <Share2 className="size-4" /> Jaa maksuohje
             </Button>
             <Button
               variant="outline"
               onClick={async () => {
                 await navigator.clipboard.writeText(url);
-                setCopied(true);
+                success('Linkki kopioitu', { description: 'Voit lähettää sen maksajalle.' });
               }}
             >
-              <Copy className="size-4" /> {copied ? 'Linkki kopioitu' : 'Kopioi linkki'}
+              <Copy className="size-4" /> Kopioi linkki
             </Button>
+            <a
+              className={buttonVariants({ variant: 'outline' })}
+              href={`mailto:?subject=${encodeURIComponent('Kammin maksu')}&body=${encodeURIComponent(message)}`}
+            >
+              Lähetä sähköpostilla
+            </a>
           </div>
-          <a
-            className="block text-center text-sm text-primary underline"
-            href={`mailto:?subject=${encodeURIComponent('Kammin maksu')}&body=${encodeURIComponent(message)}`}
-          >
-            Lähetä sähköpostilla
-          </a>
           <div className="space-y-3 border-t pt-4">
             <div className="space-y-1.5">
               <Label htmlFor="kammi-payer-email">Maksajan sähköposti (valinnainen)</Label>
@@ -125,11 +127,7 @@ export function KammiPayment({
               {loading ? <LoadingPill className="bg-current/25" /> : 'Maksa nyt'}
             </Button>
           </div>
-          {error && (
-            <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          <FormError className="rounded-md bg-destructive/10 px-3 py-2 text-sm">{error}</FormError>
         </CardContent>
       </Card>
     </div>

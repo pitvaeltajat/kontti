@@ -17,7 +17,7 @@ export default async function KammiPaymentPage({ params }: { params: Promise<{ t
   if (booking.status === 'CONFIRMED') {
     return (
       <div className="container flex justify-center py-12">
-        <Card className="w-full max-w-md">
+        <Card className="w-full max-w-xl">
           <CardHeader className="items-center text-center">
             <CheckCircle2 className="size-12 text-success" />
             <CardTitle>Varaus on jo maksettu</CardTitle>
@@ -38,7 +38,7 @@ export default async function KammiPaymentPage({ params }: { params: Promise<{ t
   if (booking.status === 'CANCELLED') {
     return (
       <div className="container flex justify-center py-12">
-        <Card className="w-full max-w-md">
+        <Card className="w-full max-w-xl">
           <CardHeader className="items-center text-center">
             <XCircle className="size-12 text-destructive" />
             <CardTitle>Varaus on peruttu</CardTitle>
