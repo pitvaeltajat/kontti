@@ -2,9 +2,10 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { LogOut, ShieldAlert } from 'lucide-react';
 import { auth, signOut } from '@/lib/auth';
-import { getUserRole, isSuperAdmin, isDevLoginEnabled } from '@/lib/admin';
+import { getUserRole, isEventAdmin, isDevLoginEnabled } from '@/lib/admin';
 import { LoginForm } from '@/components/login-form';
 import { Button } from '@/components/ui/button';
+import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 export const metadata: Metadata = { title: 'Kirjaudu sisään' };
@@ -30,17 +31,19 @@ export default async function LoginPage({
 }) {
   const { callbackUrl } = await searchParams;
   const safeCallback =
-    typeof callbackUrl === 'string' && callbackUrl.startsWith('/') ? callbackUrl : '/';
+    typeof callbackUrl === 'string' && callbackUrl.startsWith('/') && !callbackUrl.startsWith('//')
+      ? callbackUrl
+      : '/admin';
 
   const session = await auth();
   const email = session?.user?.email ?? null;
-  // Only superadmins reach the app while the shop is "kesken".
-  if (email && isSuperAdmin(await getUserRole(email))) {
+  // Login is for event admins and superadmins; buyers never need it.
+  if (email && isEventAdmin(await getUserRole(email))) {
     redirect(safeCallback);
   }
 
-  // Signed in but not a superadmin, including a shared .pitva.fi cookie from
-  // another pitva app. The shop isn't open to them yet.
+  // Signed in without admin access, including a shared .pitva.fi cookie from
+  // another pitva app.
   if (email) {
     return (
       <div className="container flex flex-col items-center py-12">
@@ -48,20 +51,23 @@ export default async function LoginPage({
         <Card className="w-full max-w-md">
           <CardHeader className="items-center text-center">
             <ShieldAlert className="size-10 text-warning" />
-            <CardTitle>Kontti on vielä työn alla</CardTitle>
+            <CardTitle>Ei pääsyoikeutta hallintaan</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-center text-sm text-muted-foreground">
             <p>
-              Tilillä {email} ei ole vielä pääsyä Konttiin. Palvelu on toistaiseksi vain
-              pääylläpitäjien käytössä. Pyydä lippukunnan ATK-vastaavaa lisäämään käyttöoikeus.
+              Tilillä {email} ei ole ylläpito-oikeuksia. Kauppaa voi käyttää ilman
+              kirjautumista. Pyydä tarvittaessa lippukunnan ATK-vastaavaa lisäämään oikeudet.
             </p>
             <form
               action={async () => {
                 'use server';
                 await signOut({ redirectTo: '/login' });
               }}
-              className="flex justify-center"
+              className="flex justify-center gap-2"
             >
+              <ButtonLink href="/" variant="outline">
+                Takaisin kauppaan
+              </ButtonLink>
               <Button type="submit" variant="outline">
                 <LogOut /> Vaihda tiliä
               </Button>

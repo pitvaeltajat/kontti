@@ -1,10 +1,19 @@
 import Link from 'next/link';
 import Image from 'next/image';
+import { LogIn } from 'lucide-react';
 import { CartButton } from '@/components/cart-button';
 import { SiteHeaderMenu } from '@/components/site-header-menu';
 import { isEventAdmin, type Role } from '@/lib/admin';
 
-export function SiteHeader({ role, pathname }: { role?: string; pathname: string }) {
+export function SiteHeader({
+  role,
+  signedIn,
+  pathname,
+}: {
+  role?: string;
+  signedIn: boolean;
+  pathname: string;
+}) {
   const r = (role ?? null) as Role | null;
   const showAdmin = isEventAdmin(r); // event admins + superadmins
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
@@ -46,7 +55,18 @@ export function SiteHeader({ role, pathname }: { role?: string; pathname: string
             )}
           </nav>
         </div>
-        <CartButton />
+        <div className="flex shrink-0 items-center gap-2">
+          {!signedIn && (
+            <Link
+              href="/login"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm text-header-foreground/80 hover:text-header-foreground hover:underline"
+            >
+              <LogIn className="size-4" aria-hidden="true" />
+              Kirjaudu
+            </Link>
+          )}
+          <CartButton />
+        </div>
       </div>
     </header>
   );
