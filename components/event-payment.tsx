@@ -59,7 +59,7 @@ export function EventPayment({
   // window.location only exists on the client. Reading it during render makes
   // the client output differ from the server HTML (the mailto href below), so
   // render the empty server snapshot first and let React swap in the real link
-  // after hydration. Same pattern as KammiPayment.
+  // after hydration.
   const url = useSyncExternalStore(
     () => () => {},
     () => window.location.href,

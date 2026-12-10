@@ -36,6 +36,18 @@ const MONTHS = [
   'joulukuu',
 ];
 
+const TIER_OPTIONS: { value: KammiTier; label: string; description: string }[] = [
+  { value: 'SCOUT', label: 'Partiolainen', description: 'Alennettu hinta.' },
+  { value: 'OTHER', label: 'Muu varaaja', description: 'Normaali hinta.' },
+  {
+    value: 'PITVA',
+    label: 'PitVan käyttöön',
+    description: 'Maksuton. Kämppäisäntä vahvistaa varauksen.',
+  },
+];
+
+const TERMS_ERROR = 'Hyväksy varausehdot ennen varausta.';
+
 /** Monday-first weekday index (Mon=0 … Sun=6) for a UTC date. */
 function mondayIndex(iso: string): number {
   return (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7;
@@ -77,6 +89,8 @@ export function KammiBooking({
   labels: initialLabels,
   bookingIds: initialBookingIds,
   canManageBookings,
+  invoiceConfigured,
+  bookingTermsUrl,
 }: {
   today: string;
   windowEnd: string;
@@ -89,6 +103,8 @@ export function KammiBooking({
   labels: Record<string, string>;
   bookingIds: Record<string, string>;
   canManageBookings: boolean;
+  invoiceConfigured: boolean;
+  bookingTermsUrl: string | null;
 }) {
   const router = useRouter();
   // Availability grows as the visitor loads further months (see loadMore).
@@ -101,7 +117,7 @@ export function KammiBooking({
   const [viewStart, setViewStart] = useState<MonthRef>(() => monthOf(today));
   const [start, setStart] = useState<string | null>(null);
   const [end, setEnd] = useState<string | null>(null);
-  const [tier, setTier] = useState<KammiTier>('OTHER');
+  const [tier, setTier] = useState<KammiTier>(pitvaMember ? 'PITVA' : 'OTHER');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -109,7 +125,9 @@ export function KammiBooking({
   const [eventInfo, setEventInfo] = useState('');
   const [hostQuestions, setHostQuestions] = useState('');
   const [billingEmail, setBillingEmail] = useState('');
-  const [paymentMode, setPaymentMode] = useState<'now' | 'request'>('now');
+  const [paymentMode, setPaymentMode] = useState<'now' | 'invoice'>('now');
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [termsError, setTermsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ name?: string; email?: string }>({});
   const [selectionError, setSelectionError] = useState<string | null>(null);
@@ -194,13 +212,14 @@ export function KammiBooking({
   const nights = start && end ? nightsBetween(start, end) : 0;
   const weekendFlat = tier === 'SCOUT' ? prices.weekendScoutCents : prices.weekendOtherCents;
   const weekdayRate = tier === 'SCOUT' ? prices.weekdayScoutCents : prices.weekdayOtherCents;
-  // A logged-in pitva member's scout stay is free (the server enforces this too).
-  const isFree = pitvaMember && tier === 'SCOUT';
-  const forcedOrganization = pitvaMember && tier === 'SCOUT';
+  // A PitVan käyttöön stay is free (the server enforces this too).
+  const isFree = tier === 'PITVA';
+  const forcedOrganization = tier === 'PITVA';
 
   async function book() {
     setError(null);
     setFieldErrors({});
+    setTermsError(null);
     if (!start || !end) return setError('Valitse tulo- ja lähtöpäivä kalenterista.');
     if (nights < minNights) return setError(`Vähimmäisvaraus on ${minNights} yötä.`);
     if (!name.trim()) {
@@ -209,6 +228,10 @@ export function KammiBooking({
     }
     if (!email.includes('@')) {
       setFieldErrors({ email: 'Anna sähköposti.' });
+      return;
+    }
+    if (!acceptTerms) {
+      setTermsError(TERMS_ERROR);
       return;
     }
     setLoading(true);
@@ -229,13 +252,18 @@ export function KammiBooking({
           hostQuestions,
           billingEmail,
           paymentMode,
+          acceptTerms: true,
           requestKey: bookingRequestKey.current,
         }),
       });
       const data = (await res.json()) as { url?: string; error?: string };
       if (!res.ok || !data.url) {
         bookingRequestKey.current = null;
-        setError(data.error ?? 'Varauksen aloitus epäonnistui.');
+        if (data.error === TERMS_ERROR) {
+          setTermsError(data.error);
+        } else {
+          setError(data.error ?? 'Varauksen aloitus epäonnistui.');
+        }
         return;
       }
       window.location.assign(data.url);
@@ -521,20 +549,23 @@ export function KammiBooking({
 
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Hinnoittelu</legend>
-          {(['SCOUT', 'OTHER'] as const).map((t) => (
-            <label key={t} className="flex cursor-pointer items-start gap-2 text-sm">
+          {TIER_OPTIONS.map((option) => (
+            <label key={option.value} className="flex cursor-pointer items-start gap-2 text-sm">
               <input
                 type="radio"
                 name="tier"
-                value={t}
+                value={option.value}
                 className="mt-0.5 size-4 accent-primary"
-                checked={tier === t}
+                checked={tier === option.value}
                 onChange={() => {
-                  setTier(t);
-                  if (t === 'SCOUT' && pitvaMember) setOrganization('PitVa');
+                  setTier(option.value);
+                  if (option.value === 'PITVA') setOrganization('PitVa');
                 }}
               />
-              <span className="font-medium">{t === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}</span>
+              <span>
+                <span className="font-medium">{option.label}</span>
+                <span className="block text-xs text-muted-foreground">{option.description}</span>
+              </span>
             </label>
           ))}
         </fieldset>
@@ -558,7 +589,7 @@ export function KammiBooking({
             <div className="flex items-center justify-between font-bold">
               <span>Hinta yhteensä</span>
               {isFree ? (
-                <span className="text-lg font-bold text-success">Maksuton (pitvalainen)</span>
+                <span className="text-lg font-bold text-success">Maksuton</span>
               ) : (
                 <span className="text-lg font-bold">{formatCents(price.totalCents)}</span>
               )}
@@ -606,9 +637,7 @@ export function KammiBooking({
             label="Edustamasi taho"
             htmlFor="k-org"
             hint={
-              forcedOrganization
-                ? 'Partiohinnalla kirjautuneen pitvalaisen edustama taho on PitVa.'
-                : undefined
+              forcedOrganization ? 'PitVan käyttöön -varauksen edustama taho on PitVa.' : undefined
             }
           >
             <Input
@@ -657,26 +686,90 @@ export function KammiBooking({
                   onChange={() => setPaymentMode('now')}
                 />
                 <span>
-                  <span className="font-medium">Maksa nyt itse</span>
-                  <span className="block text-xs text-muted-foreground">Maksu avautuu heti.</span>
+                  <span className="font-medium">Maksa nyt</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Maksu avautuu heti Stripe-maksusivulla.
+                  </span>
                 </span>
               </label>
-              <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <label
+                className={`flex items-start gap-2 text-sm ${
+                  invoiceConfigured ? 'cursor-pointer' : 'cursor-not-allowed'
+                }`}
+              >
                 <input
                   type="radio"
                   name="payment-mode"
                   className="mt-0.5 size-4"
-                  checked={paymentMode === 'request'}
-                  onChange={() => setPaymentMode('request')}
+                  checked={paymentMode === 'invoice'}
+                  aria-disabled={!invoiceConfigured ? true : undefined}
+                  aria-describedby={!invoiceConfigured ? 'invoice-disabled-note' : undefined}
+                  onChange={() => {
+                    if (!invoiceConfigured) return;
+                    setPaymentMode('invoice');
+                  }}
                 />
                 <span>
-                  <span className="font-medium">Jaa maksuohje maksajalle</span>
+                  <span
+                    className={`font-medium ${invoiceConfigured ? '' : 'text-muted-foreground'}`}
+                  >
+                    Lasku sähköpostiin
+                  </span>
                   <span className="block text-xs text-muted-foreground">
-                    Saat linkin, jonka voi jakaa sähköpostilla tai puhelimen jakovalikosta.
+                    Lasku lähetetään sähköpostiin PDF-liitteenä.
                   </span>
                 </span>
               </label>
+              {!invoiceConfigured && (
+                <FormError
+                  id="invoice-disabled-note"
+                  className="rounded-md bg-destructive/10 px-3 py-2 text-sm"
+                >
+                  Laskutus ei ole käytössä. Ota yhteyttä ylläpitoon.
+                </FormError>
+              )}
             </fieldset>
+          )}
+        </div>
+
+        <div className="space-y-1.5 border-t pt-3">
+          <label className="flex cursor-pointer items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 accent-primary"
+              checked={acceptTerms}
+              onChange={(e) => {
+                setAcceptTerms(e.target.checked);
+                if (e.target.checked) setTermsError(null);
+              }}
+              aria-invalid={termsError ? true : undefined}
+              aria-describedby={termsError ? 'terms-error' : undefined}
+            />
+            <span>
+              Olen lukenut ja hyväksyn{' '}
+              {bookingTermsUrl ? (
+                <a
+                  href={bookingTermsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary underline underline-offset-2"
+                >
+                  varausehdot
+                </a>
+              ) : (
+                'varausehdot'
+              )}
+              <span aria-hidden="true" className="text-destructive">
+                {' '}
+                *
+              </span>
+              <span className="sr-only"> (pakollinen)</span>.
+            </span>
+          </label>
+          {termsError && (
+            <FormError id="terms-error" className="rounded-md bg-destructive/10 px-3 py-2 text-sm">
+              {termsError}
+            </FormError>
           )}
         </div>
 
@@ -686,24 +779,24 @@ export function KammiBooking({
           variant="cta"
           size="lg"
           className="w-full"
-          disabled={loading || !start || !end}
+          disabled={loading || !start || !end || !acceptTerms}
           onClick={book}
         >
           {loading ? (
             <LoadingPill className="bg-current/25" />
           ) : isFree ? (
             'Varaa (maksuton)'
-          ) : paymentMode === 'request' ? (
-            'Varaa ja jaa maksuohje'
+          ) : paymentMode === 'invoice' ? (
+            'Varaa ja lähetä lasku'
           ) : (
             'Varaa ja maksa'
           )}
         </Button>
         <p className="text-center text-xs text-muted-foreground">
           {isFree
-            ? 'Avainkaapin koodi ja ohjeet tulevat sähköpostiisi heti varauksen jälkeen.'
-            : paymentMode === 'request'
-              ? 'Varaus pidetään voimassa, kunnes maksaja maksaa tai ylläpito peruu sen. Se vahvistuu maksun jälkeen.'
+            ? 'Varaus vahvistetaan heti. Avainkaapin koodi ja ohjeet tulevat sähköpostiisi.'
+            : paymentMode === 'invoice'
+              ? 'Varaus vahvistuu, kun maksu on kirjautunut tilille. Lasku lähetetään sähköpostiisi.'
               : 'Vuoro varmistuu maksamalla. Avainkaapin koodi ja ohjeet tulevat sähköpostiin maksun jälkeen.'}
         </p>
       </div>

@@ -5,6 +5,7 @@ import { bookingIdsByDay, dayStatuses, labelsByDay } from '@/lib/kammi';
 import { auth } from '@/lib/auth';
 import { getUserRole, isSuperAdmin, isEventAdmin } from '@/lib/admin';
 import { getKammiSettings, getBusyRanges, bookingWindow } from '@/lib/kammiBookings';
+import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 import { KammiBooking } from '@/components/kammi-booking';
 import { Card } from '@/components/ui/card';
 
@@ -23,6 +24,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function KammiPage() {
   const settings = await getKammiSettings();
+  const invoiceConfigured = isInvoiceSettingsConfigured(await getInvoiceSettings());
   const { fromISO, toISO } = bookingWindow(6);
 
   const session = await auth();
@@ -78,16 +80,17 @@ export default async function KammiPage() {
       )}
       {!settings.heroImageUrl && <h1 className="text-2xl font-bold">Kammin varaus</h1>}
       <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-        Tarkista kalenterista vapaat päivät ja valitse itsellesi sopiva vuoro. Varaus vahvistuu, kun
-        maksu on suoritettu. Saat ovikoodin ja ohjeet sähköpostitse maksun jälkeen.
+        Tarkista kalenterista vapaat päivät ja valitse itsellesi sopiva vuoro. PitVan käyttöön
+        -varaus vahvistuu jäsenelle heti, muille kämppäisäntä vahvistaa erikseen. Maksullinen
+        varaus vahvistuu, kun maksu on suoritettu. Saat ovikoodin ja ohjeet sähköpostitse.
       </p>
 
       {/* Price list */}
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card className="p-5 text-sm">
           <p className="font-semibold">Viikonloppu (pe–su)</p>
           <p className="mt-1 text-muted-foreground">
-            Partiolainen (alennettu hinta) {formatCents(settings.weekendScoutCents)} · Muu varaaja{' '}
+            Partiolainen {formatCents(settings.weekendScoutCents)} · Muu varaaja{' '}
             {formatCents(settings.weekendOtherCents)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -98,11 +101,19 @@ export default async function KammiPage() {
         <Card className="p-5 text-sm">
           <p className="font-semibold">Arkivuorokausi</p>
           <p className="mt-1 text-muted-foreground">
-            Partiolainen (alennettu hinta) {formatCents(settings.weekdayScoutCents)}/yö · Muu
-            varaaja {formatCents(settings.weekdayOtherCents)}/yö
+            Partiolainen {formatCents(settings.weekdayScoutCents)}/yö · Muu varaaja{' '}
+            {formatCents(settings.weekdayOtherCents)}/yö
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             Pidemmät varaukset sovitaan erikseen kämppäisännän kanssa.
+          </p>
+        </Card>
+        <Card className="p-5 text-sm sm:col-span-2 lg:col-span-1">
+          <p className="font-semibold">PitVan käyttöön</p>
+          <p className="mt-1 text-muted-foreground">Maksuton.</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Vain PitVan toimintaan. Jäsenelle vahvistetaan heti, muille kämppäisäntä vahvistaa
+            erikseen.
           </p>
         </Card>
       </div>
@@ -124,6 +135,8 @@ export default async function KammiPage() {
           labels={labels}
           bookingIds={bookingIds}
           canManageBookings={superAdmin}
+          invoiceConfigured={invoiceConfigured}
+          bookingTermsUrl={settings.bookingTermsUrl}
         />
       </div>
 

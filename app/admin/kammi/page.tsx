@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { CalendarDays } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
-import { toISODate } from '@/lib/kammi';
+import { toISODate, kammiTierLabel } from '@/lib/kammi';
 import { requireSuperAdmin } from '@/lib/admin-guard';
-import { cancelKammiBookingAction } from '@/lib/actions/kammi';
+import { cancelKammiBookingAction, confirmKammiBookingAction } from '@/lib/actions/kammi';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -49,7 +49,7 @@ export default async function AdminKammiPage() {
                 <p className="font-semibold">
                   {fi(b.startDate)} – {fi(b.endDate)}
                   <span className="ml-2 font-normal text-muted-foreground">
-                    {b.nights} yötä · {b.tier === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}
+                    {b.nights} yötä · {kammiTierLabel(b.tier)}
                   </span>
                 </p>
                 <p className="mt-0.5 text-muted-foreground">
@@ -71,7 +71,27 @@ export default async function AdminKammiPage() {
               </div>
               <div className="flex items-center gap-3">
                 <StatusBadge status={b.status} kind="kammi" />
-                <span className="font-bold">{formatCents(b.totalCents)}</span>
+                <span className="font-bold">
+                  {b.totalCents === 0 ? 'Maksuton' : formatCents(b.totalCents)}
+                </span>
+                {b.status === 'AWAITING_CONFIRMATION' && (
+                  <form action={confirmKammiBookingAction}>
+                    <input type="hidden" name="id" value={b.id} />
+                    <FormButton
+                      size="sm"
+                      variant="cta"
+                      confirm={{
+                        title: 'Vahvista varaus',
+                        description: `Vahvistetaanko varaus ${fi(b.startDate)}–${fi(b.endDate)}? Varaajalle lähetetään vahvistus ja ovikoodi.`,
+                        confirmLabel: 'Vahvista varaus',
+                        cancelLabel: 'Älä vahvista',
+                        tone: 'default',
+                      }}
+                    >
+                      Vahvista
+                    </FormButton>
+                  </form>
+                )}
                 {b.status !== 'CANCELLED' && (
                   <form action={cancelKammiBookingAction}>
                     <input type="hidden" name="id" value={b.id} />

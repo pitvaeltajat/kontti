@@ -78,7 +78,7 @@ export async function getBusyRanges(fromISO: string, toISO: string): Promise<Dat
   const [dbBookings, calendar] = await Promise.all([
     prisma.kammiBooking.findMany({
       where: {
-        status: { in: ['PENDING', 'CONFIRMED'] },
+        status: { in: ['PENDING', 'CONFIRMED', 'AWAITING_CONFIRMATION'] },
         endDate: { gt: parseISODate(fromISO) },
         startDate: { lt: parseISODate(toISO) },
       },
@@ -101,6 +101,7 @@ export type CreateHoldInput = {
   hostQuestions: string | null;
   billingEmail: string | null;
   requestKey?: string | null;
+  termsAccepted?: boolean;
 };
 
 export type CreateHoldResult = { ok: true; booking: KammiBooking } | { ok: false; error: string };
@@ -110,16 +111,20 @@ export type CreateHoldResult = { ok: true; booking: KammiBooking } | { ok: false
  * race-proof guarantee; the pre-check gives a friendly error for the common
  * case and avoids creating a doomed Stripe session.
  *
- * With `free`, the booking is created already CONFIRMED at price 0 and written
- * to the calendar - used for a logged-in pitva member's scout booking, which
- * skips payment. The caller must have verified that eligibility server-side.
+ * `status` decides the lifecycle: PENDING waits for payment (with an optional
+ * hold window), CONFIRMED is already paid, and AWAITING_CONFIRMATION holds the
+ * dates until an admin confirms. The caller must have verified eligibility
+ * server-side.
  */
 export async function createKammiHold(
   input: CreateHoldInput,
   {
-    free = false,
+    status = 'PENDING',
     holdMinutes = HOLD_MINUTES,
-  }: { free?: boolean; holdMinutes?: number | null } = {},
+  }: {
+    status?: 'PENDING' | 'CONFIRMED' | 'AWAITING_CONFIRMATION';
+    holdMinutes?: number | null;
+  } = {},
 ): Promise<CreateHoldResult> {
   const settings = await getKammiSettings();
   if (!settings.active)
@@ -149,7 +154,7 @@ export async function createKammiHold(
         endDate: parseISODate(input.endISO),
         nights: validation.nights,
         tier: input.tier,
-        status: free ? 'CONFIRMED' : 'PENDING',
+        status,
         email: input.email,
         name: input.name,
         phone: input.phone,
@@ -158,18 +163,31 @@ export async function createKammiHold(
         hostQuestions: input.hostQuestions,
         billingEmail: input.billingEmail,
         requestKey: input.requestKey ?? undefined,
-        totalCents: free ? 0 : price.totalCents,
+        totalCents: price.totalCents,
         holdExpiresAt:
-          free || holdMinutes === null ? null : new Date(Date.now() + holdMinutes * 60_000),
-        paidAt: free ? new Date() : null,
+          status === 'PENDING' && holdMinutes !== null
+            ? new Date(Date.now() + holdMinutes * 60_000)
+            : null,
+        paidAt: status === 'CONFIRMED' ? new Date() : null,
+        termsAcceptedAt: input.termsAccepted ? new Date() : null,
         accountingClassId,
       },
     });
+    const eventSummary =
+      status === 'CONFIRMED'
+        ? 'Kammi varattu'
+        : status === 'AWAITING_CONFIRMATION'
+          ? 'Kammi varaus odottaa vahvistusta'
+          : 'Kammi varaus odottaa maksua';
+    const eventDescription =
+      status === 'CONFIRMED'
+        ? 'Vahvistettu varaus'
+        : status === 'AWAITING_CONFIRMATION'
+          ? 'Vahvistusta odottava varaus'
+          : 'Maksua odottava varaus';
     const eventId = await createKammiEvent({
-      summary: free
-        ? `Kammi varattu - ${booking.name ?? booking.email ?? 'varaus'}`
-        : `Kammi varaus odottaa maksua - ${booking.name ?? booking.email ?? 'varaus'}`,
-      description: `${free ? 'Partiovaraus (maksuton)' : 'Maksua odottava varaus'} kontti.pitva.fi:n kautta.${booking.email ? ` ${booking.email}` : ''}`,
+      summary: `${eventSummary} - ${booking.name ?? booking.email ?? 'varaus'}`,
+      description: `${eventDescription} kontti.pitva.fi:n kautta.${booking.email ? ` ${booking.email}` : ''}`,
       startISO: toISODate(booking.startDate),
       endISO: toISODate(booking.endDate),
     });
@@ -202,20 +220,19 @@ export async function confirmKammiBooking(
   bookingId: string,
   stripeSessionId: string | null,
 ): Promise<boolean> {
-  const booking = await prisma.kammiBooking.findUnique({ where: { id: bookingId } });
-  if (!booking || booking.status === 'CONFIRMED') return false;
-
-  await prisma.kammiBooking.update({
-    where: { id: bookingId },
+  const updated = await prisma.kammiBooking.updateMany({
+    where: { id: bookingId, status: { notIn: ['CONFIRMED', 'CANCELLED'] } },
     data: {
       status: 'CONFIRMED',
       paidAt: new Date(),
       holdExpiresAt: null,
-      stripeSessionId: stripeSessionId ?? booking.stripeSessionId,
+      ...(stripeSessionId ? { stripeSessionId } : {}),
     },
   });
+  if (updated.count !== 1) return false;
 
-  if (!booking.googleEventId) {
+  const booking = await prisma.kammiBooking.findUnique({ where: { id: bookingId } });
+  if (booking && !booking.googleEventId) {
     const eventId = await createKammiEvent({
       summary: `Kammi varattu: ${booking.name ?? booking.email ?? 'varaus'}`,
       description: `Varaus kontti.pitva.fi:n kautta.${booking.email ? ` ${booking.email}` : ''}`,

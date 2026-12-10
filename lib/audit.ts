@@ -166,6 +166,7 @@ const ENUM_LABELS: Record<string, string> = {
   COMPLETED: 'Maksettu',
   CANCELLED: 'Peruttu',
   PENDING: 'Maksu odottaa',
+  AWAITING_CONFIRMATION: 'Odottaa vahvistusta',
   CONFIRMED: 'Vahvistettu',
   SUPERADMIN: 'Pääylläpitäjä',
   EVENT_ADMIN: 'Tapahtumavastaava',
@@ -177,6 +178,7 @@ const ENUM_LABELS: Record<string, string> = {
   BATCH: 'Erälähetyksenä',
   SCOUT: 'Partiolainen',
   OTHER: 'Muu',
+  PITVA: 'PitVan käyttöön',
 };
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;

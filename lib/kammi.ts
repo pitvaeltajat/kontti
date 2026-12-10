@@ -37,7 +37,7 @@ export function nightsBetween(startISO: string, endISO: string): number {
   );
 }
 
-export type KammiTier = 'SCOUT' | 'OTHER';
+export type KammiTier = 'SCOUT' | 'OTHER' | 'PITVA';
 
 export type KammiPrices = {
   weekendScoutCents: number;
@@ -87,12 +87,25 @@ export function computeKammiPrice(
         : prices.weekendOtherCents
       : 0;
   const weekdayRate = tier === 'SCOUT' ? prices.weekdayScoutCents : prices.weekdayOtherCents;
+  const totalCents = tier === 'PITVA' ? 0 : weekendFlat + weekdayNights * weekdayRate;
   return {
-    totalCents: weekendFlat + weekdayNights * weekdayRate,
+    totalCents,
     nights: weekendNights + weekdayNights,
     weekendNights,
     weekdayNights,
   };
+}
+
+export function resolveKammiBookingStatus(
+  tier: KammiTier,
+  pitvaMember: boolean,
+): 'PENDING' | 'CONFIRMED' | 'AWAITING_CONFIRMATION' {
+  if (tier !== 'PITVA') return 'PENDING';
+  return pitvaMember ? 'CONFIRMED' : 'AWAITING_CONFIRMATION';
+}
+
+export function kammiTierLabel(tier: KammiTier): string {
+  return tier === 'SCOUT' ? 'Partiolainen' : tier === 'PITVA' ? 'PitVan käyttöön' : 'Muu varaaja';
 }
 
 export type DayStatus = {

@@ -1,6 +1,11 @@
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
-import { toISODate } from '@/lib/kammi';
+import { toISODate, kammiTierLabel } from '@/lib/kammi';
+import { getStripe } from '@/lib/stripe';
+import { renderInvoicePdf } from '@/lib/invoicePdf';
+import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
+import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail } from './ses-client';
 
@@ -35,10 +40,15 @@ export function renderKammiConfirmationEmail(data: KammiEmailData): EmailContent
   const instructionsBlock = data.instructions
     ? `<h2>Ohjeet</h2><p style="white-space:pre-line">${escapeHtml(data.instructions)}</p>`
     : '';
+  // A free (zero-cent) booking had no payment, so don't claim one was received.
+  const confirmationLine =
+    data.totalCents > 0
+      ? 'Varauksesi on vahvistettu ja maksu on vastaanotettu. Kammi on varattu sinulle:'
+      : 'Varauksesi on vahvistettu. Kammi on varattu sinulle:';
   const html = renderEmail(`
     <h1>Kammi-varaus vahvistettu</h1>
     <p>${greeting}</p>
-    <p>Varauksesi on vahvistettu ja maksu on vastaanotettu. Kammi on varattu sinulle:</p>
+    <p>${confirmationLine}</p>
     <div class="info-box">
       <strong>${fi(data.startISO)} – ${fi(data.endISO)}</strong> (${data.nights} yötä)<br>
       Hinta: ${formatCents(data.totalCents)}
@@ -70,30 +80,10 @@ export async function sendKammiConfirmationEmail(bookingId: string): Promise<voi
   await sendEmail(booking.email, subject, html);
 }
 
-/** Send the payer a confirmation when the payer differs from the booker. */
-export async function sendKammiPayerReceiptEmail(bookingId: string): Promise<void> {
-  const [booking] = await Promise.all([
-    prisma.kammiBooking.findUnique({ where: { id: bookingId } }),
-  ]);
-  if (!booking?.billingEmail || booking.billingEmail === booking.email) return;
-  const html = renderEmail(`
-    <h1>Kammin maksu vastaanotettu</h1>
-    <p>Kammin varaus on maksettu. Varaaja saa erillisen varausvahvistuksen ja ovikoodin.</p>
-    <div class="info-box"><strong>${fi(toISODate(booking.startDate))} – ${fi(toISODate(booking.endDate))}</strong> (${booking.nights} yötä)<br>Hinta: ${formatCents(booking.totalCents)}<br>Varaaja: ${escapeHtml(booking.name ?? 'Varaaja')}</div>
-    ${renderButton(publicUrl(), 'Pitkäjärven Vaeltajat')}
-  `);
-  await sendEmail(
-    booking.billingEmail,
-    `Kammin maksu vastaanotettu ${fi(toISODate(booking.startDate))}`,
-    html,
-  );
-}
-
 async function kammiRecipients(bookingId: string): Promise<{
   booking: KammiEmailData & {
     email: string | null;
     billingEmail: string | null;
-    paymentToken: string | null;
   };
 } | null> {
   const [booking, settings] = await Promise.all([
@@ -112,7 +102,6 @@ async function kammiRecipients(bookingId: string): Promise<{
       instructions: settings?.instructions ?? '',
       email: booking.email,
       billingEmail: booking.billingEmail,
-      paymentToken: booking.paymentToken,
     },
   };
 }
@@ -132,27 +121,6 @@ export async function sendKammiCancellationEmail(bookingId: string): Promise<voi
     ${renderButton(publicUrl(), 'Avaa PitVa-kontti')}
   `);
   await sendEmail(recipients, `Kammin varaus peruttu ${data.booking.startISO}`, html);
-}
-
-/** Remind a payer/booker about a still-unpaid, indefinite hold. */
-export async function sendKammiPaymentReminderEmail(
-  bookingId: string,
-  reminderNumber: number,
-): Promise<void> {
-  const data = await kammiRecipients(bookingId);
-  if (!data) return;
-  const recipients = [
-    ...new Set([data.booking.billingEmail, data.booking.email].filter(Boolean)),
-  ] as string[];
-  if (!recipients.length || !data.booking.paymentToken) return;
-  const html = renderEmail(`
-    <h1>Muistutus: Kammin maksu odottaa</h1>
-    <p>Kammin varaus on edelleen pidossa, mutta maksua ei ole vielä vahvistettu.</p>
-    <div class="info-box"><strong>${data.booking.startISO} – ${data.booking.endISO}</strong> (${data.booking.nights} yötä)<br>Hinta: ${formatCents(data.booking.totalCents)}</div>
-    <p>Varaus pysyy voimassa, kunnes se maksetaan tai ylläpito peruu sen.</p>
-    ${renderButton(`${publicUrl()}/kammi/pay/${encodeURIComponent(data.booking.paymentToken)}`, reminderNumber > 1 ? 'Maksa Kammin varaus nyt' : 'Avaa maksuohje')}
-  `);
-  await sendEmail(recipients, `Muistutus: Kammin maksu ${data.booking.startISO}`, html);
 }
 
 /**
@@ -195,7 +163,7 @@ export async function sendKammiHostNotificationEmail(bookingId: string): Promise
     ['Sähköposti', booking.email],
     ['Puhelin', booking.phone],
     ['Laskutus', booking.billingEmail],
-    ['Hinnan peruste', booking.tier === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'],
+    ['Hinnan peruste', kammiTierLabel(booking.tier)],
     ['Tapahtuman tiedot', booking.eventInfo],
     ['Kysymykset', booking.hostQuestions],
   ];
@@ -216,4 +184,115 @@ export async function sendKammiHostNotificationEmail(bookingId: string): Promise
     `),
   };
   await sendEmail(to, subject, html);
+}
+
+/**
+ * Email a PDF invoice for a Kammi booking, repeating the virtual-account
+ * details inline in the body. No-op without a recipient, a Stripe customer (the
+ * funding instructions need one) or configured invoice settings.
+ */
+export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
+  const booking = await prisma.kammiBooking.findUnique({
+    where: { id: bookingId },
+    select: {
+      id: true,
+      email: true,
+      billingEmail: true,
+      name: true,
+      startDate: true,
+      endDate: true,
+      nights: true,
+      totalCents: true,
+      stripeCustomerId: true,
+      invoiceNumber: true,
+      invoiceDueAt: true,
+    },
+  });
+  const recipient = booking?.billingEmail ?? booking?.email;
+  if (!booking || !recipient || !booking.stripeCustomerId) return;
+
+  const settings = await getInvoiceSettings();
+  if (!settings || !isInvoiceSettingsConfigured(settings)) return;
+
+  const funding = await getStripe().customers.createFundingInstructions(booking.stripeCustomerId, {
+    funding_type: 'bank_transfer',
+    bank_transfer: { type: 'eu_bank_transfer', eu_bank_transfer: { country: 'NL' } },
+    currency: 'eur',
+  });
+  const iban = funding.bank_transfer.financial_addresses.find((address) => address.iban)?.iban;
+
+  const startISO = toISODate(booking.startDate);
+  const endISO = toISODate(booking.endDate);
+
+  const now = new Date();
+  const term = resolveInvoiceTerm({ invoiceTermDays: null, invoiceDueDate: null }, settings, now);
+  const dueDate =
+    booking.invoiceDueAt ??
+    new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
+
+  const invoiceNumber = booking.invoiceNumber ?? booking.id.slice(-8).toUpperCase();
+  const seller = {
+    legalName: settings.legalName,
+    businessId: settings.businessId,
+    vatStatus: settings.vatStatus,
+    address: settings.address,
+    postal: settings.postal,
+    email: settings.email,
+    phone: settings.phone,
+    website: settings.website,
+    vatNote: settings.vatNote,
+    footer: settings.footer,
+  };
+  const lines = [
+    {
+      name: `Kammi ${startISO}–${endISO} (${booking.nights} yötä)`,
+      quantity: 1,
+      unitCents: booking.totalCents,
+      totalCents: booking.totalCents,
+    },
+  ];
+  const payment = {
+    accountHolder: iban?.account_holder_name ?? seller.legalName,
+    iban: iban?.iban ?? '',
+    bic: iban?.bic ?? '',
+    reference: formatRfReference(referenceForInvoice(invoiceNumber)),
+    amountCents: booking.totalCents,
+    dueDate,
+  };
+
+  const pdf = await renderInvoicePdf({
+    seller,
+    invoiceNumber,
+    issuedAt: now,
+    dueDate,
+    billTo: { name: booking.name, email: recipient },
+    lines,
+    totalCents: booking.totalCents,
+    payment,
+  });
+
+  const greeting = booking.name ? `Hei ${escapeHtml(booking.name)},` : 'Hei,';
+  const html = renderEmail(`
+    <h1>Lasku ${escapeHtml(invoiceNumber)}</h1>
+    <p>${greeting}</p>
+    <p>Kiitos Kammi-varauksesta. Lasku on liitteenä (PDF). Voit maksaa sen tilisiirtona:</p>
+    <div class="info-box">
+      <strong>Maksutiedot</strong><br>
+      Saaja: ${escapeHtml(payment.accountHolder)}<br>
+      IBAN: ${escapeHtml(payment.iban)}<br>
+      BIC: ${escapeHtml(payment.bic)}<br>
+      RF-viite: ${escapeHtml(payment.reference)}<br>
+      Eräpäivä: ${fi(toISODate(dueDate))}<br>
+      Summa: ${formatCents(booking.totalCents)}
+    </div>
+    ${renderButton(publicUrl(), 'Avaa PitVa-kontti')}
+  `);
+
+  await sendEmail(recipient, `Lasku ${invoiceNumber}`, html, [
+    {
+      filename: `lasku-${invoiceNumber}.pdf`,
+      content: Buffer.from(pdf),
+      contentType: 'application/pdf',
+    },
+  ]);
 }

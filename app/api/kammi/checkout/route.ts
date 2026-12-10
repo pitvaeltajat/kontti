@@ -1,16 +1,18 @@
 import { NextResponse } from 'next/server';
-import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 import { getStripe, CHECKOUT_PAYMENT_METHOD_TYPES } from '@/lib/stripe';
 import { auth } from '@/lib/auth';
 import { getUserRole, isEventAdmin } from '@/lib/admin';
-import { createKammiHold } from '@/lib/kammiBookings';
+import { createKammiHold, cancelKammiBooking } from '@/lib/kammiBookings';
+import { createAndFinalizeKammiInvoice } from '@/lib/kammiInvoice';
+import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 import {
   trySendEmail,
   sendKammiConfirmationEmail,
   sendKammiHostNotificationEmail,
+  sendKammiInvoiceEmail,
 } from '@/lib/emails';
-import { HOLD_MINUTES, toISODate, type KammiTier } from '@/lib/kammi';
+import { HOLD_MINUTES, toISODate, resolveKammiBookingStatus, type KammiTier } from '@/lib/kammi';
 import { recordAudit } from '@/lib/audit-record';
 
 /**
@@ -31,7 +33,8 @@ export async function POST(req: Request) {
 
   const startISO = typeof payload.startDate === 'string' ? payload.startDate : '';
   const endISO = typeof payload.endDate === 'string' ? payload.endDate : '';
-  const tier: KammiTier = payload.tier === 'SCOUT' ? 'SCOUT' : 'OTHER';
+  const tier: KammiTier =
+    payload.tier === 'SCOUT' ? 'SCOUT' : payload.tier === 'PITVA' ? 'PITVA' : 'OTHER';
   const email =
     typeof payload.email === 'string' && payload.email.includes('@')
       ? payload.email.trim().slice(0, 254)
@@ -45,7 +48,7 @@ export async function POST(req: Request) {
     typeof payload.billingEmail === 'string' && payload.billingEmail.includes('@')
       ? payload.billingEmail.trim().slice(0, 254)
       : null;
-  const paymentRequest = payload.paymentMode === 'request';
+  const paymentMode = payload.paymentMode === 'invoice' ? 'invoice' : 'now';
   const requestKey =
     typeof payload.requestKey === 'string' && /^[A-Za-z0-9:_-]{16,100}$/.test(payload.requestKey)
       ? payload.requestKey
@@ -54,13 +57,15 @@ export async function POST(req: Request) {
   if (!email)
     return NextResponse.json({ error: 'Anna sähköpostiosoite kuittia varten.' }, { status: 400 });
   if (!name) return NextResponse.json({ error: 'Anna nimesi.' }, { status: 400 });
+  if (payload.acceptTerms !== true)
+    return NextResponse.json({ error: 'Hyväksy varausehdot ennen varausta.' }, { status: 400 });
 
-  // A logged-in pitva member's scout booking is free - decided here from the
-  // session, never from anything the browser sent.
+  // Eligibility is decided server-side from the session, never from the client.
   const session = await auth();
   const pitvaMember = isEventAdmin(await getUserRole(session?.user?.email ?? null));
-  const free = pitvaMember && tier === 'SCOUT';
-  const organization = pitvaMember && tier === 'SCOUT' ? 'PitVa' : submittedOrganization;
+  const isPitva = tier === 'PITVA';
+  const status = resolveKammiBookingStatus(tier, pitvaMember);
+  const organization = isPitva ? 'PitVa' : submittedOrganization;
 
   if (requestKey) {
     const existing = await prisma.kammiBooking.findUnique({ where: { requestKey } });
@@ -68,19 +73,13 @@ export async function POST(req: Request) {
       if (existing.status === 'CANCELLED') {
         return NextResponse.json({ error: 'Varaus on jo peruttu.' }, { status: 409 });
       }
-      if (free || paymentRequest) {
-        if (paymentRequest && !existing.paymentToken) {
-          return NextResponse.json(
-            { error: 'Varaus on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
-            { status: 409 },
-          );
-        }
+      if (existing.status === 'CONFIRMED') {
         return NextResponse.json({
-          url:
-            paymentRequest && existing.paymentToken
-              ? `/kammi/pay/${encodeURIComponent(existing.paymentToken)}`
-              : '/kammi/kiitos?status=free',
+          url: existing.totalCents > 0 ? '/kammi/kiitos?status=paid' : '/kammi/kiitos?status=free',
         });
+      }
+      if (existing.status === 'AWAITING_CONFIRMATION') {
+        return NextResponse.json({ url: '/kammi/kiitos?status=pending' });
       }
       if (existing.stripeSessionId) {
         const existingSession = await getStripe().checkout.sessions.retrieve(
@@ -88,12 +87,25 @@ export async function POST(req: Request) {
         );
         return NextResponse.json({ url: existingSession.url });
       }
+      if (existing.stripeInvoiceId) {
+        return NextResponse.json({ url: '/kammi/kiitos?status=invoice' });
+      }
       return NextResponse.json(
         { error: 'Varaus on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
         { status: 409 },
       );
     }
   }
+
+  // Invoicing needs seller details; refuse before creating a hold so a
+  // misconfigured deployment never leaves a dangling booking. This runs after
+  // the replay block so a retry of an already-created invoice booking still
+  // resolves to its stored landing URL.
+  if (paymentMode === 'invoice' && !isInvoiceSettingsConfigured(await getInvoiceSettings()))
+    return NextResponse.json(
+      { error: 'Laskutus ei ole käytössä. Ota yhteyttä ylläpitoon.' },
+      { status: 400 },
+    );
 
   const holdInput = {
     startISO,
@@ -107,10 +119,11 @@ export async function POST(req: Request) {
     hostQuestions,
     billingEmail,
     requestKey,
+    termsAccepted: true,
   };
 
-  if (free) {
-    const result = await createKammiHold(holdInput, { free: true });
+  if (status !== 'PENDING') {
+    const result = await createKammiHold(holdInput, { status });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
     try {
       await recordAudit({
@@ -121,25 +134,33 @@ export async function POST(req: Request) {
         entityLabel: `${toISODate(result.booking.startDate)}–${toISODate(result.booking.endDate)}`,
         summary: `Kammi-varaus luotiin (${toISODate(result.booking.startDate)}–${toISODate(result.booking.endDate)}).`,
         changes: [
-          { field: 'status', before: null, after: 'CONFIRMED' },
-          { field: 'totalCents', before: null, after: 0 },
+          { field: 'status', before: null, after: status },
+          { field: 'totalCents', before: null, after: result.booking.totalCents },
         ],
       });
     } catch (err) {
       console.error('Audit kammi.booking_created epäonnistui:', err);
     }
-    // Confirmed immediately - send the keycode and notify the host.
-    await trySendEmail(`kammi confirmation ${result.booking.id}`, () =>
-      sendKammiConfirmationEmail(result.booking.id),
-    );
+    if (status === 'CONFIRMED') {
+      // Confirmed immediately - send the keycode and notify the host.
+      await trySendEmail(`kammi confirmation ${result.booking.id}`, () =>
+        sendKammiConfirmationEmail(result.booking.id),
+      );
+      await trySendEmail(`kammi host notice ${result.booking.id}`, () =>
+        sendKammiHostNotificationEmail(result.booking.id),
+      );
+      return NextResponse.json({ url: '/kammi/kiitos?status=free' });
+    }
+    // AWAITING_CONFIRMATION: the host must act, so only notify the host.
     await trySendEmail(`kammi host notice ${result.booking.id}`, () =>
       sendKammiHostNotificationEmail(result.booking.id),
     );
-    return NextResponse.json({ url: '/kammi/kiitos?status=free' });
+    return NextResponse.json({ url: '/kammi/kiitos?status=pending' });
   }
 
   const hold = await createKammiHold(holdInput, {
-    holdMinutes: paymentRequest ? null : undefined,
+    status: 'PENDING',
+    holdMinutes: paymentMode === 'invoice' ? null : undefined,
   });
   if (!hold.ok) return NextResponse.json({ error: hold.error }, { status: 400 });
   const booking = hold.booking;
@@ -163,16 +184,21 @@ export async function POST(req: Request) {
     }
   };
 
-  if (paymentRequest) {
-    const paymentToken = randomUUID();
-    // A payer-separated booking is an intentional indefinite hold. It remains
-    // visible as busy until the payer completes it or an admin cancels it.
+  if (paymentMode === 'invoice') {
+    const invoice = await createAndFinalizeKammiInvoice(booking.id, {
+      idempotencyKey: requestKey ?? booking.id,
+    });
+    if (!invoice.ok) {
+      await cancelKammiBooking(booking.id).catch(() => {});
+      return NextResponse.json({ error: invoice.error }, { status: 500 });
+    }
+    await trySendEmail(`kammi invoice ${booking.id}`, () => sendKammiInvoiceEmail(booking.id));
     await prisma.kammiBooking.update({
       where: { id: booking.id },
-      data: { paymentToken, holdExpiresAt: null },
+      data: { invoiceSentAt: new Date() },
     });
     await auditBookingCreated();
-    return NextResponse.json({ url: `/kammi/pay/${encodeURIComponent(paymentToken)}` });
+    return NextResponse.json({ url: '/kammi/kiitos?status=invoice' });
   }
 
   try {
@@ -216,9 +242,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ url: session.url });
   } catch (err) {
     // Release the hold so a failed Stripe init doesn't block the dates.
-    await prisma.kammiBooking
-      .update({ where: { id: booking.id }, data: { status: 'CANCELLED' } })
-      .catch(() => {});
+    await cancelKammiBooking(booking.id).catch(() => {});
     console.error('Kammi-checkoutin luonti epäonnistui:', err);
     return NextResponse.json(
       { error: 'Maksua ei voitu aloittaa. Yritä uudelleen.' },

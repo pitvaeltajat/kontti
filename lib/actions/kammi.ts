@@ -8,8 +8,12 @@ import { parseEurosInput } from '@/lib/money';
 import { buildChanges } from '@/lib/audit';
 import { recordAudit, currentActor } from '@/lib/audit-record';
 import { formatEventDates } from '@/lib/catalog';
-import { cancelKammiBooking, KAMMI_ACCOUNTING_CLASS_ID } from '@/lib/kammiBookings';
-import { sendKammiCancellationEmail, trySendEmail } from '@/lib/emails';
+import {
+  cancelKammiBooking,
+  confirmKammiBooking,
+  KAMMI_ACCOUNTING_CLASS_ID,
+} from '@/lib/kammiBookings';
+import { sendKammiCancellationEmail, sendKammiConfirmationEmail, trySendEmail } from '@/lib/emails';
 import type { ActionResult } from '@/lib/actions/admin';
 
 async function requireSuper(): Promise<boolean> {
@@ -187,6 +191,40 @@ export async function cancelKammiBookingAction(formData: FormData): Promise<void
       });
     } catch (err) {
       console.error('Audit kammi.booking_cancelled epäonnistui:', err);
+    }
+  }
+  revalidatePath('/admin/kammi');
+  revalidatePath('/kammi');
+}
+
+/** Admin confirms an awaiting booking, sending the keycode. */
+export async function confirmKammiBookingAction(formData: FormData): Promise<void> {
+  if (!(await requireSuper())) return;
+  const id = ((formData.get('id') as string) ?? '').trim();
+  if (!id) return;
+  const booking = await prisma.kammiBooking.findUnique({
+    where: { id },
+    select: { startDate: true, endDate: true, status: true },
+  });
+  if (!booking || booking.status !== 'AWAITING_CONFIRMATION') return;
+  const actor = await currentActor();
+  const confirmed = await confirmKammiBooking(id, null);
+  if (!confirmed) return;
+  await trySendEmail(`kammi confirmation ${id}`, () => sendKammiConfirmationEmail(id));
+  if (actor) {
+    const dates = formatEventDates(booking.startDate, booking.endDate);
+    try {
+      await recordAudit({
+        actor,
+        action: 'kammi.booking_confirmed',
+        entityType: 'kammi_booking',
+        entityId: id,
+        entityLabel: dates,
+        summary: `Kammi-varaus ${dates} vahvistettiin.`,
+        changes: [{ field: 'status', before: 'AWAITING_CONFIRMATION', after: 'CONFIRMED' }],
+      });
+    } catch (err) {
+      console.error('Audit kammi.booking_confirmed epäonnistui:', err);
     }
   }
   revalidatePath('/admin/kammi');

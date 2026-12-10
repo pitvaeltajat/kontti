@@ -380,15 +380,17 @@ model KammiBooking {
   totalCents      Int
   stripeSessionId String?       @unique
   requestKey      String?       @unique
-  /// Random bearer token for a payer-separated booking payment link.
-  paymentToken    String?       @unique
   holdExpiresAt   DateTime?
   googleEventId   String?
   paidAt          DateTime?
   /// When the post-stay feedback request was sent, so it is sent only once.
   feedbackSentAt       DateTime?
-  /// Number of payment reminders sent for a payer-separated booking.
-  paymentReminderCount Int       @default(0)
+  stripeCustomerId    String?
+  stripeInvoiceId     String?   @unique
+  invoiceNumber       String?   @unique
+  invoiceDueAt        DateTime?
+  invoiceSentAt       DateTime?
+  termsAcceptedAt     DateTime?
 
   @@index([status, startDate])
   @@index([accountingClassId])
@@ -398,11 +400,13 @@ enum BookingStatus {
   PENDING
   CONFIRMED
   CANCELLED
+  AWAITING_CONFIRMATION
 }
 
 enum KammiTier {
   SCOUT
   OTHER
+  PITVA
 }
 
 /// Singleton shop-wide settings (exactly one row, id "singleton"), edited in

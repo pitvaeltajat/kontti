@@ -74,6 +74,7 @@ export const STATUS_REGISTRY: Record<StatusKind, Record<string, StatusMeta>> = {
   },
   kammi: {
     PENDING: { label: 'Maksu odottaa', variant: 'warning' },
+    AWAITING_CONFIRMATION: { label: 'Odottaa vahvistusta', variant: 'outline' },
     CONFIRMED: { label: 'Vahvistettu', variant: 'success' },
     CANCELLED: { label: 'Peruutettu', variant: 'secondary' },
   },

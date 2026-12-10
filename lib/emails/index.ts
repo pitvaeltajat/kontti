@@ -19,12 +19,11 @@ export {
 export {
   renderKammiConfirmationEmail,
   sendKammiConfirmationEmail,
-  sendKammiPayerReceiptEmail,
   sendKammiCancellationEmail,
-  sendKammiPaymentReminderEmail,
   renderKammiFeedbackEmail,
   sendKammiFeedbackEmail,
   sendKammiHostNotificationEmail,
+  sendKammiInvoiceEmail,
   type KammiEmailData,
 } from './kammiBooking';
 export { SUBJECT_PREFIX } from './ses-client';

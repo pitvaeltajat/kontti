@@ -42,4 +42,14 @@ describe('STATUS_REGISTRY', () => {
     expect(STATUS_REGISTRY.user.SUPERADMIN.icon).toBeDefined();
     expect(STATUS_REGISTRY.user.USER).toEqual({ label: 'Käyttäjä', variant: 'secondary' });
   });
+
+  it('maps kammi booking statuses, including awaiting confirmation', () => {
+    expect(STATUS_REGISTRY.kammi.AWAITING_CONFIRMATION).toEqual({
+      label: 'Odottaa vahvistusta',
+      variant: 'outline',
+    });
+    expect(STATUS_REGISTRY.kammi.PENDING).toEqual({ label: 'Maksu odottaa', variant: 'warning' });
+    expect(STATUS_REGISTRY.kammi.CONFIRMED).toEqual({ label: 'Vahvistettu', variant: 'success' });
+    expect(STATUS_REGISTRY.kammi.CANCELLED).toEqual({ label: 'Peruutettu', variant: 'secondary' });
+  });
 });

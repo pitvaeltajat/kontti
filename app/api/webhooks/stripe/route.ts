@@ -7,7 +7,6 @@ import {
   sendOrderReceiptEmail,
   sendNewOrderAdminEmail,
   sendKammiConfirmationEmail,
-  sendKammiPayerReceiptEmail,
   sendKammiCancellationEmail,
   sendKammiHostNotificationEmail,
 } from '@/lib/emails';
@@ -66,9 +65,6 @@ async function handlePaidSession(session: Stripe.Checkout.Session) {
       }
       await trySendEmail(`kammi confirmation ${bookingId}`, () =>
         sendKammiConfirmationEmail(bookingId),
-      );
-      await trySendEmail(`kammi payer receipt ${bookingId}`, () =>
-        sendKammiPayerReceiptEmail(bookingId),
       );
       await trySendEmail(`kammi host notice ${bookingId}`, () =>
         sendKammiHostNotificationEmail(bookingId),
@@ -156,34 +152,25 @@ export async function POST(req: Request) {
         const kammiBookingId = session.metadata.kammiBookingId;
         const booking = await prisma.kammiBooking.findUnique({
           where: { id: kammiBookingId },
-          select: { id: true, paymentToken: true, status: true },
+          select: { id: true, status: true },
         });
         if (booking?.status === 'PENDING') {
-          if (booking.paymentToken) {
-            // A payer-separated booking is held indefinitely. Only the Stripe
-            // checkout session failed; the booking and its payment link remain.
-            await prisma.kammiBooking.updateMany({
-              where: { id: booking.id, stripeSessionId: session.id },
-              data: { stripeSessionId: null },
+          await cancelKammiBooking(kammiBookingId);
+          await trySendEmail(`kammi booking cancelled ${kammiBookingId}`, () =>
+            sendKammiCancellationEmail(kammiBookingId),
+          );
+          try {
+            await recordAudit({
+              actor: { type: 'STRIPE' },
+              action: 'kammi.booking_cancelled',
+              entityType: 'kammi_booking',
+              entityId: booking.id,
+              entityLabel: null,
+              summary: 'Kammi-varaus peruttiin (maksu epäonnistui).',
+              changes: null,
             });
-          } else {
-            await cancelKammiBooking(kammiBookingId);
-            await trySendEmail(`kammi booking cancelled ${kammiBookingId}`, () =>
-              sendKammiCancellationEmail(kammiBookingId),
-            );
-            try {
-              await recordAudit({
-                actor: { type: 'STRIPE' },
-                action: 'kammi.booking_cancelled',
-                entityType: 'kammi_booking',
-                entityId: booking.id,
-                entityLabel: null,
-                summary: 'Kammi-varaus peruttiin (maksu epäonnistui).',
-                changes: null,
-              });
-            } catch (err) {
-              console.error('Audit kammi.booking_cancelled epäonnistui:', err);
-            }
+          } catch (err) {
+            console.error('Audit kammi.booking_cancelled epäonnistui:', err);
           }
         }
       }
@@ -215,34 +202,25 @@ export async function POST(req: Request) {
       } else if (session.metadata?.kammiBookingId) {
         const booking = await prisma.kammiBooking.findUnique({
           where: { id: session.metadata.kammiBookingId },
-          select: { id: true, paymentToken: true, status: true },
+          select: { id: true, status: true },
         });
-        if (booking?.paymentToken && booking.status === 'PENDING') {
-          // A payer-separated booking is held indefinitely. Only the Stripe
-          // checkout session expires; the booking and its payment link remain.
-          await prisma.kammiBooking.updateMany({
-            where: { id: booking.id, stripeSessionId: session.id },
-            data: { stripeSessionId: null },
-          });
-        } else {
+        if (booking?.status === 'PENDING') {
           await cancelKammiBooking(session.metadata.kammiBookingId);
           await trySendEmail(`kammi booking cancelled ${session.metadata.kammiBookingId}`, () =>
             sendKammiCancellationEmail(session.metadata!.kammiBookingId!),
           );
-          if (booking && booking.status !== 'CANCELLED') {
-            try {
-              await recordAudit({
-                actor: { type: 'STRIPE' },
-                action: 'kammi.booking_cancelled',
-                entityType: 'kammi_booking',
-                entityId: booking.id,
-                entityLabel: null,
-                summary: 'Kammi-varaus peruttiin (maksusessio vanheni).',
-                changes: null,
-              });
-            } catch (err) {
-              console.error('Audit kammi.booking_cancelled epäonnistui:', err);
-            }
+          try {
+            await recordAudit({
+              actor: { type: 'STRIPE' },
+              action: 'kammi.booking_cancelled',
+              entityType: 'kammi_booking',
+              entityId: booking.id,
+              entityLabel: null,
+              summary: 'Kammi-varaus peruttiin (maksusessio vanheni).',
+              changes: null,
+            });
+          } catch (err) {
+            console.error('Audit kammi.booking_cancelled epäonnistui:', err);
           }
         }
       }
@@ -282,8 +260,41 @@ export async function POST(req: Request) {
           await trySendEmail(`order receipt ${orderId}`, () => sendOrderReceiptEmail(orderId));
           await trySendEmail(`new-order notice ${orderId}`, () => sendNewOrderAdminEmail(orderId));
         }
-      } else {
-        console.warn('invoice.paid ilman orderId:ta', invoice.id);
+      }
+
+      let kammiBookingId = invoice.metadata?.kammiBookingId;
+      if (!kammiBookingId) {
+        const b = await prisma.kammiBooking.findUnique({
+          where: { stripeInvoiceId: invoice.id },
+          select: { id: true },
+        });
+        kammiBookingId = b?.id;
+      }
+      if (kammiBookingId) {
+        const newlyConfirmed = await confirmKammiBooking(kammiBookingId, null);
+        if (newlyConfirmed) {
+          try {
+            await recordAudit({
+              actor: { type: 'STRIPE' },
+              action: 'kammi.booking_confirmed',
+              entityType: 'kammi_booking',
+              entityId: kammiBookingId,
+              entityLabel: null,
+              summary: 'Kammi-varaus vahvistettiin laskun maksun jälkeen.',
+              changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }],
+            });
+          } catch (err) {
+            console.error('Audit kammi.booking_confirmed epäonnistui:', err);
+          }
+          await trySendEmail(`kammi confirmation ${kammiBookingId}`, () =>
+            sendKammiConfirmationEmail(kammiBookingId),
+          );
+          await trySendEmail(`kammi host notice ${kammiBookingId}`, () =>
+            sendKammiHostNotificationEmail(kammiBookingId),
+          );
+        }
+      } else if (!orderId) {
+        console.warn('invoice.paid ilman orderId:ta tai kammiBookingId:tä');
       }
       break;
     }

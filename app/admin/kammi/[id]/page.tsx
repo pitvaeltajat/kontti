@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
-import { toISODate } from '@/lib/kammi';
+import { toISODate, kammiTierLabel } from '@/lib/kammi';
 import { requireSuperAdmin } from '@/lib/admin-guard';
-import { cancelKammiBookingAction } from '@/lib/actions/kammi';
+import { cancelKammiBookingAction, confirmKammiBookingAction } from '@/lib/actions/kammi';
 import { ButtonLink } from '@/components/ui/button-link';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { FormButton } from '@/components/admin/form-button';
@@ -45,10 +45,12 @@ export default async function AdminKammiBookingPage({
           <div className="flex items-center gap-2">
             <StatusBadge status={booking.status} kind="kammi" />
             <span className="text-sm text-muted-foreground">
-              {booking.nights} yötä · {booking.tier === 'SCOUT' ? 'Partiolainen' : 'Muu varaaja'}
+              {booking.nights} yötä · {kammiTierLabel(booking.tier)}
             </span>
           </div>
-          <span className="text-lg font-bold">{formatCents(booking.totalCents)}</span>
+          <span className="text-lg font-bold">
+            {booking.totalCents === 0 ? 'Maksuton' : formatCents(booking.totalCents)}
+          </span>
         </div>
 
         <dl className="grid gap-x-6 gap-y-4 pt-5 text-sm sm:grid-cols-2">
@@ -90,7 +92,24 @@ export default async function AdminKammiBookingPage({
         )}
 
         {booking.status !== 'CANCELLED' && (
-          <div className="mt-6 border-t pt-4">
+          <div className="mt-6 flex flex-wrap gap-3 border-t pt-4">
+            {booking.status === 'AWAITING_CONFIRMATION' && (
+              <form action={confirmKammiBookingAction}>
+                <input type="hidden" name="id" value={booking.id} />
+                <FormButton
+                  variant="cta"
+                  confirm={{
+                    title: 'Vahvista varaus',
+                    description: `Vahvistetaanko varaus ${fi(booking.startDate)}–${fi(booking.endDate)}? Varaajalle lähetetään vahvistus ja ovikoodi.`,
+                    confirmLabel: 'Vahvista varaus',
+                    cancelLabel: 'Älä vahvista',
+                    tone: 'default',
+                  }}
+                >
+                  Vahvista
+                </FormButton>
+              </form>
+            )}
             <form action={cancelKammiBookingAction}>
               <input type="hidden" name="id" value={booking.id} />
               <FormButton

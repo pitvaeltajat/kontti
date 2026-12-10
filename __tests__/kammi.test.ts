@@ -6,6 +6,8 @@ import {
   occupiedNights,
   isWeekendNight,
   computeKammiPrice,
+  resolveKammiBookingStatus,
+  kammiTierLabel,
   dayStatuses,
   validateBookingDates,
   rangeIsFree,
@@ -65,6 +67,29 @@ describe('pricing', () => {
     expect(mixed.weekendNights).toBe(2);
     expect(mixed.weekdayNights).toBe(1);
     expect(mixed.totalCents).toBe(25000);
+  });
+  it('charges nothing for the PITVA tier but still counts the nights', () => {
+    const pitva = computeKammiPrice('2027-01-29', '2027-02-01', 'PITVA', prices);
+    expect(pitva.weekendNights).toBe(2);
+    expect(pitva.weekdayNights).toBe(1);
+    expect(pitva.nights).toBe(3);
+    expect(pitva.totalCents).toBe(0);
+  });
+});
+
+describe('booking status and tier labels', () => {
+  it('confirms a PITVA member and holds a non-member awaiting confirmation', () => {
+    expect(resolveKammiBookingStatus('PITVA', true)).toBe('CONFIRMED');
+    expect(resolveKammiBookingStatus('PITVA', false)).toBe('AWAITING_CONFIRMATION');
+  });
+  it('keeps SCOUT and OTHER bookings pending', () => {
+    expect(resolveKammiBookingStatus('SCOUT', true)).toBe('PENDING');
+    expect(resolveKammiBookingStatus('OTHER', false)).toBe('PENDING');
+  });
+  it('labels each tier in Finnish', () => {
+    expect(kammiTierLabel('SCOUT')).toBe('Partiolainen');
+    expect(kammiTierLabel('PITVA')).toBe('PitVan käyttöön');
+    expect(kammiTierLabel('OTHER')).toBe('Muu varaaja');
   });
 });
 
