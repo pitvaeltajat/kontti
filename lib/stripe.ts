@@ -8,7 +8,7 @@ export const CHECKOUT_PAYMENT_METHOD_TYPES = [
 
 /**
  * The Stripe client for server-side calls (Checkout Sessions, webhook
- * verification). Test keys (sk_test_) while the account is in sandbox mode.
+ * verification). A restricted live key in production, sandbox keys elsewhere.
  */
 export function getStripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY;

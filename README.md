@@ -13,7 +13,7 @@ UI: **suomi**. Code, commits and comments: **englanti**.
 - Prisma + PostgreSQL (catalog + orders)
 - Auth.js (next-auth v5 beta) with Google OAuth, optional shared `.pitva.fi`
   session cookie (same pattern as Klapi/Budu/landeri)
-- Stripe Payment Element + webhook, currently in **test/sandbox mode**
+- Stripe Payment Element + webhook, **live** in production (sandbox locally)
 - Tailwind CSS v4 with the PitVa brand palette copied from Klapi's
   `styles/globals.css` (navy `#221E5D`, light blue `#BBD1FB`, wash `#ECF2FE`)
 - Vitest for the pure logic (money, slugs, checkout validation, stock)
@@ -103,8 +103,8 @@ project:
 - `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`: copy from Klapi/Budu's Google OAuth
   console entry, or its own
 - `GOOGLE_WORKSPACE_DOMAIN="pitkajarvenvaeltajat.fi"`
-- `STRIPE_SECRET_KEY`: `sk_test_…` now, `sk_live_…` when the account leaves
-  sandbox
+- `STRIPE_SECRET_KEY`: production uses a restricted live key (`rk_live_…`);
+  local/preview use the sandbox `sk_test_…`
 - `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`: the Stripe publishable key used by the
   embedded Payment Element
 - `STRIPE_WEBHOOK_SECRET`: from Dashboard → Developers → Webhooks (register
