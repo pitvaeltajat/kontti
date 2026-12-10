@@ -26,7 +26,7 @@ export function SiteBanner({
               navy text keeps enough contrast over any image. */}
           <div
             aria-hidden
-            className="absolute inset-0 -z-10 bg-gradient-to-b from-card/95 via-card/80 to-card"
+            className="absolute inset-0 -z-10 bg-gradient-to-b from-card/80 via-card/55 to-card/90"
           />
         </>
       )}
