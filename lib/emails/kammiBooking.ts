@@ -34,7 +34,7 @@ function fi(iso: string): string {
 export function renderKammiConfirmationEmail(data: KammiEmailData): EmailContent {
   const greeting = data.name ? `Hei ${escapeHtml(data.name)}!` : 'Hei!';
   const keycodeBlock = data.keycode
-    ? `<div class="info-box"><strong>Ovikoodi:</strong> ${escapeHtml(data.keycode)}</div>`
+    ? `<div class="info-box"><strong>Avainkaapin koodi:</strong> ${escapeHtml(data.keycode)}</div>`
     : '';
   const instructionsBlock = data.instructions
     ? `<h2>Ohjeet</h2><p style="white-space:pre-line">${escapeHtml(data.instructions)}</p>`

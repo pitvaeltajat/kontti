@@ -701,10 +701,10 @@ export function KammiBooking({
         </Button>
         <p className="text-center text-xs text-muted-foreground">
           {isFree
-            ? 'Ovikoodi ja ohjeet tulevat sähköpostiisi heti varauksen jälkeen.'
+            ? 'Avainkaapin koodi ja ohjeet tulevat sähköpostiisi heti varauksen jälkeen.'
             : paymentMode === 'request'
               ? 'Varaus pidetään voimassa, kunnes maksaja maksaa tai ylläpito peruu sen. Se vahvistuu maksun jälkeen.'
-              : 'Vuoro varmistuu maksamalla. Ovikoodi ja ohjeet tulevat sähköpostiin maksun jälkeen.'}
+              : 'Vuoro varmistuu maksamalla. Avainkaapin koodi ja ohjeet tulevat sähköpostiin maksun jälkeen.'}
         </p>
       </div>
 

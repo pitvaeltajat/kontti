@@ -23,8 +23,8 @@ export default async function KammiThanksPage({
         <CardContent className="flex flex-col items-center gap-4 text-center">
           <p className="text-sm text-muted-foreground">
             {free
-              ? 'Pitkäjärven Vaeltajien jäsenen varaus on maksuton. Ovikoodi ja ohjeet on lähetetty sähköpostiisi.'
-              : 'Varaus on vahvistettu. Ovikoodi ja ohjeet on lähetetty sähköpostiisi.'}
+              ? 'Pitkäjärven Vaeltajien jäsenen varaus on maksuton. Avainkaapin koodi ja ohjeet on lähetetty sähköpostiisi.'
+              : 'Varaus on vahvistettu. Avainkaapin koodi ja ohjeet on lähetetty sähköpostiisi.'}
           </p>
           <ButtonLink href="/kammi" variant="cta">
             Takaisin varauskalenteriin

@@ -183,7 +183,7 @@ export function KammiSettingsForm({
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="keycode">Ovikoodi</Label>
+        <Label htmlFor="keycode">Avainkaapin koodi</Label>
         <Input
           id="keycode"
           name="keycode"

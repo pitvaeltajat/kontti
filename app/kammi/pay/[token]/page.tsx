@@ -24,7 +24,7 @@ export default async function KammiPaymentPage({ params }: { params: Promise<{ t
           </CardHeader>
           <CardContent className="flex flex-col items-center gap-4 text-center">
             <p className="text-sm text-muted-foreground">
-              Tämä varaus on jo vahvistettu ja maksettu. Ovikoodi ja ohjeet on lähetetty
+              Tämä varaus on jo vahvistettu ja maksettu. Avainkaapin koodi ja ohjeet on lähetetty
               sähköpostiisi.
             </p>
             <ButtonLink href="/kammi" variant="cta">
