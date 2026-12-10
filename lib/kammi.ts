@@ -105,7 +105,7 @@ export function resolveKammiBookingStatus(
 }
 
 export function kammiTierLabel(tier: KammiTier): string {
-  return tier === 'SCOUT' ? 'Partiolainen' : tier === 'PITVA' ? 'PitVan käyttöön' : 'Muu varaaja';
+  return tier === 'SCOUT' ? 'Partiotoiminta' : tier === 'PITVA' ? 'PitVan käyttöön' : 'Muu varaaja';
 }
 
 export type DayStatus = {

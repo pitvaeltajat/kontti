@@ -45,7 +45,9 @@ export async function POST(req: Request) {
   const eventInfo = str(payload.eventInfo, 2000);
   const hostQuestions = str(payload.hostQuestions, 2000);
   const billingEmail =
-    typeof payload.billingEmail === 'string' && payload.billingEmail.includes('@')
+    tier !== 'PITVA' &&
+    typeof payload.billingEmail === 'string' &&
+    payload.billingEmail.includes('@')
       ? payload.billingEmail.trim().slice(0, 254)
       : null;
   const paymentMode = payload.paymentMode === 'invoice' ? 'invoice' : 'now';

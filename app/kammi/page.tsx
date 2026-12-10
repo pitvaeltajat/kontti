@@ -90,7 +90,7 @@ export default async function KammiPage() {
         <Card className="p-5 text-sm">
           <p className="font-semibold">Viikonloppu (pe–su)</p>
           <p className="mt-1 text-muted-foreground">
-            Partiolainen {formatCents(settings.weekendScoutCents)} · Muu varaaja{' '}
+            Partiotoiminta {formatCents(settings.weekendScoutCents)} · Muu varaaja{' '}
             {formatCents(settings.weekendOtherCents)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -101,7 +101,7 @@ export default async function KammiPage() {
         <Card className="p-5 text-sm">
           <p className="font-semibold">Arkivuorokausi</p>
           <p className="mt-1 text-muted-foreground">
-            Partiolainen {formatCents(settings.weekdayScoutCents)}/yö · Muu varaaja{' '}
+            Partiotoiminta {formatCents(settings.weekdayScoutCents)}/yö · Muu varaaja{' '}
             {formatCents(settings.weekdayOtherCents)}/yö
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
