@@ -16,6 +16,7 @@ export type InvoicePdfData = {
   };
   invoiceNumber: string;
   issuedAt: Date;
+  /** Ignored for a receipt. */
   dueDate: Date;
   billTo: { name: string | null; email: string | null };
   lines: { name: string; quantity: number; unitCents: number; totalCents: number }[];
@@ -27,7 +28,9 @@ export type InvoicePdfData = {
     reference: string;
     amountCents: number;
     dueDate: Date;
-  };
+  } | null;
+  /** Render a paid receipt (KUITTI) instead of an invoice: no due date, no bank details. */
+  receipt?: { paidAt: Date; method: string };
 };
 
 const A4: [number, number] = [595.28, 841.89];
@@ -96,7 +99,9 @@ function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): 
   let current = '';
   for (const word of words) {
     const pieces =
-      font.widthOfTextAtSize(word, size) > maxWidth ? breakWord(word, font, size, maxWidth) : [word];
+      font.widthOfTextAtSize(word, size) > maxWidth
+        ? breakWord(word, font, size, maxWidth)
+        : [word];
     for (const piece of pieces) {
       const test = current ? `${current} ${piece}` : piece;
       if (!current || font.widthOfTextAtSize(test, size) <= maxWidth) {
@@ -207,10 +212,11 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
       ry -= leading;
     };
 
-    putRight('LASKU', 20, bold, PRIMARY, 20);
+    putRight(data.receipt ? 'KUITTI' : 'LASKU', 20, bold, PRIMARY, 20);
     putRight(`Nro ${data.invoiceNumber}`, 9, courier, MUTED, 12);
     putRight(`Päiväys ${formatDate(data.issuedAt)}`, 9, font, MUTED, 12);
-    putRight(`Eräpäivä ${formatDate(data.dueDate)}`, 9, font, MUTED, 12);
+    if (data.receipt) putRight(`Maksettu ${formatDate(data.receipt.paidAt)}`, 9, font, MUTED, 12);
+    else putRight(`Eräpäivä ${formatDate(data.dueDate)}`, 9, font, MUTED, 12);
 
     // The divider sits below the TALLER column so the seller block can never
     // collide with the bill-to block.
@@ -223,7 +229,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
   const drawRunningHeader = (page: PDFPage) => {
     let y = height - MARGIN;
     draw(page, data.seller.legalName, { x: LEFT, y, size: 10, font: bold, maxWidth: 280 });
-    draw(page, `Lasku ${data.invoiceNumber}`, {
+    draw(page, `${data.receipt ? 'Kuitti' : 'Lasku'} ${data.invoiceNumber}`, {
       x: RIGHT,
       y,
       size: 9,
@@ -240,7 +246,13 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
   // ── Bill-to ────────────────────────────────────────────────────────────────
   const drawBillTo = (page: PDFPage, startY: number) => {
     let y = startY;
-    draw(page, 'LASKUTETTAVA', { x: LEFT, y, size: 8, font: bold, color: MUTED });
+    draw(page, data.receipt ? 'ASIAKAS' : 'LASKUTETTAVA', {
+      x: LEFT,
+      y,
+      size: 8,
+      font: bold,
+      color: MUTED,
+    });
     y -= 13;
     draw(page, data.billTo.name || ' ', { x: LEFT, y, size: 11, font: bold, maxWidth: 300 });
     y -= 13;
@@ -262,9 +274,33 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
     const usedFont = header ? bold : font;
     const color = header ? MUTED : PRIMARY;
     draw(page, cells.name, { x: LEFT, y, size, font: usedFont, color, maxWidth: NAME_MAX });
-    draw(page, cells.qty, { x: COL_QTY, y, size, font: usedFont, color, align: 'right', maxWidth: 45 });
-    draw(page, cells.unit, { x: COL_UNIT, y, size, font: usedFont, color, align: 'right', maxWidth: 70 });
-    draw(page, cells.total, { x: COL_TOTAL, y, size, font: usedFont, color, align: 'right', maxWidth: 80 });
+    draw(page, cells.qty, {
+      x: COL_QTY,
+      y,
+      size,
+      font: usedFont,
+      color,
+      align: 'right',
+      maxWidth: 45,
+    });
+    draw(page, cells.unit, {
+      x: COL_UNIT,
+      y,
+      size,
+      font: usedFont,
+      color,
+      align: 'right',
+      maxWidth: 70,
+    });
+    draw(page, cells.total, {
+      x: COL_TOTAL,
+      y,
+      size,
+      font: usedFont,
+      color,
+      align: 'right',
+      maxWidth: 80,
+    });
   };
 
   const drawTableHeader = (page: PDFPage, startY: number) => {
@@ -301,8 +337,20 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
     }
     lines.forEach((ln, i) => draw(page, ln, { x: LEFT, y: y - i * ROW_LINE_H, size: 9 }));
     draw(page, String(item.quantity), { x: COL_QTY, y, size: 9, align: 'right', maxWidth: 45 });
-    draw(page, formatCents(item.unitCents), { x: COL_UNIT, y, size: 9, align: 'right', maxWidth: 70 });
-    draw(page, formatCents(item.totalCents), { x: COL_TOTAL, y, size: 9, align: 'right', maxWidth: 80 });
+    draw(page, formatCents(item.unitCents), {
+      x: COL_UNIT,
+      y,
+      size: 9,
+      align: 'right',
+      maxWidth: 70,
+    });
+    draw(page, formatCents(item.totalCents), {
+      x: COL_TOTAL,
+      y,
+      size: 9,
+      align: 'right',
+      maxWidth: 80,
+    });
     return Math.max(15, lines.length * ROW_LINE_H + 3);
   };
 
@@ -334,18 +382,31 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
       borderWidth: 1,
     });
 
-    draw(page, 'Maksutiedot', { x: LEFT + 14, y: startY - 18, size: 11, font: bold });
+    draw(page, data.receipt ? 'Maksettu' : 'Maksutiedot', {
+      x: LEFT + 14,
+      y: startY - 18,
+      size: 11,
+      font: bold,
+    });
 
     const valueX = LEFT + 130;
     const valueMax = CONTENT_W - 130 - 8;
-    const rows: [string, string, PDFFont][] = [
-      ['Saaja', data.payment.accountHolder, bold],
-      ['IBAN', data.payment.iban, courierBold],
-      ['BIC', data.payment.bic, courierBold],
-      ['RF-viite', data.payment.reference, courierBold],
-      ['Eräpäivä', formatDate(data.payment.dueDate), bold],
-      ['Summa', formatCents(data.payment.amountCents), bold],
-    ];
+    const rows: [string, string, PDFFont][] = data.receipt
+      ? [
+          ['Maksupäivä', formatDate(data.receipt.paidAt), bold],
+          ['Maksutapa', data.receipt.method, bold],
+          ['Summa', formatCents(data.totalCents), bold],
+        ]
+      : !data.payment
+        ? []
+        : [
+            ['Saaja', data.payment.accountHolder, bold],
+            ['IBAN', data.payment.iban, courierBold],
+            ['BIC', data.payment.bic, courierBold],
+            ['RF-viite', data.payment.reference, courierBold],
+            ['Eräpäivä', formatDate(data.payment.dueDate), bold],
+            ['Summa', formatCents(data.payment.amountCents), bold],
+          ];
     let py = startY - 38;
     for (const [label, value, valueFont] of rows) {
       if (!String(value).trim()) continue;
@@ -354,7 +415,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
       py -= 14;
     }
     // The fallback copy depends on whether there is a usable account at all.
-    if (!data.payment.iban.trim()) {
+    if (!data.receipt && !data.payment?.iban.trim()) {
       draw(page, 'Maksutiedot toimitetaan erikseen.', {
         x: LEFT + 14,
         y: py,
@@ -381,7 +442,12 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
 
   const drawFooter = (page: PDFPage, pageNum: number, pageCount: number) => {
     fLines.forEach((ln, i) => {
-      draw(page, ln, { x: LEFT, y: MARGIN + (fLines.length - 1 - i) * FOOTER_LINE_H, size: 8, color: MUTED });
+      draw(page, ln, {
+        x: LEFT,
+        y: MARGIN + (fLines.length - 1 - i) * FOOTER_LINE_H,
+        size: 8,
+        color: MUTED,
+      });
     });
     draw(page, `Sivu ${pageNum} / ${pageCount}`, {
       x: RIGHT,

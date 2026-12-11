@@ -22,9 +22,9 @@ export default async function KammiThanksPage({
       : 'Maksu onnistui';
 
   const copy = free
-    ? 'Pitkäjärven Vaeltajien jäsenen varaus on maksuton. Avainkaapin koodi ja ohjeet on lähetetty sähköpostiisi.'
+    ? 'PitVan käyttöön -varaus on vahvistettu. Avainkaapin koodi ja ohjeet on lähetetty sähköpostiisi.'
     : pending
-      ? 'Kämppäisäntä vahvistaa varauksen pian. Saat vahvistuksen ja ovikoodin sähköpostiisi.'
+      ? 'Kämppäisäntä vahvistaa varauksen pian. Saat vahvistuksen ja avainkaapin koodin sähköpostiisi.'
       : invoice
         ? 'Lasku on lähetetty sähköpostiisi. Varaus vahvistuu, kun lasku on maksettu.'
         : 'Varaus on vahvistettu. Avainkaapin koodi ja ohjeet on lähetetty sähköpostiisi.';

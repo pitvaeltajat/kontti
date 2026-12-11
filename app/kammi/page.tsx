@@ -12,7 +12,7 @@ import { Card } from '@/components/ui/card';
 export const metadata: Metadata = {
   title: 'Kammin varaus',
   description:
-    'Tarkista Kammin vapaat päivät, varaa vuoro ja maksa verkossa. Saat ovikoodin sähköpostitse.',
+    'Tarkista Kammin vapaat päivät, varaa vuoro ja maksa verkossa. Saat avainkaapin koodin sähköpostitse.',
   openGraph: {
     title: 'Kammin varaus · Kontti',
     description: 'Tarkista Kammin vapaat päivät ja varaa oma vuorosi.',
@@ -80,9 +80,9 @@ export default async function KammiPage() {
       )}
       {!settings.heroImageUrl && <h1 className="text-2xl font-bold">Kammin varaus</h1>}
       <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-        Tarkista kalenterista vapaat päivät ja valitse itsellesi sopiva vuoro. PitVan käyttöön
-        -varaus vahvistuu jäsenelle heti, muille kämppäisäntä vahvistaa erikseen. Maksullinen
-        varaus vahvistuu, kun maksu on suoritettu. Saat ovikoodin ja ohjeet sähköpostitse.
+        Tarkista kalenterista vapaat päivät ja valitse itsellesi sopiva vuoro. Maksullinen varaus
+        vahvistuu, kun maksu on suoritettu. PitVan käyttöön -varauksen vahvistaa kämppäisäntä. Saat
+        avainkaapin koodin ja ohjeet sähköpostitse.
       </p>
 
       {/* Price list */}
@@ -112,8 +112,8 @@ export default async function KammiPage() {
           <p className="font-semibold">PitVan käyttöön</p>
           <p className="mt-1 text-muted-foreground">Maksuton.</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Vain PitVan toimintaan. Jäsenelle vahvistetaan heti, muille kämppäisäntä vahvistaa
-            erikseen.
+            Vain PitVan toimintaan. Kämppäisäntä vahvistaa varauksen. Kirjautuneelle PitVan
+            ylläpitäjälle varaus vahvistuu heti.
           </p>
         </Card>
       </div>

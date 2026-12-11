@@ -18,6 +18,8 @@ export {
 } from './orderEmails';
 export {
   renderKammiConfirmationEmail,
+  renderKammiCancellationEmail,
+  renderKammiReceiptPdf,
   sendKammiConfirmationEmail,
   sendKammiCancellationEmail,
   renderKammiFeedbackEmail,
