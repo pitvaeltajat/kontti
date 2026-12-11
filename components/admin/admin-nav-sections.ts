@@ -36,6 +36,7 @@ export function adminNavSections(superadmin: boolean): AdminNavSection[] {
             label: 'Kammi',
             links: [
               { href: '/admin/kammi', label: 'Varaukset' },
+              { href: '/admin/kammi/pace', label: 'Varaustahti' },
               { href: '/admin/kammi/settings', label: 'Asetukset' },
             ],
           },
@@ -61,7 +62,9 @@ export function isAdminNavActive(href: string, pathname: string): boolean {
     ? pathname === '/admin'
     : href === '/admin/kammi'
       ? pathname === href ||
-        (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/settings`))
+        (pathname.startsWith(`${href}/`) &&
+          !pathname.startsWith(`${href}/settings`) &&
+          !pathname.startsWith(`${href}/pace`))
       : href === '/admin/settings'
         ? pathname === href ||
           (pathname.startsWith(`${href}/`) && !pathname.startsWith(`${href}/laskutus`))
