@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CheckoutElementsProvider,
@@ -10,6 +10,7 @@ import {
 } from '@stripe/react-stripe-js/checkout';
 import { loadStripe } from '@stripe/stripe-js';
 import type { StripeExpressCheckoutElementConfirmEvent } from '@stripe/stripe-js';
+import type { OrderStatus } from '@prisma/client';
 import { CheckCircle2, Copy, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,6 +25,9 @@ const stripePromise = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
   : null;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const POLL_INTERVAL_MS = 1500;
+const MAX_ATTEMPTS = 8;
 
 export function EventPayment({
   token,
@@ -40,7 +44,7 @@ export function EventPayment({
   dates: string;
   participants: { id: string; name: string; cancelled: boolean }[];
   total: string;
-  status: string;
+  status: OrderStatus;
   registrationDeadline: string | null;
   canCancel: boolean;
 }) {
@@ -51,7 +55,7 @@ export function EventPayment({
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currentStatus, setCurrentStatus] = useState(status);
+  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<
     { kind: 'all' } | { kind: 'participant'; id: string; name: string } | null
   >(null);
@@ -70,6 +74,49 @@ export function EventPayment({
       `Hei! Olen ilmoittautunut partiotapahtumaan ${eventName}${dates ? ` (${dates})` : ''}. Hinta on ${total}. Voit maksaa ilmoittautumisen tästä: ${url}`,
     [dates, eventName, total, url],
   );
+
+  useEffect(() => {
+    if (!pendingSessionId) return;
+    const sessionId = pendingSessionId;
+    let aborted = false;
+    let attempts = 0;
+    let timer: number | null = null;
+
+    async function poll() {
+      if (aborted) return;
+      attempts += 1;
+      try {
+        const response = await fetch(
+          `/api/success/order-status?session_id=${encodeURIComponent(sessionId)}`,
+          { cache: 'no-store' },
+        );
+        if (response.ok) {
+          const data = (await response.json()) as { status?: OrderStatus };
+          if (data.status === 'PAID' || data.status === 'COMPLETED' || data.status === 'CANCELLED') {
+            if (aborted) return;
+            setPendingSessionId(null);
+            router.refresh();
+            return;
+          }
+        }
+      } catch {
+        // Network errors keep polling until the attempt cap.
+      }
+      if (aborted) return;
+      if (attempts >= MAX_ATTEMPTS) {
+        setPendingSessionId(null);
+        return;
+      }
+      timer = window.setTimeout(poll, POLL_INTERVAL_MS);
+    }
+
+    void poll();
+
+    return () => {
+      aborted = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [pendingSessionId, router]);
 
   async function share() {
     if (navigator.share) {
@@ -142,8 +189,8 @@ export function EventPayment({
     }
   }
 
-  const paid = currentStatus === 'PAID' || currentStatus === 'COMPLETED';
-  const cancelled = currentStatus === 'CANCELLED';
+  const paid = status === 'PAID' || status === 'COMPLETED';
+  const cancelled = status === 'CANCELLED';
 
   function openCancelAll() {
     setCancelError(null);
@@ -173,20 +220,17 @@ export function EventPayment({
       const data = (await response.json()) as {
         error?: string;
         cancelled?: boolean;
-        orderCancelled?: boolean;
       };
       if (!response.ok || !data.cancelled) {
         setCancelError(data.error ?? 'Ilmoittautumista ei voitu perua.');
         return;
       }
       if (target.kind === 'all') {
-        setCurrentStatus('CANCELLED');
         toast.success(
           participants.length > 1 ? 'Ilmoittautumiset peruttu' : 'Ilmoittautuminen peruttu',
           { description: 'Maksulinkki ei ole enää käytettävissä.' },
         );
       } else {
-        if (data.orderCancelled) setCurrentStatus('CANCELLED');
         toast.success('Ilmoittautuminen peruttu', {
           description: `${target.name} on poistettu ilmoittautumisesta.`,
         });
@@ -225,7 +269,7 @@ export function EventPayment({
           ) : (
             <Share2 className="size-12 text-primary" />
           )}
-          <CardTitle>
+          <CardTitle aria-live="polite">
             {paid
               ? 'Ilmoittautuminen on maksettu'
               : cancelled
@@ -365,7 +409,7 @@ export function EventPayment({
                       elementsOptions: { appearance: { theme: 'stripe' } },
                     }}
                   >
-                    <EventPaymentForm />
+                    <EventPaymentForm onConfirmed={setPendingSessionId} />
                   </CheckoutElementsProvider>
                 )}
               </section>
@@ -429,8 +473,7 @@ export function EventPayment({
   );
 }
 
-function EventPaymentForm() {
-  const router = useRouter();
+function EventPaymentForm({ onConfirmed }: { onConfirmed: (sessionId: string) => void }) {
   const checkoutState = useCheckoutElements();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -458,12 +501,12 @@ function EventPaymentForm() {
         setError(result.error.message ?? 'Maksu epäonnistui.');
         return;
       }
-      fetch('/api/checkout/confirm', {
+      await fetch('/api/checkout/confirm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: result.session.id }),
       }).catch(() => {});
-      router.refresh();
+      onConfirmed(result.session.id);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Maksu epäonnistui.';
       expressCheckoutConfirmEvent?.paymentFailed({ message });
