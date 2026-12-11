@@ -11,7 +11,7 @@ export function TrustCard({ className }: { className?: string }) {
         Turvallinen maksu
       </h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        Maksun välittää Stripe. Korttitietojasi ei tallenneta Konttiin.
+        Maksun välittää Stripe. Maksutietojasi ei tallenneta Konttiin.
       </p>
       <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Maksutavat">
         {paymentMethods.map((method) => (

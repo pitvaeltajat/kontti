@@ -140,8 +140,8 @@ export default async function InvoiceSuccessPage({
               <>
                 {paid ? (
                   <p className="text-sm text-muted-foreground">
-                    Maksu on kirjautunut tilille ja ilmoittautuminen on vahvistettu. Maksutietoja
-                    ei enää näytetä.
+                    Maksu on kirjautunut tilille ja ilmoittautuminen on vahvistettu. Maksutietoja ei
+                    enää näytetä.
                   </p>
                 ) : batchPending ? (
                   <p className="text-sm text-muted-foreground">
@@ -193,8 +193,7 @@ export default async function InvoiceSuccessPage({
                     <div>
                       <h3 className="text-base font-bold">Maksutiedot</h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        Maksa lasku tilisiirtona alla oleville tiedoille. Tili on varattu tälle
-                        laskulle.
+                        Maksa lasku alla näkyvälle tilille.
                       </p>
                     </div>
                     <dl className="grid gap-2.5 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-4 sm:gap-y-1">

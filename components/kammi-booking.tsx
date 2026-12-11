@@ -612,7 +612,7 @@ export function KammiBooking({
             />
           </Field>
           <Field
-            label="Sähköposti (ohjeet ja ovikoodi tähän)"
+            label="Sähköposti (ohjeet lähetetään tähän)"
             htmlFor="k-email"
             required
             error={fieldErrors.email}
@@ -689,9 +689,6 @@ export function KammiBooking({
                 />
                 <span>
                   <span className="font-medium">Maksa nyt</span>
-                  <span className="block text-xs text-muted-foreground">
-                    Maksu avautuu heti Stripe-maksusivulla.
-                  </span>
                 </span>
               </label>
               <label

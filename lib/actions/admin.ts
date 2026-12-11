@@ -336,7 +336,7 @@ export async function saveItem(
       (startsAt ? defaultRegistrationDeadline(startsAt) : null))
     : null;
   if (isEvent && registrationDeadline && startsAt && registrationDeadline > startsAt) {
-    return { error: 'IlmoDL ei voi olla tapahtuman alkamisen jälkeen.' };
+    return { error: 'Ilmo-DL ei voi olla tapahtuman alkamisen jälkeen.' };
   }
   const hidden = formData.get('hidden') === 'on';
   // Leaders' discount is an event-only opt-in (a leaderOnly code discounts it).

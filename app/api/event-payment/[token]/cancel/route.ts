@@ -38,7 +38,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     : null;
   if (!canCancelEventRegistration(deadline)) {
     return NextResponse.json(
-      { error: 'IlmoDL on päättynyt. Ilmoittautumista ei voi enää perua tämän linkin kautta.' },
+      {
+        error:
+          'Ilmoittautuminen on päättynyt. Ilmoittautumista ei voi enää perua tämän linkin kautta.',
+      },
       { status: 400 },
     );
   }

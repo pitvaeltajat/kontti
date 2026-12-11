@@ -209,9 +209,9 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
             <p className="mt-2">{infoBody}</p>
             {item.isEvent && item.registrationDeadline && (
               <p className="mt-3 border-t pt-3">
-                Ilmoittautuminen tapahtumiin, retkille ja leireille on sitova. Ilmoittautumisen voi
-                peruuttaa {item.registrationDeadline.toLocaleDateString('fi-FI')} mennessä. Sen
-                jälkeen maksun saa takaisin vain lääkärintodistusta vastaan.
+                Ilmoittautuminen tapahtumiin on sitova. Ilmoittautumisen voi peruuttaa{' '}
+                {item.registrationDeadline.toLocaleDateString('fi-FI')} mennessä. Sen jälkeen maksun
+                saa takaisin vain terveydellisistä syistä.
               </p>
             )}
           </Card>
