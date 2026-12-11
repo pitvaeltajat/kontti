@@ -89,6 +89,10 @@ against production from an agent.
 The site is live and can handle real money. Every commit must be verified and
 tested before it reaches `main`.
 
+- Start each agentic session on its own branch: create and switch to a fresh
+  branch (e.g. `git switch -c <short-topic>`) before making any change, so
+  concurrent agents sharing this local checkout do not collide. Never work
+  directly on `main`.
 - Run the full gate locally before committing: `pnpm type-check`, `pnpm lint`,
   `pnpm test`, and `pnpm build`. All four must pass.
 - `main` is protected by the `protect-main` ruleset: no direct pushes, no
