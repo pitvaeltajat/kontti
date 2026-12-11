@@ -70,7 +70,7 @@ export function computePace(
   bookings: PaceBooking[],
   group: PaceGroup,
   now: Date,
-  pastYears = 6,
+  pastYears = 5,
 ): PaceTable {
   const nowYM = helsinkiYearMonth(now);
   const firstYear = nowYM.year - pastYears;
@@ -86,9 +86,10 @@ export function computePace(
     const row = counts.get(year);
     if (!row) continue;
     const made = helsinkiYearMonth(b.madeAt);
-    // Made before the year began → Ennakko; made after it ended → December.
-    const point = made.year < year ? 0 : made.year > year ? 12 : made.month;
-    row[point] += 1;
+    // Entered after the year ended = a record added afterwards, not a booking
+    // made in advance: it says nothing about pace (yearTotals still counts it).
+    if (made.year > year) continue;
+    row[made.year < year ? 0 : made.month] += 1;
   }
 
   const years: PaceSeries[] = [];
