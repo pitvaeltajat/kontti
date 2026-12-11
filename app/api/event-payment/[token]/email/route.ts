@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendEventPaymentLinkEmail } from '@/lib/emails';
@@ -49,7 +50,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       changes: null,
     });
   } catch (err) {
-    console.error('Audit order.receipt_email_set epäonnistui:', err);
+    await reportError('Audit order.receipt_email_set epäonnistui:', err);
   }
   await sendEventPaymentLinkEmail(order.id, email);
   return NextResponse.json({ sent: true });

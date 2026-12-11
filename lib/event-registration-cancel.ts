@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 
@@ -97,8 +98,9 @@ export async function cancelParticipantRegistration(
     if (!participant) throw new CancelError('Ilmoittautumista ei löydy.', 404);
     assertCancellable(participant, options.orderId);
   } catch (error) {
-    if (error instanceof CancelError) return { ok: false, error: error.message, status: error.status };
-    console.error('Ilmoittautumisen peruminen epäonnistui:', error);
+    if (error instanceof CancelError)
+      return { ok: false, error: error.message, status: error.status };
+    await reportError('Ilmoittautumisen peruminen epäonnistui:', error);
     return { ok: false, error: 'Ilmoittautumisen peruminen epäonnistui.', status: 500 };
   }
 
@@ -130,7 +132,7 @@ export async function cancelParticipantRegistration(
       );
       refundedCents = participantPriceCents;
     } catch (error) {
-      console.error('Tapahtumamaksun osapalautus epäonnistui:', error);
+      await reportError('Tapahtumamaksun osapalautus epäonnistui:', error);
       return {
         ok: false,
         error: 'Maksua ei voitu palauttaa automaattisesti. Ota yhteyttä ylläpitoon.',
@@ -199,7 +201,7 @@ export async function cancelParticipantRegistration(
         const session = await getStripe().checkout.sessions.retrieve(result.stripeSessionId);
         if (session.status === 'open') await getStripe().checkout.sessions.expire(session.id);
       } catch (error) {
-        console.error('Vanhan checkout-istunnon sulkeminen epäonnistui:', error);
+        await reportError('Vanhan checkout-istunnon sulkeminen epäonnistui:', error);
       }
       await prisma.order.update({
         where: { id: result.orderId },
@@ -214,15 +216,15 @@ export async function cancelParticipantRegistration(
       refundedCents,
     };
   } catch (error) {
-    if (error instanceof CancelError) return { ok: false, error: error.message, status: error.status };
-    console.error('Ilmoittautumisen peruminen epäonnistui:', error);
+    if (error instanceof CancelError)
+      return { ok: false, error: error.message, status: error.status };
+    await reportError('Ilmoittautumisen peruminen epäonnistui:', error);
     return { ok: false, error: 'Ilmoittautumisen peruminen epäonnistui.', status: 500 };
   }
 }
 
 export type RefundPaymentResult =
-  | { ok: true; refundedCents: number }
-  | { ok: false; error: string; status: number };
+  { ok: true; refundedCents: number } | { ok: false; error: string; status: number };
 
 function isChargeAlreadyRefunded(error: unknown): boolean {
   return (
@@ -268,7 +270,7 @@ async function refundStripePayment(
     if (isChargeAlreadyRefunded(error)) {
       return { ok: true, refundedCents: amount };
     }
-    console.error('Maksun palautus epäonnistui:', error);
+    await reportError('Maksun palautus epäonnistui:', error);
     return {
       ok: false,
       error: 'Maksua ei voitu palauttaa. Yritä uudelleen tai käsittele palautus Stripen kautta.',
@@ -329,7 +331,7 @@ export async function refundParticipantPayment(
       data: { refundedAt: new Date() },
     });
   } catch (error) {
-    console.error('Palautuksen kirjaaminen epäonnistui:', error);
+    await reportError('Palautuksen kirjaaminen epäonnistui:', error);
     return {
       ok: false,
       error: 'Maksu palautettiin, mutta kirjausta ei voitu tallentaa. Tarkista ilmoittautuminen.',

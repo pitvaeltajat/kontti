@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -58,10 +59,14 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   try {
-    const response = await fetch(sourceUrl, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+    const response = await fetch(sourceUrl, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    });
     if (!response.ok) throw new Error(`Kuvat.fi-kuvan haku epäonnistui (${response.status}).`);
     const contentType = response.headers.get('content-type')?.split(';', 1)[0] ?? '';
-    if (!contentType.startsWith('image/')) throw new Error('Kuvat.fi ei palauttanut kuvatiedostoa.');
+    if (!contentType.startsWith('image/'))
+      throw new Error('Kuvat.fi ei palauttanut kuvatiedostoa.');
     const contentLength = Number(response.headers.get('content-length') ?? 0);
     if (contentLength > MAX_SOURCE_BYTES) throw new Error('Kuvat.fi-kuva on liian suuri.');
     const source = Buffer.from(await response.arrayBuffer());
@@ -88,7 +93,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
     return NextResponse.json({ publicUrl: `${publicBase.replace(/\/$/, '')}/${key}` });
   } catch (error) {
-    console.error('Kuvat.fi-kuvan tuonti epäonnistui:', error);
+    await reportError('Kuvat.fi-kuvan tuonti epäonnistui:', error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Kuvat.fi-kuvan tuonti epäonnistui.' },
       { status: 502 },

@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { getInvoiceSettings } from '@/lib/invoiceSettings';
@@ -167,7 +168,7 @@ export async function createAndFinalizeKammiInvoice(
         await getStripe().customers.del(createdCustomerId);
       } catch {}
     }
-    console.error('Kammi-laskun luonti epäonnistui:', err);
+    await reportError('Kammi-laskun luonti epäonnistui:', err);
     return { ok: false, error: err instanceof Error ? err.message : 'Laskun luonti epäonnistui.' };
   }
 }

@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
@@ -393,7 +394,7 @@ export async function POST(req: Request) {
         ],
       });
     } catch (err) {
-      console.error('Audit order.created epäonnistui:', err);
+      await reportError('Audit order.created epäonnistui:', err);
     }
   };
 
@@ -412,7 +413,7 @@ export async function POST(req: Request) {
         ],
       });
     } catch (err) {
-      console.error('Audit order.paid epäonnistui:', err);
+      await reportError('Audit order.paid epäonnistui:', err);
     }
   };
 
@@ -550,7 +551,7 @@ export async function POST(req: Request) {
     // Roll the order back so an unconfigured/errored Stripe does not litter
     // the admin with abandoned orders.
     await prisma.order.delete({ where: { id: order.id } }).catch(() => {});
-    console.error('Checkout-sessionin luonti epäonnistui:', err);
+    await reportError('Checkout-sessionin luonti epäonnistui:', err);
     return NextResponse.json(
       { error: 'Maksua ei voitu aloittaa. Yritä uudelleen tai ota yhteyttä ylläpitoon.' },
       { status: 500 },

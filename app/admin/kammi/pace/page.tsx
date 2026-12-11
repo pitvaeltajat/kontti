@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import type { Metadata } from 'next';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { kammiCalendarConfigured } from '@/lib/googleCalendar';
@@ -65,7 +66,7 @@ export default async function KammiPacePage() {
   try {
     bookings = await loadKammiPaceBookings(now);
   } catch (err) {
-    console.error('Kammin varaustahdin lataus epäonnistui:', err);
+    await reportError('Kammin varaustahdin lataus epäonnistui:', err);
     return (
       <p className="text-sm text-destructive">
         Kammin kalenteria ei voitu lukea. Yritä hetken kuluttua uudelleen.

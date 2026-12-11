@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
 import { prisma } from '@/lib/prisma';
@@ -39,7 +40,7 @@ async function handlePaidSession(session: Stripe.Checkout.Session) {
           ],
         });
       } catch (err) {
-        console.error('Audit order.paid epäonnistui:', err);
+        await reportError('Audit order.paid epäonnistui:', err);
       }
       await trySendEmail(`order receipt ${orderId}`, () => sendOrderReceiptEmail(orderId));
       await trySendEmail(`new-order notice ${orderId}`, () => sendNewOrderAdminEmail(orderId));
@@ -61,7 +62,7 @@ async function handlePaidSession(session: Stripe.Checkout.Session) {
           changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }],
         });
       } catch (err) {
-        console.error('Audit kammi.booking_confirmed epäonnistui:', err);
+        await reportError('Audit kammi.booking_confirmed epäonnistui:', err);
       }
       await trySendEmail(`kammi confirmation ${bookingId}`, () =>
         sendKammiConfirmationEmail(bookingId),
@@ -170,7 +171,7 @@ export async function POST(req: Request) {
               changes: null,
             });
           } catch (err) {
-            console.error('Audit kammi.booking_cancelled epäonnistui:', err);
+            await reportError('Audit kammi.booking_cancelled epäonnistui:', err);
           }
         }
       }
@@ -196,7 +197,7 @@ export async function POST(req: Request) {
               changes: [{ field: 'status', before: 'RECEIVED', after: 'CANCELLED' }],
             });
           } catch (err) {
-            console.error('Audit order.cancelled epäonnistui:', err);
+            await reportError('Audit order.cancelled epäonnistui:', err);
           }
         }
       } else if (session.metadata?.kammiBookingId) {
@@ -220,7 +221,7 @@ export async function POST(req: Request) {
               changes: null,
             });
           } catch (err) {
-            console.error('Audit kammi.booking_cancelled epäonnistui:', err);
+            await reportError('Audit kammi.booking_cancelled epäonnistui:', err);
           }
         }
       }
@@ -255,7 +256,7 @@ export async function POST(req: Request) {
               ],
             });
           } catch (err) {
-            console.error('Audit order.paid epäonnistui:', err);
+            await reportError('Audit order.paid epäonnistui:', err);
           }
           await trySendEmail(`order receipt ${orderId}`, () => sendOrderReceiptEmail(orderId));
           await trySendEmail(`new-order notice ${orderId}`, () => sendNewOrderAdminEmail(orderId));
@@ -284,7 +285,7 @@ export async function POST(req: Request) {
               changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }],
             });
           } catch (err) {
-            console.error('Audit kammi.booking_confirmed epäonnistui:', err);
+            await reportError('Audit kammi.booking_confirmed epäonnistui:', err);
           }
           await trySendEmail(`kammi confirmation ${kammiBookingId}`, () =>
             sendKammiConfirmationEmail(kammiBookingId),

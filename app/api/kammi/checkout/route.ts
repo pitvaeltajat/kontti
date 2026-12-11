@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getStripe, CHECKOUT_PAYMENT_METHOD_TYPES } from '@/lib/stripe';
@@ -141,7 +142,7 @@ export async function POST(req: Request) {
         ],
       });
     } catch (err) {
-      console.error('Audit kammi.booking_created epäonnistui:', err);
+      await reportError('Audit kammi.booking_created epäonnistui:', err);
     }
     if (status === 'CONFIRMED') {
       // Confirmed immediately - send the keycode and notify the host.
@@ -182,7 +183,7 @@ export async function POST(req: Request) {
         ],
       });
     } catch (err) {
-      console.error('Audit kammi.booking_created epäonnistui:', err);
+      await reportError('Audit kammi.booking_created epäonnistui:', err);
     }
   };
 
@@ -245,7 +246,7 @@ export async function POST(req: Request) {
   } catch (err) {
     // Release the hold so a failed Stripe init doesn't block the dates.
     await cancelKammiBooking(booking.id).catch(() => {});
-    console.error('Kammi-checkoutin luonti epäonnistui:', err);
+    await reportError('Kammi-checkoutin luonti epäonnistui:', err);
     return NextResponse.json(
       { error: 'Maksua ei voitu aloittaa. Yritä uudelleen.' },
       { status: 500 },

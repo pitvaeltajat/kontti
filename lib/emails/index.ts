@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 /**
  * Every outgoing email lives here (mirrors klapi's utils/emails/): one module
  * holds a pure `render*Email` plus a `send*Email` that loads the data and hands
@@ -22,6 +23,8 @@ export {
   renderKammiReceiptPdf,
   sendKammiConfirmationEmail,
   sendKammiCancellationEmail,
+  sendKammiHostCancellationEmail,
+  renderKammiHostCancellationEmail,
   renderKammiFeedbackEmail,
   sendKammiFeedbackEmail,
   sendKammiHostNotificationEmail,
@@ -42,6 +45,6 @@ export async function trySendEmail(label: string, send: () => Promise<void>): Pr
     await send();
     console.log(`Sent ${label}`);
   } catch (error) {
-    console.error(`Error sending ${label}:`, error);
+    await reportError(`Error sending ${label}:`, error);
   }
 }

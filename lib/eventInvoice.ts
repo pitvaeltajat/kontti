@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { prisma } from '@/lib/prisma';
 import { getStripe } from '@/lib/stripe';
 import { getInvoiceSettings } from '@/lib/invoiceSettings';
@@ -21,9 +22,7 @@ export function isInvoicePending(order: {
   invoiceSentAt: Date | null;
 }): boolean {
   return (
-    order.status === 'RECEIVED' &&
-    order.invoiceAccessToken !== null &&
-    order.invoiceSentAt === null
+    order.status === 'RECEIVED' && order.invoiceAccessToken !== null && order.invoiceSentAt === null
   );
 }
 
@@ -229,7 +228,7 @@ export async function createAndFinalizeEventInvoice(
         await getStripe().customers.del(createdCustomerId);
       } catch {}
     }
-    console.error('Tapahtumalaskun luonti epäonnistui:', err);
+    await reportError('Tapahtumalaskun luonti epäonnistui:', err);
     return { ok: false, error: err instanceof Error ? err.message : 'Laskun luonti epäonnistui.' };
   }
 }
