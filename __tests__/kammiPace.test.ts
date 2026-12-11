@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computePace, yearTotals, looksPitva, type PaceBooking } from '@/lib/kammiPace';
+import { computePace, looksPitva, type PaceBooking } from '@/lib/kammiPace';
 import { isAdminNavActive } from '@/components/admin/admin-nav-sections';
 
 const b = (startISO: string, made: string, isPitva = false): PaceBooking => ({
@@ -54,16 +54,6 @@ describe('computePace', () => {
     const at = (t: typeof pitva, y: number) => t.years.find((s) => s.year === y)!.points[3];
     expect(at(pitva, 2026)).toBe(1);
     expect(at(other, 2026)).toBe(2);
-  });
-});
-
-describe('yearTotals', () => {
-  it('counts per stay year, split PitVa / others', () => {
-    expect(yearTotals(bookings)).toEqual([
-      { year: 2025, pitva: 1, other: 2 },
-      { year: 2026, pitva: 1, other: 2 },
-      { year: 2027, pitva: 0, other: 1 },
-    ]);
   });
 });
 

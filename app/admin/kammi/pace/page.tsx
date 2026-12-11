@@ -2,13 +2,7 @@ import type { Metadata } from 'next';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { kammiCalendarConfigured } from '@/lib/googleCalendar';
 import { loadKammiPaceBookings } from '@/lib/kammiPaceData';
-import {
-  computePace,
-  yearTotals,
-  PACE_MONTHS,
-  type PaceGroup,
-  type PaceTable,
-} from '@/lib/kammiPace';
+import { computePace, PACE_MONTHS, type PaceGroup, type PaceTable } from '@/lib/kammiPace';
 import { Card } from '@/components/ui/card';
 import { KammiPaceChart } from '@/components/admin/kammi-pace-chart';
 
@@ -78,8 +72,6 @@ export default async function KammiPacePage() {
       </p>
     );
   }
-  const totals = yearTotals(bookings);
-  const maxTotal = Math.max(1, ...totals.map((t) => t.pitva + t.other));
 
   return (
     <div className="space-y-6">
@@ -88,9 +80,9 @@ export default async function KammiPacePage() {
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
           Montako varausta kullekin vuodelle on kertynyt kuukausittain. Varaus lasketaan sille
           vuodelle, jolloin vierailu alkaa, siitä hetkestä kun se tehtiin. Ennakko = edellisen
-          vuoden puolella tehdyt varaukset. Vuoden päätyttyä jälkikäteen kirjatut varaukset näkyvät
-          vain vuosittaisissa määrissä. Tiedot tulevat Kammin varauskalenterista; PitVa = varauksen
-          taho tai otsikko mainitsee PitVan.
+          vuoden puolella tehdyt varaukset. Vuoden päätyttyä jälkikäteen kirjattuja varauksia ei
+          lasketa. Tiedot tulevat Kammin varauskalenterista; PitVa = varauksen taho tai otsikko
+          mainitsee PitVan.
         </p>
       </div>
 
@@ -104,37 +96,6 @@ export default async function KammiPacePage() {
           </Card>
         );
       })}
-
-      <Card className="space-y-3 p-5">
-        <h2 className="text-base font-semibold">Varaukset vuosittain</h2>
-        <div className="space-y-1.5 text-sm tabular-nums">
-          {totals.map((t) => (
-            <div key={t.year} className="grid grid-cols-[3rem_1fr_7rem] items-center gap-3">
-              <span className="text-muted-foreground">{t.year}</span>
-              <div className="flex h-4 overflow-hidden rounded-sm bg-muted">
-                <div className="bg-primary" style={{ width: `${(t.pitva / maxTotal) * 100}%` }} />
-                <div className="bg-cta" style={{ width: `${(t.other / maxTotal) * 100}%` }} />
-              </div>
-              <span className="text-right">
-                {t.pitva + t.other}
-                <span className="ml-1 text-xs text-muted-foreground">
-                  ({t.pitva} + {t.other})
-                </span>
-              </span>
-            </div>
-          ))}
-        </div>
-        <p className="flex gap-4 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block size-2.5 rounded-sm bg-primary" />
-            PitVa
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block size-2.5 rounded-sm bg-cta" />
-            Ulkopuoliset
-          </span>
-        </p>
-      </Card>
     </div>
   );
 }

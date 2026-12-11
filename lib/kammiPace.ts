@@ -29,8 +29,6 @@ export type PaceTable = {
   averageYears: number[];
 };
 
-export type YearTotal = { year: number; pitva: number; other: number };
-
 export const PACE_MONTHS = [
   'Ennakko',
   'Tammikuu',
@@ -87,7 +85,7 @@ export function computePace(
     if (!row) continue;
     const made = helsinkiYearMonth(b.madeAt);
     // Entered after the year ended = a record added afterwards, not a booking
-    // made in advance: it says nothing about pace (yearTotals still counts it).
+    // made in advance: it says nothing about pace.
     if (made.year > year) continue;
     row[made.year < year ? 0 : made.month] += 1;
   }
@@ -116,19 +114,6 @@ export function computePace(
   );
 
   return { years, average, averageYears: completed.map((s) => s.year) };
-}
-
-/** Bookings per stay-start year, split PitVa / others, oldest first. */
-export function yearTotals(bookings: PaceBooking[]): YearTotal[] {
-  const map = new Map<number, YearTotal>();
-  for (const b of bookings) {
-    const year = Number(b.startISO.slice(0, 4));
-    const row = map.get(year) ?? { year, pitva: 0, other: 0 };
-    if (b.isPitva) row.pitva += 1;
-    else row.other += 1;
-    map.set(year, row);
-  }
-  return [...map.values()].sort((a, b) => a.year - b.year);
 }
 
 /** The old sheet's rule: the organisation mentions PitVa. */
