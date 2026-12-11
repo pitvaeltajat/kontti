@@ -88,8 +88,9 @@ export default async function KammiPacePage() {
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
           Montako varausta kullekin vuodelle on kertynyt kuukausittain. Varaus lasketaan sille
           vuodelle, jolloin vierailu alkaa, siitä hetkestä kun se tehtiin. Ennakko = edellisen
-          vuoden puolella tehdyt varaukset. Tiedot tulevat Kammin varauskalenterista; PitVa =
-          varauksen taho tai otsikko mainitsee PitVan.
+          vuoden puolella tehdyt varaukset. Vuoden päätyttyä jälkikäteen kirjatut varaukset näkyvät
+          vain vuosittaisissa määrissä. Tiedot tulevat Kammin varauskalenterista; PitVa = varauksen
+          taho tai otsikko mainitsee PitVan.
         </p>
       </div>
 
