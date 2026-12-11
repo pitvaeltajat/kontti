@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { useActionState } from 'react';
+import { Eye, EyeOff, Trash2 } from 'lucide-react';
 import { saveKammiSettings } from '@/lib/actions/kammi';
 import { formatCentsInput } from '@/lib/money';
 import { KuvatPicker } from '@/components/admin/kuvat-picker';
 import { Button } from '@/components/ui/button';
 import { ButtonLink } from '@/components/ui/button-link';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Field, FormError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -52,6 +54,9 @@ export function KammiSettingsForm({
 }) {
   const [state, action, pending] = useActionState(saveKammiSettings, undefined);
   const [heroImageUrl, setHeroImageUrl] = useState(settings.heroImageUrl ?? '');
+  const [keycode, setKeycode] = useState(settings.keycode);
+  const [showKeycode, setShowKeycode] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
   const { success } = useToast();
 
   useEffect(() => {
@@ -225,12 +230,52 @@ export function KammiSettingsForm({
           htmlFor="keycode"
           hint="Lähetetään vain maksaneelle vahvistusviestissä. Ei näy julkisilla sivuilla."
         >
-          <Input
-            id="keycode"
-            name="keycode"
-            defaultValue={settings.keycode}
-            placeholder="esim. 1234"
-          />
+          <div className="relative">
+            <Input
+              id="keycode"
+              name="keycode"
+              type={showKeycode ? 'text' : 'password'}
+              value={keycode}
+              onChange={(e) => setKeycode(e.target.value)}
+              placeholder="esim. 1234"
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="none"
+              className="pr-11"
+              aria-describedby={
+                keycode.trim() === ''
+                  ? 'keycode-hint keycode-empty-note'
+                  : 'keycode-hint'
+              }
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="absolute top-1/2 right-0 -translate-y-1/2"
+              aria-label={showKeycode ? 'Piilota koodi' : 'Näytä koodi'}
+              aria-pressed={showKeycode}
+              aria-controls="keycode"
+              onClick={() => setShowKeycode((v) => !v)}
+            >
+              {showKeycode ? <EyeOff /> : <Eye />}
+            </Button>
+          </div>
+          {keycode.trim() === '' && (
+            <p id="keycode-empty-note" role="alert" className="text-xs text-warning">
+              Kenttä on tyhjä — tallentaminen poistaa koodin.
+            </p>
+          )}
+          {keycode.trim() !== '' && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => setClearOpen(true)}
+            >
+              <Trash2 /> Tyhjennä koodi
+            </Button>
+          )}
         </Field>
         <Field label="Ohjeet vahvistusviestiin" htmlFor="instructions">
           <Textarea
@@ -251,6 +296,20 @@ export function KammiSettingsForm({
           Peruuta
         </ButtonLink>
       </div>
+
+      <ConfirmDialog
+        open={clearOpen}
+        onOpenChange={setClearOpen}
+        title="Tyhjennä avainkaapin koodi?"
+        description="Kenttä tyhjennetään. Koodi poistetaan, kun tallennat asetukset — maksaneelle ei enää lähetetä avainkaapin koodia vahvistusviestissä."
+        confirmLabel="Tyhjennä koodi"
+        tone="destructive"
+        onConfirm={() => {
+          setKeycode('');
+          setShowKeycode(false);
+          setClearOpen(false);
+        }}
+      />
     </form>
   );
 }
