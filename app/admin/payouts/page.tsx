@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import type { Metadata } from 'next';
 import { Wallet } from 'lucide-react';
 import { getStripe } from '@/lib/stripe';
@@ -61,7 +62,7 @@ async function loadPayouts(): Promise<
     );
     return { ok: true, rows };
   } catch (err) {
-    console.error('Tilitysten haku Stripestä epäonnistui:', err);
+    await reportError('Tilitysten haku Stripestä epäonnistui:', err);
     return { ok: false, error: 'Tilitysten haku Stripestä epäonnistui.' };
   }
 }

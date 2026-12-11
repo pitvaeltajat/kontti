@@ -37,7 +37,7 @@ const MONTHS = [
 ];
 
 const TIER_OPTIONS: { value: KammiTier; label: string; description: string }[] = [
-  { value: 'SCOUT', label: 'Partiolainen', description: 'Alennettu hinta.' },
+  { value: 'SCOUT', label: 'Partiotoiminta', description: 'Alennettu hinta.' },
   { value: 'OTHER', label: 'Muu varaaja', description: 'Normaali hinta.' },
   {
     value: 'PITVA',
@@ -250,7 +250,7 @@ export function KammiBooking({
           organization: forcedOrganization ? 'PitVa' : organization,
           eventInfo,
           hostQuestions,
-          billingEmail,
+          billingEmail: isFree ? '' : billingEmail,
           paymentMode,
           acceptTerms: true,
           requestKey: bookingRequestKey.current,
@@ -665,15 +665,17 @@ export function KammiBooking({
               onChange={(e) => setHostQuestions(e.target.value)}
             />
           </Field>
-          <Field label="Laskutussähköposti (valinnainen)" htmlFor="k-bill">
-            <Input
-              id="k-bill"
-              type="email"
-              value={billingEmail}
-              onChange={(e) => setBillingEmail(e.target.value)}
-              placeholder="jos eri kuin yllä"
-            />
-          </Field>
+          {!isFree && (
+            <Field label="Laskutussähköposti (valinnainen)" htmlFor="k-bill">
+              <Input
+                id="k-bill"
+                type="email"
+                value={billingEmail}
+                onChange={(e) => setBillingEmail(e.target.value)}
+                placeholder="jos eri kuin yllä"
+              />
+            </Field>
+          )}
           {!isFree && (
             <fieldset className="space-y-2 border-t pt-3">
               <legend className="text-sm font-medium">Maksu</legend>

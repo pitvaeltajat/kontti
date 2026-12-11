@@ -87,7 +87,7 @@ describe('booking status and tier labels', () => {
     expect(resolveKammiBookingStatus('OTHER', false)).toBe('PENDING');
   });
   it('labels each tier in Finnish', () => {
-    expect(kammiTierLabel('SCOUT')).toBe('Partiolainen');
+    expect(kammiTierLabel('SCOUT')).toBe('Partiotoiminta');
     expect(kammiTierLabel('PITVA')).toBe('PitVan käyttöön');
     expect(kammiTierLabel('OTHER')).toBe('Muu varaaja');
   });

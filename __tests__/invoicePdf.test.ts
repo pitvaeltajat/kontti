@@ -138,7 +138,7 @@ describe('renderInvoicePdf', () => {
       ...fixture,
       lines,
       totalCents,
-      payment: { ...fixture.payment, amountCents: totalCents },
+      payment: { ...fixture.payment!, amountCents: totalCents },
     });
     const doc = await PDFDocument.load(bytes);
     expect(doc.getPageCount()).toBeGreaterThan(1);
@@ -178,7 +178,7 @@ describe('renderInvoicePdf', () => {
   it('shows the fallback when there is no IBAN', async () => {
     const bytes = await renderInvoicePdf({
       ...fixture,
-      payment: { ...fixture.payment, iban: '', bic: '' },
+      payment: { ...fixture.payment!, iban: '', bic: '' },
     });
     const doc = await PDFDocument.load(bytes);
     const placements = extractPlacements(readPageContent(doc, 0));
@@ -190,5 +190,19 @@ describe('renderInvoicePdf', () => {
     expect(bytes).toBeInstanceOf(Uint8Array);
     const doc = await PDFDocument.load(bytes);
     expect(doc.getPageCount()).toBe(1);
+  });
+
+  it('renders a receipt with KUITTI and no bank details', async () => {
+    const bytes = await renderInvoicePdf({
+      ...fixture,
+      payment: null,
+      receipt: { paidAt: new Date('2026-12-01T00:00:00.000Z'), method: 'Verkkomaksu' },
+    });
+    const doc = await PDFDocument.load(bytes);
+    const texts = extractPlacements(readPageContent(doc, 0)).map((p) => p.text);
+    expect(texts).toContain('KUITTI');
+    expect(texts).toContain('Verkkomaksu');
+    expect(texts).not.toContain('LASKU');
+    expect(texts).not.toContain('IBAN');
   });
 });

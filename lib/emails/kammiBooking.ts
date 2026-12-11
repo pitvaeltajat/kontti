@@ -7,14 +7,15 @@ import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
 import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
-import { sendEmail } from './ses-client';
+import { sendEmail, defaultReplyTo } from './ses-client';
 
 /** Where the post-stay feedback form lives (kept from the old automation). */
 const FEEDBACK_URL = () => process.env.KAMMI_FEEDBACK_URL || 'https://bit.ly/kamminpalautelomake';
 /** The cabin host who fields booking questions and signs the feedback mail. */
-const HOST_EMAIL = () => process.env.KAMMI_HOST_EMAIL || 'paavali.keppo@pitkajarvenvaeltajat.fi';
+const HOST_EMAIL = defaultReplyTo;
 
-const HOST_SIGNATURE = `Terveisin,<br>Paavali Keppo<br>Kämppäisäntä<br>Pitkäjärven Vaeltajat ry<br>044 9747446<br>paavali.keppo@pitkajarvenvaeltajat.fi`;
+const HOST_CONTACT = `Paavali Keppo<br>Kämppäisäntä<br>Pitkäjärven Vaeltajat ry<br>044 9747446<br>paavali.keppo@pitkajarvenvaeltajat.fi`;
+const HOST_SIGNATURE = `Terveisin,<br>${HOST_CONTACT}`;
 
 export type KammiEmailData = {
   name: string | null;
@@ -32,7 +33,10 @@ function fi(iso: string): string {
   return `${Number(d)}.${Number(m)}.${y}`;
 }
 
-export function renderKammiConfirmationEmail(data: KammiEmailData): EmailContent {
+export function renderKammiConfirmationEmail(
+  data: KammiEmailData,
+  opts: { receiptAttached?: boolean } = {},
+): EmailContent {
   const greeting = data.name ? `Hei ${escapeHtml(data.name)}!` : 'Hei!';
   const keycodeBlock = data.keycode
     ? `<div class="info-box"><strong>Avainkaapin koodi:</strong> ${escapeHtml(data.keycode)}</div>`
@@ -56,34 +60,103 @@ export function renderKammiConfirmationEmail(data: KammiEmailData): EmailContent
     ${keycodeBlock}
     ${instructionsBlock}
     <p>Muistathan loppusiivouksen. Jos siivous jää tekemättä, siitä veloitetaan erikseen.</p>
-    ${renderButton(publicUrl(), 'Pitkäjärven Vaeltajat')}
+    ${opts.receiptAttached ? '<p>Kuitti maksusta on liitteenä (PDF).</p>' : ''}
   `);
   return { subject: `Kammi-varaus vahvistettu ${fi(data.startISO)}–${fi(data.endISO)}`, html };
 }
 
-/** Send the confirmation (keycode + instructions) to the booker. */
+/**
+ * Send the confirmation (keycode + instructions) to the booker. A paid booking
+ * gets a PDF receipt attached; without configured seller details the mail goes
+ * out without it rather than not at all.
+ */
 export async function sendKammiConfirmationEmail(bookingId: string): Promise<void> {
-  const [booking, settings] = await Promise.all([
+  const [booking, settings, invoiceSettings] = await Promise.all([
     prisma.kammiBooking.findUnique({ where: { id: bookingId } }),
     prisma.kammiSettings.findUnique({ where: { id: 'singleton' } }),
+    getInvoiceSettings(),
   ]);
   if (!booking?.email) return;
-  const { subject, html } = renderKammiConfirmationEmail({
-    name: booking.name,
-    startISO: toISODate(booking.startDate),
-    endISO: toISODate(booking.endDate),
-    nights: booking.nights,
-    totalCents: booking.totalCents,
-    keycode: settings?.keycode ?? '',
-    instructions: settings?.instructions ?? '',
+  const startISO = toISODate(booking.startDate);
+  const endISO = toISODate(booking.endDate);
+  const receipt =
+    booking.totalCents > 0 &&
+    booking.paidAt &&
+    invoiceSettings &&
+    isInvoiceSettingsConfigured(invoiceSettings)
+      ? await renderKammiReceiptPdf({
+          seller: invoiceSettings,
+          number: kammiReceiptNumber(booking.id),
+          paidAt: booking.paidAt,
+          method: booking.stripeInvoiceId ? 'Tilisiirto (lasku)' : 'Verkkomaksu',
+          name: booking.name,
+          email: booking.email,
+          line: `Kammi ${startISO}–${endISO} (${booking.nights} yötä)`,
+          totalCents: booking.totalCents,
+        })
+      : null;
+  const { subject, html } = renderKammiConfirmationEmail(
+    {
+      name: booking.name,
+      startISO,
+      endISO,
+      nights: booking.nights,
+      totalCents: booking.totalCents,
+      keycode: settings?.keycode ?? '',
+      instructions: settings?.instructions ?? '',
+    },
+    { receiptAttached: receipt != null },
+  );
+  await sendEmail(
+    booking.email,
+    subject,
+    html,
+    receipt
+      ? [
+          {
+            filename: `kuitti-${kammiReceiptNumber(booking.id)}.pdf`,
+            content: Buffer.from(receipt),
+            contentType: 'application/pdf',
+          },
+        ]
+      : undefined,
+  );
+}
+
+/** Receipt number for a Kammi booking: stable, derived from the booking id. */
+export function kammiReceiptNumber(bookingId: string): string {
+  return `K-${bookingId.slice(-8).toUpperCase()}`;
+}
+
+/** Render the PDF receipt for a paid Kammi booking. */
+export function renderKammiReceiptPdf(r: {
+  seller: Parameters<typeof renderInvoicePdf>[0]['seller'];
+  number: string;
+  paidAt: Date;
+  method: string;
+  name: string | null;
+  email: string | null;
+  line: string;
+  totalCents: number;
+}): Promise<Uint8Array> {
+  return renderInvoicePdf({
+    seller: r.seller,
+    invoiceNumber: r.number,
+    issuedAt: r.paidAt,
+    dueDate: r.paidAt,
+    billTo: { name: r.name, email: r.email },
+    lines: [{ name: r.line, quantity: 1, unitCents: r.totalCents, totalCents: r.totalCents }],
+    totalCents: r.totalCents,
+    payment: null,
+    receipt: { paidAt: r.paidAt, method: r.method },
   });
-  await sendEmail(booking.email, subject, html);
 }
 
 async function kammiRecipients(bookingId: string): Promise<{
   booking: KammiEmailData & {
     email: string | null;
     billingEmail: string | null;
+    paid: boolean;
   };
 } | null> {
   const [booking, settings] = await Promise.all([
@@ -102,6 +175,7 @@ async function kammiRecipients(bookingId: string): Promise<{
       instructions: settings?.instructions ?? '',
       email: booking.email,
       billingEmail: booking.billingEmail,
+      paid: booking.totalCents > 0 && booking.paidAt != null,
     },
   };
 }
@@ -114,13 +188,69 @@ export async function sendKammiCancellationEmail(bookingId: string): Promise<voi
     ...new Set([data.booking.email, data.booking.billingEmail].filter(Boolean)),
   ] as string[];
   if (!recipients.length) return;
+  const { subject, html } = renderKammiCancellationEmail(data.booking);
+  await sendEmail(recipients, subject, html);
+}
+
+/** Tell the cabin host that a booking they were notified of was cancelled. */
+export async function sendKammiHostCancellationEmail(bookingId: string): Promise<void> {
+  const to = HOST_EMAIL();
+  const booking = await prisma.kammiBooking.findUnique({ where: { id: bookingId } });
+  if (!to || !booking) return;
+  const { subject, html } = renderKammiHostCancellationEmail({
+    name: booking.name,
+    organization: booking.organization,
+    email: booking.email,
+    startISO: toISODate(booking.startDate),
+    endISO: toISODate(booking.endDate),
+    nights: booking.nights,
+    totalCents: booking.totalCents,
+    paid: booking.totalCents > 0 && booking.paidAt != null,
+  });
+  await sendEmail(to, subject, html, undefined, { replyTo: booking.email });
+}
+
+export function renderKammiHostCancellationEmail(b: {
+  name: string | null;
+  organization: string | null;
+  email: string | null;
+  startISO: string;
+  endISO: string;
+  nights: number;
+  totalCents: number;
+  paid: boolean;
+}): EmailContent {
+  const who = [b.name, b.organization, b.email]
+    .filter(Boolean)
+    .map((v) => escapeHtml(v!))
+    .join(' · ');
   const html = renderEmail(`
     <h1>Kammin varaus peruttu</h1>
-    <p>Kammin varaus on peruttu ja päivät on vapautettu.</p>
-    <div class="info-box"><strong>${data.booking.startISO} – ${data.booking.endISO}</strong> (${data.booking.nights} yötä)<br>Hinta: ${formatCents(data.booking.totalCents)}</div>
-    ${renderButton(publicUrl(), 'Avaa PitVa-kontti')}
+    <div class="info-box"><strong>${fi(b.startISO)} – ${fi(b.endISO)}</strong> (${b.nights} yötä) · ${formatCents(b.totalCents)}<br>${who || 'Ei varaajan tietoja'}</div>
+    <p>Päivät on vapautettu ja kalenterimerkintä poistettu.</p>
+    ${b.paid ? '<p><strong>Varaus oli maksettu.</strong> Tarkista, tarvitaanko maksun palautus Stripessä.</p>' : ''}
+    <p><a href="${publicUrl()}/admin/kammi">Avaa Kammin varaukset</a></p>
   `);
-  await sendEmail(recipients, `Kammin varaus peruttu ${data.booking.startISO}`, html);
+  return { subject: `Kammin varaus peruttu ${fi(b.startISO)}–${fi(b.endISO)}`, html };
+}
+
+export function renderKammiCancellationEmail(b: KammiEmailData & { paid: boolean }): EmailContent {
+  const greeting = b.name ? `Hei ${escapeHtml(b.name)}!` : 'Hei!';
+  const reason = b.paid
+    ? '<p>Varaus oli jo maksettu. Maksun palautuksesta sovitaan varausehtojen mukaisesti. Ota tarvittaessa yhteyttä kämppäisäntään.</p>'
+    : b.totalCents > 0
+      ? '<p>Varausta ei ollut maksettu, joten sinulta ei ole veloitettu mitään. Maksamaton varaus peruuntuu automaattisesti, jos maksua ei suoriteta varausajan kuluessa.</p>'
+      : '';
+  const html = renderEmail(`
+    <h1>Kammin varaus peruttu</h1>
+    <p>${greeting}</p>
+    <p>Kammi-varauksesi on peruttu, ja päivät on vapautettu muille varaajille.</p>
+    <div class="info-box"><strong>${fi(b.startISO)} – ${fi(b.endISO)}</strong> (${b.nights} yötä)<br>Hinta: ${formatCents(b.totalCents)}</div>
+    ${reason}
+    <p>Jos peruutus tuli yllätyksenä tai haluat varata uudet päivät, voit tehdä uuden varauksen osoitteessa <a href="${publicUrl()}/kammi">${publicUrl().replace(/^https?:\/\//, '')}/kammi</a> tai olla yhteydessä kämppäisäntään:</p>
+    <p>${HOST_CONTACT}</p>
+  `);
+  return { subject: `Kammin varaus peruttu ${fi(b.startISO)}–${fi(b.endISO)}`, html };
 }
 
 /**
@@ -285,7 +415,6 @@ export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
       Eräpäivä: ${fi(toISODate(dueDate))}<br>
       Summa: ${formatCents(booking.totalCents)}
     </div>
-    ${renderButton(publicUrl(), 'Avaa PitVa-kontti')}
   `);
 
   await sendEmail(recipient, `Lasku ${invoiceNumber}`, html, [

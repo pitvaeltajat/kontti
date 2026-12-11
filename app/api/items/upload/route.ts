@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -67,7 +68,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
     return NextResponse.json({ url, fields, publicUrl: `${publicBase.replace(/\/$/, '')}/${key}` });
   } catch (error) {
-    console.error('Kuvan presigned uploadin luonti epäonnistui:', error);
+    await reportError('Kuvan presigned uploadin luonti epäonnistui:', error);
     return NextResponse.json({ error: 'Kuvan latausta ei voitu aloittaa.' }, { status: 500 });
   }
 }

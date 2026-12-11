@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { getGoogleAccessToken } from '@/lib/googleAuth';
 import { toISODate, addDays, type DateRange } from '@/lib/kammi';
 
@@ -39,6 +40,8 @@ async function token(): Promise<string> {
 }
 
 type GoogleEvent = {
+  id?: string;
+  created?: string;
   status?: string;
   summary?: string;
   start?: { date?: string; dateTime?: string };
@@ -106,7 +109,7 @@ export async function fetchKammiBusyRanges(fromISO: string, toISO: string): Prom
     }
     return ranges;
   } catch (error) {
-    console.error('Kammi calendar read failed, falling back to DB bookings only:', error);
+    await reportError('Kammi calendar read failed, falling back to DB bookings only:', error);
     return [];
   }
 }
@@ -144,7 +147,7 @@ export async function createKammiEvent(input: {
     const data = (await res.json()) as { id?: string };
     return data.id ?? null;
   } catch (error) {
-    console.error('Kammi calendar write failed (booking still confirmed):', error);
+    await reportError('Kammi calendar write failed (booking still confirmed):', error);
     return null;
   }
 }
@@ -161,6 +164,56 @@ export async function deleteKammiEvent(eventId: string): Promise<void> {
       throw new Error(`Calendar delete failed (${res.status}): ${await res.text()}`);
     }
   } catch (error) {
-    console.error('Kammi calendar delete failed:', error);
+    await reportError('Kammi calendar delete failed:', error);
   }
+}
+
+export type KammiCalendarEvent = {
+  id: string;
+  startISO: string;
+  summary: string;
+  description: string;
+  created: Date;
+};
+
+/**
+ * Every event on the kammi calendar starting in [fromISO, toISO), with its
+ * creation time (when the booking was entered). Pages through the whole range.
+ * Throws when the calendar is not configured or unreachable: a report built on
+ * a silently empty calendar would be wrong.
+ */
+export async function fetchKammiCalendarEvents(
+  fromISO: string,
+  toISO: string,
+): Promise<KammiCalendarEvent[]> {
+  const auth = `Bearer ${await token()}`;
+  const out: KammiCalendarEvent[] = [];
+  let pageToken: string | undefined;
+  do {
+    const url = new URL(`${CALENDAR_API}/calendars/${encodeURIComponent(calendarId())}/events`);
+    url.searchParams.set('timeMin', `${fromISO}T00:00:00Z`);
+    url.searchParams.set('timeMax', `${toISO}T00:00:00Z`);
+    url.searchParams.set('singleEvents', 'true');
+    url.searchParams.set('maxResults', '2500');
+    if (pageToken) url.searchParams.set('pageToken', pageToken);
+    const res = await fetch(url, { headers: { Authorization: auth } });
+    if (!res.ok) throw new Error(`Calendar list failed (${res.status}): ${await res.text()}`);
+    const data = (await res.json()) as {
+      items?: (GoogleEvent & { description?: string })[];
+      nextPageToken?: string;
+    };
+    for (const e of data.items ?? []) {
+      const startISO = endpointDate(e.start);
+      if (e.status === 'cancelled' || !e.id || !startISO || !e.created) continue;
+      out.push({
+        id: e.id,
+        startISO,
+        summary: e.summary ?? '',
+        description: e.description ?? '',
+        created: new Date(e.created),
+      });
+    }
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+  return out;
 }
