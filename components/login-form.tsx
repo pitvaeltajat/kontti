@@ -57,9 +57,6 @@ export function LoginForm({
         <Button className="w-full" variant="cta" onClick={googleSignIn} disabled={loading}>
           {loading ? <LoadingPill /> : 'Jatka Google-tilillä'}
         </Button>
-        <p className="text-center text-xs text-muted-foreground">
-          Käytämme Google-tiliä vain kirjautumiseen. Emme näe salasanaasi.
-        </p>
 
         <FormError className="text-sm">{error}</FormError>
 
