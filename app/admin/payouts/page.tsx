@@ -83,11 +83,7 @@ export default async function AdminPayoutsPage() {
           {result.error}
         </p>
       ) : result.rows.length === 0 ? (
-        <EmptyState
-          icon={<Wallet className="size-6" />}
-          title="Ei tilityksiä"
-          description="Testitilassa Stripe ei maksa tilityksiä pankkitilille."
-        />
+        <EmptyState icon={<Wallet className="size-6" />} title="Ei tilityksiä" />
       ) : (
         <PayoutsList rows={result.rows} />
       )}

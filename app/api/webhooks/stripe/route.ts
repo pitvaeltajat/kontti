@@ -58,7 +58,7 @@ async function handlePaidSession(session: Stripe.Checkout.Session) {
           entityType: 'kammi_booking',
           entityId: bookingId,
           entityLabel: null,
-          summary: 'Kammi-varaus vahvistettiin maksun jälkeen.',
+          summary: 'Kammivaraus vahvistettiin maksun jälkeen.',
           changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }],
         });
       } catch (err) {
