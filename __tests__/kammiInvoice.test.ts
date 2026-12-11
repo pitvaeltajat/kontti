@@ -149,7 +149,12 @@ describe('createAndFinalizeKammiInvoice', () => {
       expect.anything(),
     );
     expect(invoicesCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ collection_method: 'send_invoice' }),
+      expect.objectContaining({
+        collection_method: 'send_invoice',
+        payment_settings: expect.objectContaining({
+          payment_method_types: ['customer_balance'],
+        }),
+      }),
       expect.anything(),
     );
     expect(invoicesFinalizeInvoice).toHaveBeenCalledWith('in_1');

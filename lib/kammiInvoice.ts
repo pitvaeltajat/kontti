@@ -105,6 +105,7 @@ export async function createAndFinalizeKammiInvoice(
           ? { due_date: Math.floor(term.dueDate.getTime() / 1000) }
           : { days_until_due: term.daysUntilDue }),
         payment_settings: {
+          payment_method_types: ['customer_balance'],
           payment_method_options: {
             customer_balance: {
               funding_type: 'bank_transfer',

@@ -7,10 +7,13 @@ const {
   getStripe,
   getInvoiceSettings,
   customersCreate,
+  customersDel,
   createFundingInstructions,
   invoiceItemsCreate,
   invoicesCreate,
   invoicesFinalizeInvoice,
+  invoicesVoidInvoice,
+  invoicesDel,
 } = vi.hoisted(() => ({
   orderFindUnique: vi.fn(),
   orderUpdate: vi.fn(),
@@ -18,10 +21,13 @@ const {
   getStripe: vi.fn(),
   getInvoiceSettings: vi.fn(),
   customersCreate: vi.fn(),
+  customersDel: vi.fn(),
   createFundingInstructions: vi.fn(),
   invoiceItemsCreate: vi.fn(),
   invoicesCreate: vi.fn(),
   invoicesFinalizeInvoice: vi.fn(),
+  invoicesVoidInvoice: vi.fn(),
+  invoicesDel: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({
@@ -93,9 +99,14 @@ describe('isInvoicePending', () => {
 
 describe('createAndFinalizeEventInvoice', () => {
   const stripe = {
-    customers: { create: customersCreate, createFundingInstructions },
+    customers: { create: customersCreate, del: customersDel, createFundingInstructions },
     invoiceItems: { create: invoiceItemsCreate },
-    invoices: { create: invoicesCreate, finalizeInvoice: invoicesFinalizeInvoice },
+    invoices: {
+      create: invoicesCreate,
+      finalizeInvoice: invoicesFinalizeInvoice,
+      voidInvoice: invoicesVoidInvoice,
+      del: invoicesDel,
+    },
   };
 
   afterEach(() => {
@@ -105,10 +116,13 @@ describe('createAndFinalizeEventInvoice', () => {
     getStripe.mockReset();
     getInvoiceSettings.mockReset();
     customersCreate.mockReset();
+    customersDel.mockReset();
     createFundingInstructions.mockReset();
     invoiceItemsCreate.mockReset();
     invoicesCreate.mockReset();
     invoicesFinalizeInvoice.mockReset();
+    invoicesVoidInvoice.mockReset();
+    invoicesDel.mockReset();
   });
 
   it('returns alreadyCreated without calling Stripe when the order has an invoice', async () => {
@@ -174,7 +188,7 @@ describe('createAndFinalizeEventInvoice', () => {
     getStripe.mockReturnValue(stripe);
     getInvoiceSettings.mockResolvedValue(null);
     invoiceItemsCreate.mockResolvedValue({ id: 'ii_1' });
-    invoicesCreate.mockResolvedValue({ id: 'in_1' });
+    invoicesCreate.mockResolvedValue({ id: 'in_1', status: 'draft' });
     invoicesFinalizeInvoice.mockResolvedValue({
       id: 'in_1',
       due_date: 1768435200,
@@ -199,5 +213,73 @@ describe('createAndFinalizeEventInvoice', () => {
       expect.objectContaining({ amount: 1500, description: 'Retki — Aatu' }),
       expect.anything(),
     );
+    expect(invoicesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payment_settings: expect.objectContaining({
+          payment_method_types: ['customer_balance'],
+        }),
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('returns ok:false and leaves Stripe objects in place when invoice creation fails', async () => {
+    orderFindUnique.mockResolvedValue({
+      id: 'o1',
+      email: 'a@b.fi',
+      name: 'Testi',
+      totalCents: 1500,
+      checkoutKey: 'ck_1',
+      stripeCustomerId: null,
+      stripeInvoiceId: null,
+      invoiceNumber: null,
+      invoiceDueAt: null,
+      lines: [],
+    });
+    getStripe.mockReturnValue(stripe);
+    getInvoiceSettings.mockResolvedValue(null);
+    customersCreate.mockResolvedValue({ id: 'cus_new' });
+    invoicesCreate.mockRejectedValue(new Error('Stripe kaatui'));
+
+    const result = await createAndFinalizeEventInvoice('o1');
+
+    expect(result).toEqual({ ok: false, error: 'Stripe kaatui' });
+    expect(customersDel).not.toHaveBeenCalled();
+    expect(invoicesVoidInvoice).not.toHaveBeenCalled();
+    expect(invoicesDel).not.toHaveBeenCalled();
+  });
+
+  it('reuses a cached finalized invoice without calling finalizeInvoice again', async () => {
+    orderFindUnique.mockResolvedValue({
+      id: 'o1',
+      email: 'a@b.fi',
+      name: 'Testi',
+      totalCents: 1500,
+      checkoutKey: 'ck_1',
+      stripeCustomerId: 'cus_1',
+      stripeInvoiceId: null,
+      invoiceNumber: null,
+      invoiceDueAt: null,
+      lines: [],
+    });
+    getStripe.mockReturnValue(stripe);
+    getInvoiceSettings.mockResolvedValue(null);
+    invoicesCreate.mockResolvedValue({
+      id: 'in_1',
+      status: 'open',
+      due_date: 1768435200,
+      hosted_invoice_url: 'https://stripe.test/in_1',
+      invoice_pdf: 'https://stripe.test/in_1.pdf',
+    });
+    createFundingInstructions.mockResolvedValue({
+      bank_transfer: { financial_addresses: [{ iban: 'NL00TEST' }] },
+    });
+    queryRaw.mockResolvedValue([{ nextval: 1n }]);
+    orderUpdate.mockResolvedValue({});
+
+    const result = await createAndFinalizeEventInvoice('o1');
+
+    expect(result.ok).toBe(true);
+    expect(invoicesFinalizeInvoice).not.toHaveBeenCalled();
   });
 });

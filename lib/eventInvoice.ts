@@ -30,17 +30,15 @@ export function isInvoicePending(order: {
  * Creates and finalizes a Stripe event invoice for an order, then persists the
  * invoice fields on the order. Safe to retry: an order that already has a
  * `stripeInvoiceId` is returned as-is without calling Stripe. Does not email
- * anything - the caller sends the invoice. On failure it cleans up only the
- * Stripe objects this call created and returns `{ ok: false }` rather than
- * throwing.
+ * anything - the caller sends the invoice. On failure it returns `{ ok: false }`
+ * rather than throwing and deliberately leaves the Stripe customer and draft
+ * invoice in place: the retry reuses the same idempotency keys, so deleting
+ * them would make the retry fetch a stale deleted object.
  */
 export async function createAndFinalizeEventInvoice(
   orderId: string,
   options: CreateEventInvoiceOptions = {},
 ): Promise<CreateEventInvoiceOutcome> {
-  let createdCustomerId: string | null = null;
-  let createdInvoiceId: string | null = null;
-
   try {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
@@ -96,7 +94,6 @@ export async function createAndFinalizeEventInvoice(
         { idempotencyKey: `${key}:customer` },
       );
       customerId = customer.id;
-      createdCustomerId = customer.id;
     }
 
     for (const [index, line] of order.lines.entries()) {
@@ -162,6 +159,7 @@ export async function createAndFinalizeEventInvoice(
           ? { due_date: Math.floor(term.dueDate.getTime() / 1000) }
           : { days_until_due: term.daysUntilDue }),
         payment_settings: {
+          payment_method_types: ['customer_balance'],
           payment_method_options: {
             customer_balance: {
               funding_type: 'bank_transfer',
@@ -178,8 +176,8 @@ export async function createAndFinalizeEventInvoice(
       },
       { idempotencyKey: `${key}:invoice` },
     );
-    createdInvoiceId = invoice.id;
-    const finalized = await stripe.invoices.finalizeInvoice(invoice.id);
+    const finalized =
+      invoice.status === 'draft' ? await stripe.invoices.finalizeInvoice(invoice.id) : invoice;
 
     // Stripe creates a per-invoice virtual account; the app renders and emails
     // the PDF itself instead of letting Stripe send the invoice.
@@ -212,22 +210,9 @@ export async function createAndFinalizeEventInvoice(
 
     return { ok: true, stripeInvoiceId: finalized.id, dueDate, alreadyCreated: false };
   } catch (err) {
-    // Clean up only what this call created, each best-effort so a cleanup
-    // failure never masks the original error.
-    if (createdInvoiceId) {
-      try {
-        await getStripe().invoices.voidInvoice(createdInvoiceId);
-      } catch {
-        try {
-          await getStripe().invoices.del(createdInvoiceId);
-        } catch {}
-      }
-    }
-    if (createdCustomerId) {
-      try {
-        await getStripe().customers.del(createdCustomerId);
-      } catch {}
-    }
+    // The Stripe customer and draft invoice are intentionally left in place:
+    // the retry reuses the same idempotency keys, so deleting them would make
+    // the retry fetch a stale deleted object.
     await reportError('Tapahtumalaskun luonti epäonnistui:', err);
     return { ok: false, error: err instanceof Error ? err.message : 'Laskun luonti epäonnistui.' };
   }
