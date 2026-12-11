@@ -18,7 +18,7 @@ const bookings = [
   b('2025-04-01', '2025-01-10T10:00:00Z'), // Jan 2025
   b('2025-09-01', '2025-08-10T10:00:00Z', true), // Aug 2025
   b('2027-01-10', '2026-03-02T10:00:00Z'), // next year, Ennakko
-  b('2025-12-30', '2025-12-31T22:30:00Z'), // 00:30 on 1.1.2026 in Helsinki → after the year: December
+  b('2025-12-30', '2025-12-31T22:30:00Z'), // 00:30 on 1.1.2026 in Helsinki → entered afterwards
 ];
 
 describe('computePace', () => {
@@ -39,13 +39,13 @@ describe('computePace', () => {
     expect(row(2027)[1]).toBeNull();
   });
 
-  it('completes past years and counts late entries in December', () => {
-    expect(row(2025)).toEqual([0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3]);
+  it('completes past years and leaves out entries made after the year', () => {
+    expect(row(2025)).toEqual([0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
   });
 
   it('averages only completed years', () => {
     expect(all.averageYears).toEqual([2025, 2024]);
-    expect(all.average[12]).toBe(1.5); // (3 + 0) / 2
+    expect(all.average[12]).toBe(1); // (2 + 0) / 2
   });
 
   it('splits PitVa from others', () => {
