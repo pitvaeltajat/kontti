@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { fetchWorkspaceRoster } from '@/lib/googleWorkspace';
@@ -32,7 +33,14 @@ export async function GET(request: Request) {
 
     const existing = await prisma.user.findMany({
       where: { email: { endsWith: `@${domain}`, mode: 'insensitive' } },
-      select: { id: true, email: true, name: true, role: true, deletedAt: true, deletedBySync: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        deletedAt: true,
+        deletedBySync: true,
+      },
     });
     const existingById = new Map(
       existing.map((user) => [user.id, { name: user.name, deletedAt: user.deletedAt }]),
@@ -51,7 +59,10 @@ export async function GET(request: Request) {
         await prisma.user.createMany({ data: plan.toCreate, skipDuplicates: true });
       }
       for (const { id, email } of plan.toRestore) {
-        await prisma.user.update({ where: { id }, data: { deletedAt: null, deletedBySync: false } });
+        await prisma.user.update({
+          where: { id },
+          data: { deletedAt: null, deletedBySync: false },
+        });
         try {
           await recordAudit({
             actor: { type: 'SYSTEM' },
@@ -65,7 +76,7 @@ export async function GET(request: Request) {
             ],
           });
         } catch (err) {
-          console.error('Audit user.restore epäonnistui:', err);
+          await reportError('Audit user.restore epäonnistui:', err);
         }
       }
       for (const { id, email, name } of plan.toRename) {
@@ -81,7 +92,7 @@ export async function GET(request: Request) {
             changes: [{ field: 'name', before: existingById.get(id)?.name ?? null, after: name }],
           });
         } catch (err) {
-          console.error('Audit user.rename epäonnistui:', err);
+          await reportError('Audit user.rename epäonnistui:', err);
         }
       }
       for (const { id, email } of plan.toDeactivate) {
@@ -104,7 +115,7 @@ export async function GET(request: Request) {
             ],
           });
         } catch (err) {
-          console.error('Audit user.deactivate epäonnistui:', err);
+          await reportError('Audit user.deactivate epäonnistui:', err);
         }
       }
     }
@@ -130,10 +141,10 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     if (error instanceof UserSyncAbort) {
-      console.error('Workspace sync aborted:', error.message);
+      await reportError('Workspace sync aborted:', error.message);
       return NextResponse.json({ message: error.message }, { status: 409 });
     }
-    console.error('Workspace user sync error:', error);
+    await reportError('Workspace user sync error:', error);
     return NextResponse.json(
       { message: error instanceof Error ? error.message : 'Failed to sync Workspace users' },
       { status: 500 },

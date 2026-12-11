@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendEventCancellationEmail, trySendEmail } from '@/lib/emails';
@@ -59,7 +60,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         changes: null,
       });
     } catch (err) {
-      console.error('Audit event.registration_cancel epäonnistui:', err);
+      await reportError('Audit event.registration_cancel epäonnistui:', err);
     }
     await trySendEmail(`event participant cancellation ${order.id}`, () =>
       sendEventCancellationEmail(
@@ -85,7 +86,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       changes: [{ field: 'status', before: order.status, after: 'CANCELLED' }],
     });
   } catch (err) {
-    console.error('Audit order.payment_cancelled epäonnistui:', err);
+    await reportError('Audit order.payment_cancelled epäonnistui:', err);
   }
   await trySendEmail(`event cancellation ${order.id}`, () => sendEventCancellationEmail(order.id));
   return NextResponse.json({ cancelled: true });

@@ -21,6 +21,14 @@ const ses = new SESClient({
       }),
 });
 
+/**
+ * Replies to any kontti mail go to the cabin host, who answers booking and
+ * order questions. Pass `replyTo: null` to send without one (error reports).
+ */
+export function defaultReplyTo(): string {
+  return process.env.KAMMI_HOST_EMAIL || 'paavali.keppo@pitkajarvenvaeltajat.fi';
+}
+
 /** Every kontti mail subject carries this tag, applied in one place. */
 export const SUBJECT_PREFIX = '[PitVa] ';
 
@@ -52,6 +60,7 @@ export function buildRawEmail(opts: {
   subject: string;
   html: string;
   attachments?: EmailAttachment[];
+  replyTo?: string | null;
 }): string {
   const boundary = `----=_Kontti_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
   // Header injection guard: a stored address must never smuggle CR/LF into the
@@ -60,9 +69,11 @@ export function buildRawEmail(opts: {
   const to = opts.to
     .map((address) => address.replace(/[\r\n]/g, ''))
     .filter((address) => address.length > 0 && !/[\r\n]/.test(address));
+  const replyTo = opts.replyTo?.replace(/[\r\n]/g, '');
   const lines: string[] = [
     `From: ${from}`,
     `To: ${to.join(', ')}`,
+    ...(replyTo ? [`Reply-To: ${replyTo}`] : []),
     `Subject: ${encodeSubject(opts.subject)}`,
     'MIME-Version: 1.0',
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
@@ -94,6 +105,7 @@ export async function sendEmail(
   subject: string,
   html: string,
   attachments?: EmailAttachment[],
+  opts: { replyTo?: string | null } = {},
 ) {
   const toAddresses = (Array.isArray(to) ? to : [to]).filter(Boolean);
   if (toAddresses.length === 0) return;
@@ -101,11 +113,14 @@ export async function sendEmail(
   const from = process.env.KAUPPA_SES_FROM_EMAIL || process.env.AWS_SES_FROM_EMAIL;
   if (!from) throw new Error('KAUPPA_SES_FROM_EMAIL is not set');
 
-  const taggedSubject = subject.startsWith(SUBJECT_PREFIX) ? subject : `${SUBJECT_PREFIX}${subject}`;
+  const replyTo = opts.replyTo === undefined ? defaultReplyTo() : opts.replyTo;
+  const taggedSubject = subject.startsWith(SUBJECT_PREFIX)
+    ? subject
+    : `${SUBJECT_PREFIX}${subject}`;
 
   if (attachments && attachments.length > 0) {
     const raw = Buffer.from(
-      buildRawEmail({ from, to: toAddresses, subject: taggedSubject, html, attachments }),
+      buildRawEmail({ from, to: toAddresses, subject: taggedSubject, html, attachments, replyTo }),
     );
     if (raw.byteLength > SES_MAX_RAW_BYTES) {
       throw new Error('Email attachments exceed the SES 10 MB raw-message limit');
@@ -125,6 +140,7 @@ export async function sendEmail(
       Subject: { Charset: 'UTF-8', Data: taggedSubject },
     },
     Source: from,
+    ...(replyTo ? { ReplyToAddresses: [replyTo] } : {}),
   });
   return ses.send(command);
 }

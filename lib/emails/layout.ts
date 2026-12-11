@@ -49,7 +49,7 @@ export function renderEmail(innerHtml: string): string {
   <div class="email-container">
     ${innerHtml}
     <div class="footer">
-      <p><i>Tämä on automaattinen viesti. Älä vastaa tähän sähköpostiin.</i></p>
+      <p><i>Voit vastata tähän viestiin, jos sinulla on kysyttävää.</i></p>
       <p>Pitkäjärven Vaeltajat · Kontti</p>
     </div>
   </div>

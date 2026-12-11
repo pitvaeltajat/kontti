@@ -1,5 +1,6 @@
 'use server';
 
+import { reportError } from '@/lib/reportError';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
@@ -13,7 +14,12 @@ import {
   confirmKammiBooking,
   KAMMI_ACCOUNTING_CLASS_ID,
 } from '@/lib/kammiBookings';
-import { sendKammiCancellationEmail, sendKammiConfirmationEmail, trySendEmail } from '@/lib/emails';
+import {
+  sendKammiCancellationEmail,
+  sendKammiConfirmationEmail,
+  sendKammiHostCancellationEmail,
+  trySendEmail,
+} from '@/lib/emails';
 import type { ActionResult } from '@/lib/actions/admin';
 
 async function requireSuper(): Promise<boolean> {
@@ -177,6 +183,10 @@ export async function cancelKammiBookingAction(formData: FormData): Promise<void
   const actor = await currentActor();
   await cancelKammiBooking(id);
   await trySendEmail(`kammi cancellation ${id}`, () => sendKammiCancellationEmail(id));
+  // The host was told about confirmed/awaiting bookings, so tell them it's off.
+  if (booking?.status === 'CONFIRMED' || booking?.status === 'AWAITING_CONFIRMATION') {
+    await trySendEmail(`kammi host cancellation ${id}`, () => sendKammiHostCancellationEmail(id));
+  }
   if (actor && booking && booking.status !== 'CANCELLED') {
     const dates = formatEventDates(booking.startDate, booking.endDate);
     try {
@@ -190,7 +200,7 @@ export async function cancelKammiBookingAction(formData: FormData): Promise<void
         changes: [{ field: 'status', before: booking.status, after: 'CANCELLED' }],
       });
     } catch (err) {
-      console.error('Audit kammi.booking_cancelled epäonnistui:', err);
+      await reportError('Audit kammi.booking_cancelled epäonnistui:', err);
     }
   }
   revalidatePath('/admin/kammi');
@@ -224,7 +234,7 @@ export async function confirmKammiBookingAction(formData: FormData): Promise<voi
         changes: [{ field: 'status', before: 'AWAITING_CONFIRMATION', after: 'CONFIRMED' }],
       });
     } catch (err) {
-      console.error('Audit kammi.booking_confirmed epäonnistui:', err);
+      await reportError('Audit kammi.booking_confirmed epäonnistui:', err);
     }
   }
   revalidatePath('/admin/kammi');

@@ -1,5 +1,6 @@
 'use server';
 
+import { reportError } from '@/lib/reportError';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
@@ -1276,7 +1277,7 @@ export async function refundOrder(prev: ActionResult, formData: FormData): Promi
       );
     });
   } catch (error) {
-    console.error('Palautuksen kirjaaminen epäonnistui:', error);
+    await reportError('Palautuksen kirjaaminen epäonnistui:', error);
     return { error: 'Maksu palautettiin, mutta kirjausta ei voitu tallentaa. Tarkista tilaus.' };
   }
 
@@ -1312,7 +1313,7 @@ export async function cancelRegistrant(
       changes: null,
     });
   } catch (err) {
-    console.error('Audit event.registration_cancel epäonnistui:', err);
+    await reportError('Audit event.registration_cancel epäonnistui:', err);
   }
 
   revalidatePath('/admin/events');
@@ -1353,7 +1354,7 @@ export async function refundRegistrant(
       changes: [{ field: 'refundedCents', before: 0, after: result.refundedCents }],
     });
   } catch (err) {
-    console.error('Audit event.registration_refund epäonnistui:', err);
+    await reportError('Audit event.registration_refund epäonnistui:', err);
   }
 
   revalidatePath('/admin/events');
@@ -1429,7 +1430,7 @@ export async function sendEventInvoices(
       });
       sent += 1;
     } catch (err) {
-      console.error('Tapahtumalaskun lähetys epäonnistui:', err);
+      await reportError('Tapahtumalaskun lähetys epäonnistui:', err);
       failed += 1;
     }
   }
@@ -1447,7 +1448,7 @@ export async function sendEventInvoices(
       changes: null,
     });
   } catch (err) {
-    console.error('Audit event.invoice_batch_send epäonnistui:', err);
+    await reportError('Audit event.invoice_batch_send epäonnistui:', err);
   }
 
   revalidatePath(`/admin/events/${eventId}/registrants`);

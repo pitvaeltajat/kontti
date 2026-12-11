@@ -1,3 +1,4 @@
+import { reportError } from '@/lib/reportError';
 import { getGoogleAccessToken } from '@/lib/googleAuth';
 import { toISODate, addDays, type DateRange } from '@/lib/kammi';
 
@@ -108,7 +109,7 @@ export async function fetchKammiBusyRanges(fromISO: string, toISO: string): Prom
     }
     return ranges;
   } catch (error) {
-    console.error('Kammi calendar read failed, falling back to DB bookings only:', error);
+    await reportError('Kammi calendar read failed, falling back to DB bookings only:', error);
     return [];
   }
 }
@@ -146,7 +147,7 @@ export async function createKammiEvent(input: {
     const data = (await res.json()) as { id?: string };
     return data.id ?? null;
   } catch (error) {
-    console.error('Kammi calendar write failed (booking still confirmed):', error);
+    await reportError('Kammi calendar write failed (booking still confirmed):', error);
     return null;
   }
 }
@@ -163,7 +164,7 @@ export async function deleteKammiEvent(eventId: string): Promise<void> {
       throw new Error(`Calendar delete failed (${res.status}): ${await res.text()}`);
     }
   } catch (error) {
-    console.error('Kammi calendar delete failed:', error);
+    await reportError('Kammi calendar delete failed:', error);
   }
 }
 

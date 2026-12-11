@@ -7,12 +7,12 @@ import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
 import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
-import { sendEmail } from './ses-client';
+import { sendEmail, defaultReplyTo } from './ses-client';
 
 /** Where the post-stay feedback form lives (kept from the old automation). */
 const FEEDBACK_URL = () => process.env.KAMMI_FEEDBACK_URL || 'https://bit.ly/kamminpalautelomake';
 /** The cabin host who fields booking questions and signs the feedback mail. */
-const HOST_EMAIL = () => process.env.KAMMI_HOST_EMAIL || 'paavali.keppo@pitkajarvenvaeltajat.fi';
+const HOST_EMAIL = defaultReplyTo;
 
 const HOST_CONTACT = `Paavali Keppo<br>Kämppäisäntä<br>Pitkäjärven Vaeltajat ry<br>044 9747446<br>paavali.keppo@pitkajarvenvaeltajat.fi`;
 const HOST_SIGNATURE = `Terveisin,<br>${HOST_CONTACT}`;
@@ -190,6 +190,48 @@ export async function sendKammiCancellationEmail(bookingId: string): Promise<voi
   if (!recipients.length) return;
   const { subject, html } = renderKammiCancellationEmail(data.booking);
   await sendEmail(recipients, subject, html);
+}
+
+/** Tell the cabin host that a booking they were notified of was cancelled. */
+export async function sendKammiHostCancellationEmail(bookingId: string): Promise<void> {
+  const to = HOST_EMAIL();
+  const booking = await prisma.kammiBooking.findUnique({ where: { id: bookingId } });
+  if (!to || !booking) return;
+  const { subject, html } = renderKammiHostCancellationEmail({
+    name: booking.name,
+    organization: booking.organization,
+    email: booking.email,
+    startISO: toISODate(booking.startDate),
+    endISO: toISODate(booking.endDate),
+    nights: booking.nights,
+    totalCents: booking.totalCents,
+    paid: booking.totalCents > 0 && booking.paidAt != null,
+  });
+  await sendEmail(to, subject, html, undefined, { replyTo: booking.email });
+}
+
+export function renderKammiHostCancellationEmail(b: {
+  name: string | null;
+  organization: string | null;
+  email: string | null;
+  startISO: string;
+  endISO: string;
+  nights: number;
+  totalCents: number;
+  paid: boolean;
+}): EmailContent {
+  const who = [b.name, b.organization, b.email]
+    .filter(Boolean)
+    .map((v) => escapeHtml(v!))
+    .join(' · ');
+  const html = renderEmail(`
+    <h1>Kammin varaus peruttu</h1>
+    <div class="info-box"><strong>${fi(b.startISO)} – ${fi(b.endISO)}</strong> (${b.nights} yötä) · ${formatCents(b.totalCents)}<br>${who || 'Ei varaajan tietoja'}</div>
+    <p>Päivät on vapautettu ja kalenterimerkintä poistettu.</p>
+    ${b.paid ? '<p><strong>Varaus oli maksettu.</strong> Tarkista, tarvitaanko maksun palautus Stripessä.</p>' : ''}
+    <p><a href="${publicUrl()}/admin/kammi">Avaa Kammin varaukset</a></p>
+  `);
+  return { subject: `Kammin varaus peruttu ${fi(b.startISO)}–${fi(b.endISO)}`, html };
 }
 
 export function renderKammiCancellationEmail(b: KammiEmailData & { paid: boolean }): EmailContent {
