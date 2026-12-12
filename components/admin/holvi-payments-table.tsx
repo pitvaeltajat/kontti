@@ -15,7 +15,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { useToast } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
 import { formatCents } from '@/lib/money';
-import { formatRfReference } from '@/lib/rfReference';
+import { formatReference } from '@/lib/reference';
 import { shortOrderId } from '@/lib/audit';
 import { dismissHolviPaymentAction, matchHolviPaymentAction } from '@/lib/actions/holvi';
 import type { ActionResult } from '@/lib/actions/admin';
@@ -81,7 +81,7 @@ function ReferenceLabel({ payment }: { payment: HolviPaymentRow }) {
   if (!reference) return <>Ei viitettä</>;
   return (
     <>
-      Viite <span className="font-mono">{formatRfReference(reference)}</span>
+      Viite <span className="font-mono">{formatReference(reference)}</span>
     </>
   );
 }

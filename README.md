@@ -77,8 +77,8 @@ can still complete a test payment; the order stays RECEIVED and the admin can
 mark it paid manually.
 
 Event and Kammi invoices are issued by the app itself: the troop's own IBAN/BIC
-and an RF reference derived from the invoice number are printed on the PDF. They
-do not use Stripe invoices or virtual accounts.
+and a domestic reference (viitenumero) derived from the invoice number are
+printed on the PDF. They do not use Stripe invoices or virtual accounts.
 
 ## Scripts
 
@@ -179,8 +179,9 @@ so the app must be reachable over HTTPS at `NEXT_PUBLIC_APP_URL` before anyone
 can connect. Tokens are encrypted at rest with `HOLVI_TOKEN_KEY`.
 
 `/api/cron/holviReconcile` runs daily (see `vercel.json`) and matches incoming
-transfers to open invoices by their RF reference; only references in Kontti's
-own format are considered, so unrelated payments on the account are ignored.
+transfers to open invoices by their domestic reference; only references in
+Kontti's own format are considered, so unrelated payments on the account are
+ignored.
 Unmatched Kontti-reference payments are queued at `/admin/holvi` for a
 superadmin to match or dismiss. Set on the Vercel project:
 

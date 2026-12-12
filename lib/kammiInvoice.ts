@@ -11,8 +11,8 @@ export type CreateKammiInvoiceOutcome =
 
 /**
  * Issues a self-issued invoice for a Kammi booking: allocates the invoice number
- * and persists the number and due date. The troop's own bank details and the RF
- * reference are rendered by the caller from `InvoiceSettings`. Safe to retry: a
+ * and persists the number and due date. The troop's own bank details and the
+ * domestic reference are rendered by the caller from `InvoiceSettings`. Safe to retry: a
  * booking that already has an `invoiceNumber` is returned as-is. Does not email
  * anything - the caller sends the invoice. On failure it returns `{ ok: false }`
  * rather than throwing.

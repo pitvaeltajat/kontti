@@ -4,7 +4,7 @@ import { formatIban } from '@/lib/iban';
 import { toISODate, kammiTierLabel } from '@/lib/kammi';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
-import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
+import { formatReference, referenceForInvoice } from '@/lib/reference';
 import {
   getInvoiceSettings,
   isInvoicePaymentConfigured,
@@ -322,7 +322,7 @@ export async function sendKammiHostNotificationEmail(bookingId: string): Promise
 
 /**
  * Email a PDF invoice for a Kammi booking, repeating the self-issued invoice
- * (troop's own IBAN + RF reference) details inline in the body. No-op without a
+ * (troop's own IBAN + domestic reference) details inline in the body. No-op without a
  * recipient or configured invoice payment settings.
  */
 export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
@@ -381,7 +381,7 @@ export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
     accountHolder: settings.accountHolder?.trim() || seller.legalName,
     iban: settings.iban ?? '',
     bic: settings.bic ?? '',
-    reference: formatRfReference(referenceForInvoice(invoiceNumber)),
+    reference: formatReference(referenceForInvoice(invoiceNumber)),
     amountCents: booking.totalCents,
     dueDate,
   };
@@ -407,7 +407,7 @@ export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
       Saaja: ${escapeHtml(payment.accountHolder)}<br>
       IBAN: ${escapeHtml(formatIban(payment.iban))}<br>
       BIC: ${escapeHtml(payment.bic)}<br>
-      RF-viite: ${escapeHtml(payment.reference)}<br>
+      ${payment.reference ? `Viitenumero: ${escapeHtml(payment.reference)}<br>` : ''}
       Eräpäivä: ${fi(toISODate(dueDate))}<br>
       Summa: ${formatCents(booking.totalCents)}
     </div>

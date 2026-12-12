@@ -1,5 +1,5 @@
 // Server-only Holvi reconciliation: match incoming bank transactions to open
-// self-issued invoices by their ISO 11649 reference and mark the order paid or
+// self-issued invoices by their domestic reference and mark the order paid or
 // confirm the Kammi booking. Only references in Kontti's own format are
 // considered; every other payment on the troop's account is ignored (never
 // matched, queued or stored).
@@ -21,7 +21,7 @@ import {
   sendKammiHostNotificationEmail,
   trySendEmail,
 } from '@/lib/emails';
-import { isValidRfReference, referenceForInvoice } from '@/lib/rfReference';
+import { isValidReference, referenceForInvoice } from '@/lib/reference';
 import { recordAudit } from '@/lib/audit-record';
 import { reportError } from '@/lib/reportError';
 import { shortOrderId } from '@/lib/audit';
@@ -48,24 +48,21 @@ export function toCents(decimalString: string): number {
   return sign * (cents + roundUp);
 }
 
-/** Strip separators and uppercase, so "rf18 5390..." and "RF185390..." match. */
+/** Strip everything but digits, so "2026 0001 7" and "202600017" match. */
 export function normalizeReference(raw: string | null | undefined): string {
-  return String(raw ?? '')
-    .replace(/[^A-Za-z0-9]/g, '')
-    .toUpperCase();
+  return String(raw ?? '').replace(/\D/g, '');
 }
 
 /**
- * True when `raw` is a valid ISO 11649 RF reference whose base (after the
- * `RF<check>` prefix) matches Kontti's invoice-number format: a plausible
- * 4-digit year (2000–2099) followed by at least four digits, optionally behind
- * a legacy alphabetic prefix (e.g. `PITVA20260001`). This is the gate that
- * keeps unrelated payments on the troop's account out of Kontti.
+ * True when `raw` is a valid domestic reference whose base (the reference
+ * without its check digit) matches Kontti's invoice-number format: a plausible
+ * 4-digit year (2000–2099) followed by at least four digits. This is the gate
+ * that keeps unrelated payments on the troop's account out of Kontti.
  */
 export function isKonttiReference(raw: string | null | undefined): boolean {
   const compact = normalizeReference(raw);
-  if (!isValidRfReference(compact)) return false;
-  return /^([A-Z]{2,10})?(20\d{2})(\d{4,})$/.test(compact.slice(4));
+  if (!isValidReference(compact)) return false;
+  return /^(20\d{2})(\d{4,})$/.test(compact.slice(0, -1));
 }
 
 export type ReconcileTarget = { id: string; totalCents: number };
