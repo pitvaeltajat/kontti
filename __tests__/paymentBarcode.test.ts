@@ -20,8 +20,33 @@ describe('buildPaymentBarcode', () => {
     expect(payload!.slice(1, 17)).toBe('2112345600000785');
     expect(payload!.slice(17, 23)).toBe('000210');
     expect(payload!.slice(23, 25)).toBe('00');
-    expect(payload!.slice(25, 48)).toBe('00000000000003120260001');
+    expect(payload!.slice(25, 48)).toBe('31000000000000020260001');
     expect(payload!.slice(48, 54)).toBe('261226');
+  });
+
+  it('matches the official Finanssiala guide test vector', () => {
+    const payload = buildPaymentBarcode({
+      iban: 'FI58 1017 1000 0001 22',
+      reference: 'RF06 559582243294671',
+      amountCents: 48299,
+      dueDate: new Date(2010, 0, 31),
+    });
+
+    expect(payload).toBe('558101710000001220004829906000000559582243294671100131');
+  });
+
+  it('keeps the reference field at 23 digits for a maximum-length RF base', () => {
+    const base = '123456789012345678901'; // 21 digits, the ISO 11649 maximum
+    const reference = toRfReference(base);
+    const payload = buildPaymentBarcode({
+      iban: IBAN,
+      reference,
+      amountCents: 21000,
+      dueDate: DUE,
+    })!;
+
+    expect(payload.slice(25, 48)).toHaveLength(23);
+    expect(payload.slice(25, 48)).toBe(reference.slice(2, 4) + base);
   });
 
   it('returns null for a non-Finnish IBAN', () => {
@@ -118,6 +143,19 @@ describe('code128cModules', () => {
     expect(runs.reduce((a, b) => a + b, 0)).toBe(332);
     expect(runs.slice(0, 6)).toEqual([2, 1, 1, 2, 3, 2]);
     expect(runs.slice(-7)).toEqual([2, 3, 3, 1, 1, 1, 2]);
+  });
+
+  it('computes the check symbol for the Finanssiala guide payload', () => {
+    const payload = buildPaymentBarcode({
+      iban: 'FI58 1017 1000 0001 22',
+      reference: 'RF06 559582243294671',
+      amountCents: 48299,
+      dueDate: new Date(2010, 0, 31),
+    })!;
+
+    // Check symbol value 31 (pattern '212321'): START C occupies runs 0–5, the
+    // 27 data symbols occupy runs 6–167, so the check symbol is runs 168–173.
+    expect(code128cModules(payload).slice(168, 174)).toEqual([2, 1, 2, 3, 2, 1]);
   });
 
   it('computes the check symbol for a small known payload', () => {

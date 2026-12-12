@@ -1,6 +1,10 @@
 // Finnish payment barcode (pankkiviivakoodi), symbol version 5, Code 128
 // subset C. Pure helpers so the invoice PDF can render the barcode without a
-// database. See design/invoice-payment-details.html for the geometry.
+// database. See the Finanssiala ry "Pankkiviivakoodi-opas" (Bank Bar Code
+// Guide) for the geometry and field layout. The 23-character reference field
+// for an RF (ISO 11649) reference drops the leading "RF" and zero-pads the
+// base after the 2 check digits: check digits first, then the base padded to
+// 21 digits.
 
 import { isValidRfReference } from '@/lib/rfReference';
 
@@ -140,8 +144,9 @@ export function buildPaymentBarcode(input: {
     .toUpperCase();
   if (!isValidRfReference(reference)) return null;
 
-  const rfDigits = reference.slice(2);
-  if (!/^\d+$/.test(rfDigits)) return null;
+  const rfBase = reference.slice(4);
+  if (!/^\d+$/.test(rfBase)) return null;
+  const rfField = reference.slice(2, 4) + rfBase.padStart(21, '0');
 
   const { amountCents, dueDate } = input;
   if (Number.isNaN(dueDate.getTime())) return null;
@@ -153,7 +158,7 @@ export function buildPaymentBarcode(input: {
   const mm = String(dueDate.getMonth() + 1).padStart(2, '0');
   const dd = String(dueDate.getDate()).padStart(2, '0');
 
-  return '5' + iban.slice(2) + euros + cents + rfDigits.padStart(23, '0') + yy + mm + dd;
+  return '5' + iban.slice(2) + euros + cents + rfField + yy + mm + dd;
 }
 
 /**
