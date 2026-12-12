@@ -392,6 +392,7 @@ model KammiBooking {
   invoiceDueAt        DateTime?
   invoiceSentAt       DateTime?
   termsAcceptedAt     DateTime?
+  holviPayments       HolviPayment[]
 
   @@index([status, startDate])
   @@index([accountingClassId])
@@ -542,6 +543,8 @@ model HolviPayment {
   status                HolviPaymentStatus @default(UNMATCHED)
   matchedOrderId        String?
   matchedOrder          Order?             @relation(fields: [matchedOrderId], references: [id], onDelete: SetNull)
+  matchedKammiBookingId String?
+  matchedKammiBooking   KammiBooking?      @relation(fields: [matchedKammiBookingId], references: [id], onDelete: SetNull)
   matchedAt             DateTime?
   matchedByEmail        String?
   dismissedAt           DateTime?
@@ -552,4 +555,5 @@ model HolviPayment {
 
   @@index([status, bookingDate])
   @@index([matchedOrderId])
+  @@index([matchedKammiBookingId])
 }

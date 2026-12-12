@@ -1,13 +1,20 @@
 // Server-only Holvi reconciliation: match incoming bank transactions to open
-// self-issued invoices by their ISO 11649 reference and mark the order paid.
-// Only references in Kontti's own format are considered; every other payment
-// on the troop's account is ignored (never matched, queued or stored).
+// self-issued invoices by their ISO 11649 reference and mark the order paid or
+// confirm the Kammi booking. Only references in Kontti's own format are
+// considered; every other payment on the troop's account is ignored (never
+// matched, queued or stored).
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getHolviConnection, markReconciled } from '@/lib/holviConnection';
 import { listTransactions, withAuth, type HolviTransaction } from '@/lib/holviMcp';
 import { markOrderPaid } from '@/lib/orders';
+import { confirmKammiBooking } from '@/lib/kammiBookings';
+import {
+  sendKammiConfirmationEmail,
+  sendKammiHostNotificationEmail,
+  trySendEmail,
+} from '@/lib/emails';
 import { isValidRfReference, referenceForInvoice } from '@/lib/rfReference';
 import { recordAudit } from '@/lib/audit-record';
 import { reportError } from '@/lib/reportError';
@@ -55,11 +62,12 @@ export function isKonttiReference(raw: string | null | undefined): boolean {
   return /^([A-Z]{2,10})?(20\d{2})(\d{4,})$/.test(compact.slice(4));
 }
 
-export type ReconcileOrder = { id: string; totalCents: number };
+export type ReconcileTarget = { id: string; totalCents: number };
 
 export type ReconcileMatch = {
   kind: 'ignored' | 'matched' | 'partial' | 'unmatched';
-  orderId?: string;
+  targetKind?: 'order' | 'kammi';
+  targetId?: string;
 };
 
 export type ReconcileTransaction = Pick<
@@ -78,19 +86,31 @@ function konttiReference(tx: ReconcileTransaction): string | null {
 /**
  * Classify one transaction against the open invoices. `ignored` means the
  * reference is not in Kontti's format at all (never stored); `unmatched` is a
- * Kontti reference with no open order (queued for the admin); `matched` covers
- * the full total; `partial` is a short payment.
+ * Kontti reference with no open order or booking (queued for the admin);
+ * `matched` covers the full total; `partial` is a short payment. Orders are
+ * looked up first, then Kammi invoice bookings, and the match carries which
+ * kind of target it points at.
  */
 export function matchTransaction(
   tx: ReconcileTransaction,
-  ordersByReference: Map<string, ReconcileOrder>,
+  ordersByReference: Map<string, ReconcileTarget>,
+  bookingsByReference: Map<string, ReconcileTarget> = new Map(),
 ): ReconcileMatch {
   const reference = konttiReference(tx);
   if (!reference) return { kind: 'ignored' };
   const order = ordersByReference.get(reference);
-  if (!order) return { kind: 'unmatched' };
-  if (tx.amountCents >= order.totalCents) return { kind: 'matched', orderId: order.id };
-  return { kind: 'partial', orderId: order.id };
+  if (order) {
+    return tx.amountCents >= order.totalCents
+      ? { kind: 'matched', targetKind: 'order', targetId: order.id }
+      : { kind: 'partial', targetKind: 'order', targetId: order.id };
+  }
+  const booking = bookingsByReference.get(reference);
+  if (booking) {
+    return tx.amountCents >= booking.totalCents
+      ? { kind: 'matched', targetKind: 'kammi', targetId: booking.id }
+      : { kind: 'partial', targetKind: 'kammi', targetId: booking.id };
+  }
+  return { kind: 'unmatched' };
 }
 
 export type ReconcileResult = {
@@ -102,6 +122,7 @@ export type ReconcileResult = {
   partial: number;
   unmatched: number;
   paidOrderIds: string[];
+  confirmedBookingIds: string[];
   dryRun: boolean;
 };
 
@@ -163,6 +184,37 @@ async function auditOrderPaid(orderId: string): Promise<void> {
   }
 }
 
+async function auditKammiConfirmed(bookingId: string): Promise<void> {
+  try {
+    await recordAudit({
+      actor: { type: 'SYSTEM' },
+      action: 'kammi.booking_confirmed',
+      entityType: 'kammi_booking',
+      entityId: bookingId,
+      entityLabel: null,
+      summary: 'Holvi-täsmäytys: Kammi-varaus vahvistettiin laskun maksun jälkeen.',
+      changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }],
+    });
+  } catch (err) {
+    await reportError('Audit kammi.booking_confirmed epäonnistui:', err);
+  }
+}
+
+/** Confirm a booking and send the same mail the Stripe invoice.paid webhook does. */
+async function confirmBookingFromPayment(bookingId: string): Promise<boolean> {
+  const newlyConfirmed = await confirmKammiBooking(bookingId, null);
+  if (newlyConfirmed) {
+    await trySendEmail(`kammi confirmation ${bookingId}`, () =>
+      sendKammiConfirmationEmail(bookingId),
+    );
+    await trySendEmail(`kammi host notice ${bookingId}`, () =>
+      sendKammiHostNotificationEmail(bookingId),
+    );
+    await auditKammiConfirmed(bookingId);
+  }
+  return newlyConfirmed;
+}
+
 /**
  * Read incoming Holvi transactions and reconcile them against open invoices.
  * The `HolviPayment` row is the idempotency ledger: a transaction is stored
@@ -182,6 +234,7 @@ export async function reconcileHolviPayments(
     partial: 0,
     unmatched: 0,
     paidOrderIds: [],
+    confirmedBookingIds: [],
     dryRun,
   });
 
@@ -190,14 +243,11 @@ export async function reconcileHolviPayments(
   if (connection.status === 'NEEDS_REAUTH') return skipped('needs-reauth');
   if (connection.status === 'DISCONNECTED') return skipped('disconnected');
 
-  // TODO: Kammi invoice payments are not reconciled yet. `KammiBooking`
-  // invoices are not in `ordersByReference`, so an incoming payment for one
-  // surfaces as `unmatched` and can be dismissed from the admin queue.
   const orders = await prisma.order.findMany({
     where: { status: 'RECEIVED', invoiceNumber: { not: null } },
     select: { id: true, invoiceNumber: true, totalCents: true },
   });
-  const ordersByReference = new Map<string, ReconcileOrder>();
+  const ordersByReference = new Map<string, ReconcileTarget>();
   const orderTotals = new Map<string, number>();
   for (const order of orders) {
     if (!order.invoiceNumber) continue;
@@ -206,6 +256,24 @@ export async function reconcileHolviPayments(
       totalCents: order.totalCents,
     });
     orderTotals.set(order.id, order.totalCents);
+  }
+
+  // Open Kammi invoice bookings: PENDING with an invoice number (the
+  // invoice-awaiting-payment state). AWAITING_CONFIRMATION is a free PITVA
+  // booking with no invoice, so it is excluded.
+  const bookings = await prisma.kammiBooking.findMany({
+    where: { status: 'PENDING', invoiceNumber: { not: null } },
+    select: { id: true, invoiceNumber: true, totalCents: true },
+  });
+  const bookingsByReference = new Map<string, ReconcileTarget>();
+  const bookingTotals = new Map<string, number>();
+  for (const booking of bookings) {
+    if (!booking.invoiceNumber) continue;
+    bookingsByReference.set(normalizeReference(referenceForInvoice(booking.invoiceNumber)), {
+      id: booking.id,
+      totalCents: booking.totalCents,
+    });
+    bookingTotals.set(booking.id, booking.totalCents);
   }
 
   const rawLookbackDays = Number(process.env.HOLVI_RECONCILE_LOOKBACK_DAYS);
@@ -235,6 +303,7 @@ export async function reconcileHolviPayments(
 
   const now = new Date();
   const paidOrderIds: string[] = [];
+  const confirmedBookingIds: string[] = [];
   let scanned = 0;
   let ignored = 0;
   let matched = 0;
@@ -244,7 +313,7 @@ export async function reconcileHolviPayments(
   for (const rawTx of transactions) {
     scanned += 1;
     const tx: HolviTransaction = { ...rawTx, amountCents: amountCentsFromRaw(rawTx) };
-    const match = matchTransaction(tx, ordersByReference);
+    const match = matchTransaction(tx, ordersByReference, bookingsByReference);
     if (match.kind === 'ignored') {
       ignored += 1;
       continue;
@@ -260,38 +329,70 @@ export async function reconcileHolviPayments(
     const payment = await upsertPayment(tx);
     if (payment.status === 'MATCHED' || payment.status === 'DISMISSED') continue;
 
-    if (match.kind === 'matched' && match.orderId) {
-      const newlyPaid = await markOrderPaid(match.orderId, null);
+    if (match.kind === 'matched' && match.targetKind === 'order' && match.targetId) {
+      const orderId = match.targetId;
+      const newlyPaid = await markOrderPaid(orderId, null);
       await prisma.holviPayment.update({
         where: { id: payment.id },
-        data: { status: 'MATCHED', matchedOrderId: match.orderId, matchedAt: now },
+        data: { status: 'MATCHED', matchedOrderId: orderId, matchedAt: now },
       });
       if (newlyPaid) {
-        paidOrderIds.push(match.orderId);
-        await auditOrderPaid(match.orderId);
+        paidOrderIds.push(orderId);
+        await auditOrderPaid(orderId);
       }
       matched += 1;
-    } else if (match.kind === 'partial' && match.orderId) {
+    } else if (match.kind === 'matched' && match.targetKind === 'kammi' && match.targetId) {
+      const bookingId = match.targetId;
+      const newlyConfirmed = await confirmBookingFromPayment(bookingId);
       await prisma.holviPayment.update({
         where: { id: payment.id },
-        data: { status: 'PARTIAL', matchedOrderId: match.orderId },
+        data: { status: 'MATCHED', matchedKammiBookingId: bookingId, matchedAt: now },
       });
-      const total = orderTotals.get(match.orderId) ?? 0;
+      if (newlyConfirmed) confirmedBookingIds.push(bookingId);
+      matched += 1;
+    } else if (match.kind === 'partial' && match.targetKind === 'order' && match.targetId) {
+      const orderId = match.targetId;
+      await prisma.holviPayment.update({
+        where: { id: payment.id },
+        data: { status: 'PARTIAL', matchedOrderId: orderId },
+      });
+      const total = orderTotals.get(orderId) ?? 0;
       const siblings = await prisma.holviPayment.findMany({
-        where: { matchedOrderId: match.orderId, status: { not: 'DISMISSED' } },
+        where: { matchedOrderId: orderId, status: { not: 'DISMISSED' } },
         select: { id: true, amountCents: true },
       });
       const sum = siblings.reduce((acc, sibling) => acc + sibling.amountCents, 0);
       if (sum >= total) {
-        const newlyPaid = await markOrderPaid(match.orderId, null);
+        const newlyPaid = await markOrderPaid(orderId, null);
         await prisma.holviPayment.updateMany({
           where: { id: { in: siblings.map((sibling) => sibling.id) } },
           data: { status: 'MATCHED', matchedAt: now },
         });
         if (newlyPaid) {
-          paidOrderIds.push(match.orderId);
-          await auditOrderPaid(match.orderId);
+          paidOrderIds.push(orderId);
+          await auditOrderPaid(orderId);
         }
+      }
+      partial += 1;
+    } else if (match.kind === 'partial' && match.targetKind === 'kammi' && match.targetId) {
+      const bookingId = match.targetId;
+      await prisma.holviPayment.update({
+        where: { id: payment.id },
+        data: { status: 'PARTIAL', matchedKammiBookingId: bookingId },
+      });
+      const total = bookingTotals.get(bookingId) ?? 0;
+      const siblings = await prisma.holviPayment.findMany({
+        where: { matchedKammiBookingId: bookingId, status: { not: 'DISMISSED' } },
+        select: { id: true, amountCents: true },
+      });
+      const sum = siblings.reduce((acc, sibling) => acc + sibling.amountCents, 0);
+      if (sum >= total) {
+        const newlyConfirmed = await confirmBookingFromPayment(bookingId);
+        await prisma.holviPayment.updateMany({
+          where: { id: { in: siblings.map((sibling) => sibling.id) } },
+          data: { status: 'MATCHED', matchedAt: now },
+        });
+        if (newlyConfirmed) confirmedBookingIds.push(bookingId);
       }
       partial += 1;
     } else {
@@ -327,6 +428,7 @@ export async function reconcileHolviPayments(
     partial,
     unmatched,
     paidOrderIds,
+    confirmedBookingIds,
     dryRun,
   };
 }
