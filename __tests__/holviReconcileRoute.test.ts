@@ -9,8 +9,11 @@ const mocks = vi.hoisted(() => ({
   paymentFindMany: vi.fn(),
   listTransactions: vi.fn(),
   withAuth: vi.fn(),
+  getMe: vi.fn(),
+  listAccounts: vi.fn(),
   getHolviConnection: vi.fn(),
   markReconciled: vi.fn(),
+  updateHolviMetadata: vi.fn(),
   markOrderPaid: vi.fn(),
   confirmKammiBooking: vi.fn(),
   trySendEmail: vi.fn(),
@@ -34,10 +37,13 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/holviMcp', () => ({
   listTransactions: mocks.listTransactions,
   withAuth: mocks.withAuth,
+  getMe: mocks.getMe,
+  listAccounts: mocks.listAccounts,
 }));
 vi.mock('@/lib/holviConnection', () => ({
   getHolviConnection: mocks.getHolviConnection,
   markReconciled: mocks.markReconciled,
+  updateHolviMetadata: mocks.updateHolviMetadata,
 }));
 vi.mock('@/lib/orders', () => ({ markOrderPaid: mocks.markOrderPaid }));
 vi.mock('@/lib/kammiBookings', () => ({ confirmKammiBooking: mocks.confirmKammiBooking }));
@@ -88,7 +94,18 @@ beforeEach(() => {
     id: 'singleton',
     status: 'CONNECTED',
     accountUuid: 'acct-1',
+    companyName: 'Kontti ry',
+    iban: 'FI21 1234 5600 0007 85',
   });
+  mocks.getMe.mockResolvedValue({
+    companyUuid: 'company-1',
+    companyName: 'Kontti ry',
+    workspaceHandle: 'kontti',
+  });
+  mocks.listAccounts.mockResolvedValue([
+    { uuid: 'acct-1', name: 'Kontti', iban: 'FI21 1234 5600 0007 85', currency: 'EUR' },
+  ]);
+  mocks.updateHolviMetadata.mockResolvedValue(undefined);
   mocks.orderFindMany.mockResolvedValue([]);
   mocks.kammiBookingFindMany.mockResolvedValue([]);
   mocks.listTransactions.mockResolvedValue({ transactions: [], nextCursor: null });
