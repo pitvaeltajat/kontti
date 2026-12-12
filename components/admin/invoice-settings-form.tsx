@@ -3,6 +3,7 @@
 import { useEffect, useState, useActionState } from 'react';
 import Link from 'next/link';
 import { saveInvoiceSettings } from '@/lib/actions/invoice';
+import { formatIban } from '@/lib/iban';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Field, FormError, describedBy } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -21,7 +22,6 @@ export type InvoiceSettingsValues = {
   phone: string;
   website: string;
   vatNote: string;
-  refPrefix: string;
   termDays: number;
   footer: string;
   iban: string;
@@ -222,37 +222,24 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
             <div>
               <h2 className="text-base font-semibold">Laskun asetukset</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Laskun numeron etuliite, maksuaika ja laskun alatunniste.
+                Maksuaika ja laskun alatunniste.
               </p>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Laskunumeron etuliite" htmlFor="refPrefix" hint="Esim. PITVA-2026-0001.">
-                <Input
-                  id="refPrefix"
-                  name="refPrefix"
-                  className="font-mono"
-                  value={values.refPrefix}
-                  onChange={set('refPrefix')}
-                  placeholder="PITVA"
-                  aria-describedby={describedBy('refPrefix', { hint: true })}
-                />
-              </Field>
-              <Field
-                label="Maksuaika (päivää)"
-                htmlFor="termDays"
-                hint="Oletus, jos tapahtumalla ei ole omaa maksuaikaa."
-              >
-                <Input
-                  id="termDays"
-                  name="termDays"
-                  inputMode="numeric"
-                  value={values.termDays}
-                  onChange={set('termDays')}
-                  aria-describedby={describedBy('termDays', { hint: true })}
-                />
-              </Field>
-            </div>
+            <Field
+              label="Maksuaika (päivää)"
+              htmlFor="termDays"
+              hint="Oletus, jos tapahtumalla ei ole omaa maksuaikaa."
+            >
+              <Input
+                id="termDays"
+                name="termDays"
+                inputMode="numeric"
+                value={values.termDays}
+                onChange={set('termDays')}
+                aria-describedby={describedBy('termDays', { hint: true })}
+              />
+            </Field>
 
             <Field label="Laskun alatunniste / viivästysmerkintä" htmlFor="footer">
               <Textarea
@@ -301,7 +288,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
               <div className="text-right max-sm:text-left">
                 <p className="text-lg font-extrabold tracking-[0.12em] text-primary">LASKU</p>
                 <p className="text-muted-foreground">
-                  Nro <span className="font-mono">{values.refPrefix || 'PITVA'}</span>-2026-0001
+                  Nro <span className="font-mono">2026-0001</span>
                 </p>
                 <p className="text-muted-foreground">Päiväys 30.11.2026</p>
                 <p className="text-muted-foreground">Eräpäivä 14.12.2026</p>
@@ -326,7 +313,10 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
                   </span>
                 </p>
                 <p>
-                  IBAN <span className="font-mono">{values.iban || 'FI00 0000 0000 0000 00'}</span>
+                  IBAN{' '}
+                  <span className="font-mono">
+                    {formatIban(values.iban) || 'FI00 0000 0000 0000 00'}
+                  </span>
                 </p>
                 <p>
                   BIC <span className="font-mono">{values.bic || 'HOLVFIHH'}</span>

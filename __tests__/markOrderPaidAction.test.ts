@@ -121,7 +121,7 @@ describe('markOrderPaidAction', () => {
     orderFindUnique.mockResolvedValue({
       status: 'PAID',
       invoiceAccessToken: 'tok_1',
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
     });
 
     const result = await markOrderPaidAction({}, formData('o1'));
@@ -134,7 +134,7 @@ describe('markOrderPaidAction', () => {
     orderFindUnique.mockResolvedValue({
       status: 'RECEIVED',
       invoiceAccessToken: 'tok_1',
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
     });
     markOrderPaid.mockResolvedValue(true);
 
@@ -158,7 +158,7 @@ describe('markOrderPaidAction', () => {
     orderFindUnique.mockResolvedValue({
       status: 'RECEIVED',
       invoiceAccessToken: 'tok_1',
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
     });
     markOrderPaid.mockRejectedValue(new Error('Varasto muuttui maksun aikana'));
 

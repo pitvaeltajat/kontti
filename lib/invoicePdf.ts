@@ -1,5 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { formatCents } from '@/lib/money';
+import { formatIban } from '@/lib/iban';
+import { buildPaymentBarcode, code128cModules } from '@/lib/paymentBarcode';
 
 export type InvoicePdfData = {
   seller: {
@@ -53,9 +55,19 @@ const COL_UNIT = 465;
 const COL_TOTAL = RIGHT;
 
 const ROW_LINE_H = 12;
-const PAYMENT_H = 118;
+const PAYMENT_H = 190;
 const TOTALS_H = 48;
 const FOOTER_LINE_H = 10;
+
+// Pankkiviivakoodi geometry (points): 100 mm bars, 12 mm tall, 20 mm quiet
+// zones on each side (140 mm footprint), centred in the content column.
+const BARCODE_BAR_W = 283.46;
+const BARCODE_H = 34.02;
+const BARCODE_QUIET = 56.69;
+const BARCODE_FOOTPRINT_W = BARCODE_BAR_W + 2 * BARCODE_QUIET;
+const BARCODE_X = LEFT + (CONTENT_W - BARCODE_FOOTPRINT_W) / 2;
+const BARCODE_BARS_X = BARCODE_X + BARCODE_QUIET;
+const BARCODE_Y_OFFSET = 170;
 
 function formatDate(date: Date): string {
   return new Intl.DateTimeFormat('fi-FI', {
@@ -401,7 +413,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
         ? []
         : [
             ['Saaja', data.payment.accountHolder, bold],
-            ['IBAN', data.payment.iban, courierBold],
+            ['IBAN', formatIban(data.payment.iban), courierBold],
             ['BIC', data.payment.bic, courierBold],
             ['RF-viite', data.payment.reference, courierBold],
             ['Eräpäivä', formatDate(data.payment.dueDate), bold],
@@ -422,6 +434,44 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
         size: 9,
         color: MUTED,
       });
+    }
+
+    // Pankkiviivakoodi (version 5, Code 128 subset C) beneath the rows.
+    if (!data.receipt && data.payment) {
+      const payload = buildPaymentBarcode({
+        iban: data.payment.iban,
+        reference: data.payment.reference,
+        amountCents: data.payment.amountCents,
+        dueDate: data.payment.dueDate,
+      });
+      if (payload) {
+        const barcodeY = startY - BARCODE_Y_OFFSET;
+        hLine(page, barcodeY + BARCODE_H + 14);
+        // White rectangle so the quiet zones are pure white, not the WASH fill.
+        page.drawRectangle({
+          x: BARCODE_X,
+          y: barcodeY,
+          width: BARCODE_FOOTPRINT_W,
+          height: BARCODE_H,
+          color: rgb(1, 1, 1),
+        });
+        const runs = code128cModules(payload);
+        const moduleW = BARCODE_BAR_W / runs.reduce((a, b) => a + b, 0);
+        let x = BARCODE_BARS_X;
+        for (let i = 0; i < runs.length; i++) {
+          const run = runs[i];
+          if (i % 2 === 0) {
+            page.drawRectangle({
+              x,
+              y: barcodeY,
+              width: run * moduleW,
+              height: BARCODE_H,
+              color: rgb(0, 0, 0),
+            });
+          }
+          x += run * moduleW;
+        }
+      }
     }
     return startY - PAYMENT_H - 22;
   };

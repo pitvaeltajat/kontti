@@ -79,7 +79,7 @@ export async function createEventInvoice(
     );
     const dueDate = resolveDueDate(term, now);
 
-    const invoiceNumber = await nextInvoiceNumber(settings?.refPrefix || 'PITVA', now);
+    const invoiceNumber = await nextInvoiceNumber(now);
 
     await prisma.order.update({
       where: { id: order.id },

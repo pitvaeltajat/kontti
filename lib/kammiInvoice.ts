@@ -53,7 +53,7 @@ export async function createKammiInvoice(
     );
     const dueDate = resolveDueDate(term, now);
 
-    const invoiceNumber = await nextInvoiceNumber(settings?.refPrefix || 'PITVA', now);
+    const invoiceNumber = await nextInvoiceNumber(now);
 
     await prisma.kammiBooking.update({
       where: { id: booking.id },

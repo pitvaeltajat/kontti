@@ -128,7 +128,7 @@ describe('POST /api/kammi/checkout', () => {
     bookingFindUnique.mockResolvedValue({
       status: 'PENDING',
       stripeSessionId: null,
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
       totalCents: 20000,
     });
 

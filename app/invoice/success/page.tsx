@@ -4,6 +4,7 @@ import { Ban, Clock, FileText, Mail, MailCheck } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { getInvoiceSettings } from '@/lib/invoiceSettings';
 import { formatCents } from '@/lib/money';
+import { formatIban } from '@/lib/iban';
 import { orderLineTotalCents } from '@/lib/checkout';
 import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
 import { ButtonLink } from '@/components/ui/button-link';
@@ -184,7 +185,7 @@ export default async function InvoiceSuccessPage({
                       <div className="grid gap-0.5 sm:contents">
                         <dt className="text-muted-foreground">IBAN</dt>
                         <dd className="break-words font-mono font-semibold [overflow-wrap:anywhere]">
-                          {bankDetails.iban}
+                          {formatIban(bankDetails.iban)}
                         </dd>
                       </div>
                       <div className="grid gap-0.5 sm:contents">

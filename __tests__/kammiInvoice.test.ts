@@ -39,7 +39,7 @@ describe('createKammiInvoice', () => {
       email: 'a@b.fi',
       name: 'Testi',
       totalCents: 20000,
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
       invoiceDueAt: dueDate,
     });
 
@@ -47,7 +47,7 @@ describe('createKammiInvoice', () => {
 
     expect(result).toEqual({
       ok: true,
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
       dueDate,
       alreadyCreated: true,
     });
@@ -66,7 +66,7 @@ describe('createKammiInvoice', () => {
       invoiceNumber: null,
       invoiceDueAt: null,
     });
-    getInvoiceSettings.mockResolvedValue({ refPrefix: 'PITVA', termDays: 14 });
+    getInvoiceSettings.mockResolvedValue({ termDays: 14 });
     queryRaw.mockResolvedValue([{ nextval: 1n }]);
     bookingUpdate.mockResolvedValue({});
 
@@ -75,7 +75,7 @@ describe('createKammiInvoice', () => {
     const expectedDueDate = new Date(now.getTime() + 14 * 86_400_000);
     expect(result).toEqual({
       ok: true,
-      invoiceNumber: `PITVA-${now.getFullYear()}-0001`,
+      invoiceNumber: `${now.getFullYear()}-0001`,
       dueDate: expectedDueDate,
       alreadyCreated: false,
     });
@@ -83,7 +83,7 @@ describe('createKammiInvoice', () => {
     expect(bookingUpdate).toHaveBeenCalledWith({
       where: { id: 'b1' },
       data: {
-        invoiceNumber: `PITVA-${now.getFullYear()}-0001`,
+        invoiceNumber: `${now.getFullYear()}-0001`,
         invoiceDueAt: expectedDueDate,
       },
     });

@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { formatIban } from '@/lib/iban';
 import { orderLineTotalCents } from '@/lib/checkout';
 import { formatEventDates } from '@/lib/catalog';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
@@ -412,7 +413,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     <div class="info-box">
       <strong>Maksutiedot</strong><br>
       Saaja: ${escapeHtml(payment.accountHolder)}<br>
-      IBAN: ${escapeHtml(payment.iban)}<br>
+      IBAN: ${escapeHtml(formatIban(payment.iban))}<br>
       BIC: ${escapeHtml(payment.bic)}<br>
       RF-viite: ${escapeHtml(payment.reference)}<br>
       Eräpäivä: ${formatInvoiceDate(dueDate)}<br>
