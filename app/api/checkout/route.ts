@@ -13,7 +13,12 @@ import {
   type ItemQuestionLike,
 } from '@/lib/questions';
 import { loadValidDiscount } from '@/lib/discountCodes';
-import { discountApplies, normalizeCode } from '@/lib/discount';
+import {
+  discountApplies,
+  discountUsableForItems,
+  leaderDiscountUnusableMessage,
+  normalizeCode,
+} from '@/lib/discount';
 import { priceEventLine } from '@/lib/question-pricing';
 import {
   sendNewOrderAdminEmail,
@@ -188,6 +193,27 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: result.error }, { status: 400 });
   }
 
+  const itemById = new Map(items.map((item) => [item.id, item]));
+
+  // A leader-only code is only valid when at least one ordered line opted into
+  // the leaders' discount; otherwise reject it rather than silently charging
+  // full. buildCheckout drops quantity < 1 entries, so eligibility must come
+  // from the lines actually ordered, not every id in the request.
+  if (
+    discount &&
+    !discountUsableForItems(
+      discount,
+      result.lines
+        .map((line) => itemById.get(line.itemId))
+        .filter((item): item is (typeof items)[number] => Boolean(item)),
+    )
+  ) {
+    return NextResponse.json(
+      { error: leaderDiscountUnusableMessage(discount.code) },
+      { status: 400 },
+    );
+  }
+
   // Item questions: validate the cart-supplied answers and snapshot them.
   const itemIds = result.lines.map((line) => line.itemId);
   const questionRows = await prisma.itemQuestion.findMany({
@@ -287,7 +313,6 @@ export async function POST(req: Request) {
   // Event lines are priced per participant from the database: the base price
   // plus each participant's question deltas, then the discount on the full
   // participant line. The browser's prices are never trusted.
-  const itemById = new Map(items.map((item) => [item.id, item]));
   const eventLinePricing = result.lines.map((line) => {
     if (!line.isEvent) return null;
     const item = itemById.get(line.itemId);
