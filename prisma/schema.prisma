@@ -294,6 +294,7 @@ model Order {
   paidAt              DateTime?
   refundedAt          DateTime?
   lines               OrderLine[]
+  holviPayments       HolviPayment[]
 
   @@index([status, createdAt])
 }
@@ -491,4 +492,64 @@ model AuditLog {
   @@index([action, createdAt])
   @@index([entityType, createdAt])
   @@index([actorEmail, createdAt])
+}
+
+enum HolviConnectionStatus {
+  CONNECTED
+  NEEDS_REAUTH
+  DISCONNECTED
+}
+
+enum HolviPaymentStatus {
+  UNMATCHED
+  MATCHED
+  PARTIAL
+  DISMISSED
+}
+
+/// Singleton Holvi (bank) OAuth connection (exactly one row, id "singleton").
+/// Tokens are stored encrypted with lib/crypto.ts; never store them in clear.
+model HolviConnection {
+  id                   String                @id @default("singleton")
+  refreshTokenEnc      String
+  accessTokenEnc       String?
+  accessTokenExpiresAt DateTime?
+  accountUuid          String
+  companyUuid          String?
+  companyName          String?
+  iban                 String?
+  workspaceHandle      String?
+  connectedAt          DateTime              @default(now())
+  connectedByEmail     String?
+  status               HolviConnectionStatus @default(CONNECTED)
+  lastReconciledAt     DateTime?
+  lastError            String?
+  updatedAt            DateTime              @updatedAt
+}
+
+/// One bank transaction pulled from Holvi, reconciled against an Order.
+model HolviPayment {
+  id                    String             @id @default(cuid())
+  transactionUuid       String             @unique
+  amountCents           Int
+  currency              String             @default("EUR")
+  direction             String             @default("in")
+  bookingDate           DateTime           @db.Date
+  valueDate             DateTime?          @db.Date
+  structuredReference   String?
+  unstructuredReference String?
+  counterpartyName      String?
+  status                HolviPaymentStatus @default(UNMATCHED)
+  matchedOrderId        String?
+  matchedOrder          Order?             @relation(fields: [matchedOrderId], references: [id], onDelete: SetNull)
+  matchedAt             DateTime?
+  matchedByEmail        String?
+  dismissedAt           DateTime?
+  dismissedByEmail      String?
+  raw                   Json?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([status, bookingDate])
+  @@index([matchedOrderId])
 }

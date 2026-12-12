@@ -170,6 +170,37 @@ Security → API controls → Domain-wide delegation.
 To share the session cookie with the other services later, set
 `AUTH_COOKIE_DOMAIN=".pitva.fi"` and make `AUTH_SECRET` equal the others'.
 
+### Holvi reconciliation
+
+The troop's Holvi account is connected once from **Hallinta → Maksut → Holvi**
+(superadmin only). Holvi is a public OAuth client (no secret): it fetches the
+client metadata document at `/api/holvi/oauth/client.json` as the `client_id`,
+so the app must be reachable over HTTPS at `NEXT_PUBLIC_APP_URL` before anyone
+can connect. Tokens are encrypted at rest with `HOLVI_TOKEN_KEY`.
+
+`/api/cron/holviReconcile` runs daily (see `vercel.json`) and matches incoming
+transfers to open invoices by their RF reference; only references in Kontti's
+own format are considered, so unrelated payments on the account are ignored.
+Unmatched Kontti-reference payments are queued at `/admin/holvi` for a
+superadmin to match or dismiss. Set on the Vercel project:
+
+- `HOLVI_TOKEN_KEY`: `openssl rand -base64 32` (must decode to exactly 32
+  bytes); encrypts the OAuth tokens at rest. Always set it in production.
+- `HOLVI_CLIENT_ID_URL`: optional override for the client metadata URL when it
+  is served from a different host than `NEXT_PUBLIC_APP_URL`. Defaults to
+  `${NEXT_PUBLIC_APP_URL}/api/holvi/oauth/client.json`.
+- `HOLVI_RECONCILE_LOOKBACK_DAYS`: how many days back the daily run reads
+  incoming transactions (default 30).
+- `CRON_SECRET`: `openssl rand -base64 32`; Vercel Cron sends it as the
+  `Authorization: Bearer` header and the route rejects anything else.
+
+Dry run (writes nothing):
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" \
+  "https://kontti.pitva.fi/api/cron/holviReconcile?dryRun=1"
+```
+
 ## More
 
 - Architecture and data model: `ARCHITECTURE.md`

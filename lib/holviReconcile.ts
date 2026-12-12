@@ -1,0 +1,332 @@
+// Server-only Holvi reconciliation: match incoming bank transactions to open
+// self-issued invoices by their ISO 11649 reference and mark the order paid.
+// Only references in Kontti's own format are considered; every other payment
+// on the troop's account is ignored (never matched, queued or stored).
+
+import type { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { getHolviConnection, markReconciled } from '@/lib/holviConnection';
+import { listTransactions, withAuth, type HolviTransaction } from '@/lib/holviMcp';
+import { markOrderPaid } from '@/lib/orders';
+import { isValidRfReference, referenceForInvoice } from '@/lib/rfReference';
+import { recordAudit } from '@/lib/audit-record';
+import { reportError } from '@/lib/reportError';
+import { shortOrderId } from '@/lib/audit';
+import { addDays, todayISO } from '@/lib/kammi';
+
+const DEFAULT_LOOKBACK_DAYS = 30;
+const PAGE_LIMIT = 100;
+const MAX_PAGES = 20;
+
+/** A Holvi decimal amount string ("26385.57") as integer cents. */
+export function toCents(decimalString: string): number {
+  const raw = String(decimalString ?? '').trim();
+  if (!raw) return 0;
+  const match = /^(-)?(\d+)(?:[.,](\d+))?$/.exec(raw);
+  if (!match) {
+    const value = Number(raw);
+    return Number.isFinite(value) ? Math.round(value * 100) : 0;
+  }
+  const sign = match[1] ? -1 : 1;
+  const whole = Number(match[2]);
+  const fraction = (match[3] ?? '').padEnd(3, '0');
+  const cents = whole * 100 + Number(fraction.slice(0, 2));
+  const roundUp = Number(fraction[2]) >= 5 ? 1 : 0;
+  return sign * (cents + roundUp);
+}
+
+/** Strip separators and uppercase, so "rf18 5390..." and "RF185390..." match. */
+export function normalizeReference(raw: string | null | undefined): string {
+  return String(raw ?? '')
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase();
+}
+
+/**
+ * True when `raw` is a valid ISO 11649 RF reference whose base (after the
+ * `RF<check>` prefix) matches Kontti's invoice-number format: a plausible
+ * 4-digit year (2000–2099) followed by at least four digits, optionally behind
+ * a legacy alphabetic prefix (e.g. `PITVA20260001`). This is the gate that
+ * keeps unrelated payments on the troop's account out of Kontti.
+ */
+export function isKonttiReference(raw: string | null | undefined): boolean {
+  const compact = normalizeReference(raw);
+  if (!isValidRfReference(compact)) return false;
+  return /^([A-Z]{2,10})?(20\d{2})(\d{4,})$/.test(compact.slice(4));
+}
+
+export type ReconcileOrder = { id: string; totalCents: number };
+
+export type ReconcileMatch = {
+  kind: 'ignored' | 'matched' | 'partial' | 'unmatched';
+  orderId?: string;
+};
+
+export type ReconcileTransaction = Pick<
+  HolviTransaction,
+  'structuredReference' | 'unstructuredReference' | 'amountCents'
+>;
+
+function konttiReference(tx: ReconcileTransaction): string | null {
+  for (const raw of [tx.structuredReference, tx.unstructuredReference]) {
+    const normalized = normalizeReference(raw);
+    if (isKonttiReference(normalized)) return normalized;
+  }
+  return null;
+}
+
+/**
+ * Classify one transaction against the open invoices. `ignored` means the
+ * reference is not in Kontti's format at all (never stored); `unmatched` is a
+ * Kontti reference with no open order (queued for the admin); `matched` covers
+ * the full total; `partial` is a short payment.
+ */
+export function matchTransaction(
+  tx: ReconcileTransaction,
+  ordersByReference: Map<string, ReconcileOrder>,
+): ReconcileMatch {
+  const reference = konttiReference(tx);
+  if (!reference) return { kind: 'ignored' };
+  const order = ordersByReference.get(reference);
+  if (!order) return { kind: 'unmatched' };
+  if (tx.amountCents >= order.totalCents) return { kind: 'matched', orderId: order.id };
+  return { kind: 'partial', orderId: order.id };
+}
+
+export type ReconcileResult = {
+  skipped: boolean;
+  reason: 'no-connection' | 'needs-reauth' | 'disconnected' | null;
+  scanned: number;
+  ignored: number;
+  matched: number;
+  partial: number;
+  unmatched: number;
+  paidOrderIds: string[];
+  dryRun: boolean;
+};
+
+/** The raw Holvi amount is a decimal string; fall back to the parsed cents. */
+function amountCentsFromRaw(tx: HolviTransaction): number {
+  const raw = tx.raw;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const amount = (raw as Record<string, unknown>).amount;
+    if (amount && typeof amount === 'object' && !Array.isArray(amount)) {
+      const nested = (amount as Record<string, unknown>).amount;
+      if (typeof nested === 'string' || typeof nested === 'number') return toCents(String(nested));
+    }
+    if (typeof amount === 'string' || typeof amount === 'number') return toCents(String(amount));
+  }
+  return tx.amountCents;
+}
+
+function toDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+async function upsertPayment(tx: HolviTransaction) {
+  const data = {
+    amountCents: tx.amountCents,
+    currency: tx.currency,
+    direction: tx.direction,
+    bookingDate: toDate(tx.bookingDate) ?? new Date(),
+    valueDate: toDate(tx.valueDate),
+    structuredReference: tx.structuredReference,
+    unstructuredReference: tx.unstructuredReference,
+    counterpartyName: tx.counterpartyName,
+    raw: tx.raw as Prisma.InputJsonValue,
+  };
+  return prisma.holviPayment.upsert({
+    where: { transactionUuid: tx.uuid },
+    update: data,
+    create: { transactionUuid: tx.uuid, ...data },
+  });
+}
+
+async function auditOrderPaid(orderId: string): Promise<void> {
+  try {
+    await recordAudit({
+      actor: { type: 'SYSTEM' },
+      action: 'order.paid',
+      entityType: 'order',
+      entityId: orderId,
+      entityLabel: shortOrderId(orderId),
+      summary: `Holvi-täsmäytys: tilaus ${shortOrderId(orderId)} maksettu.`,
+      changes: [
+        { field: 'status', before: 'RECEIVED', after: 'PAID' },
+        { field: 'paidAt', before: null, after: new Date() },
+      ],
+    });
+  } catch (err) {
+    await reportError('Audit order.paid epäonnistui:', err);
+  }
+}
+
+/**
+ * Read incoming Holvi transactions and reconcile them against open invoices.
+ * The `HolviPayment` row is the idempotency ledger: a transaction is stored
+ * once by `transactionUuid` and never applied twice. `dryRun` computes the
+ * same decisions but writes nothing.
+ */
+export async function reconcileHolviPayments(
+  options: { dryRun?: boolean } = {},
+): Promise<ReconcileResult> {
+  const dryRun = options.dryRun ?? false;
+  const skipped = (reason: ReconcileResult['reason']): ReconcileResult => ({
+    skipped: true,
+    reason,
+    scanned: 0,
+    ignored: 0,
+    matched: 0,
+    partial: 0,
+    unmatched: 0,
+    paidOrderIds: [],
+    dryRun,
+  });
+
+  const connection = await getHolviConnection();
+  if (!connection) return skipped('no-connection');
+  if (connection.status === 'NEEDS_REAUTH') return skipped('needs-reauth');
+  if (connection.status === 'DISCONNECTED') return skipped('disconnected');
+
+  // TODO: Kammi invoice payments are not reconciled yet. `KammiBooking`
+  // invoices are not in `ordersByReference`, so an incoming payment for one
+  // surfaces as `unmatched` and can be dismissed from the admin queue.
+  const orders = await prisma.order.findMany({
+    where: { status: 'RECEIVED', invoiceNumber: { not: null } },
+    select: { id: true, invoiceNumber: true, totalCents: true },
+  });
+  const ordersByReference = new Map<string, ReconcileOrder>();
+  const orderTotals = new Map<string, number>();
+  for (const order of orders) {
+    if (!order.invoiceNumber) continue;
+    ordersByReference.set(normalizeReference(referenceForInvoice(order.invoiceNumber)), {
+      id: order.id,
+      totalCents: order.totalCents,
+    });
+    orderTotals.set(order.id, order.totalCents);
+  }
+
+  const rawLookbackDays = Number(process.env.HOLVI_RECONCILE_LOOKBACK_DAYS);
+  const lookbackDays = Number.isFinite(rawLookbackDays) ? rawLookbackDays : DEFAULT_LOOKBACK_DAYS;
+  const dateTo = todayISO();
+  const dateFrom = addDays(dateTo, -lookbackDays);
+
+  const transactions = await withAuth(async () => {
+    const collected: HolviTransaction[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await listTransactions({
+        accountUuid: connection.accountUuid,
+        direction: 'in',
+        dateFrom,
+        dateTo,
+        limit: PAGE_LIMIT,
+        cursor,
+      });
+      collected.push(...page.transactions);
+      cursor = page.nextCursor ?? undefined;
+      pages += 1;
+    } while (cursor && pages < MAX_PAGES);
+    return collected;
+  });
+
+  const now = new Date();
+  const paidOrderIds: string[] = [];
+  let scanned = 0;
+  let ignored = 0;
+  let matched = 0;
+  let partial = 0;
+  let unmatched = 0;
+
+  for (const rawTx of transactions) {
+    scanned += 1;
+    const tx: HolviTransaction = { ...rawTx, amountCents: amountCentsFromRaw(rawTx) };
+    const match = matchTransaction(tx, ordersByReference);
+    if (match.kind === 'ignored') {
+      ignored += 1;
+      continue;
+    }
+
+    if (dryRun) {
+      if (match.kind === 'matched') matched += 1;
+      else if (match.kind === 'partial') partial += 1;
+      else unmatched += 1;
+      continue;
+    }
+
+    const payment = await upsertPayment(tx);
+    if (payment.status === 'MATCHED' || payment.status === 'DISMISSED') continue;
+
+    if (match.kind === 'matched' && match.orderId) {
+      const newlyPaid = await markOrderPaid(match.orderId, null);
+      await prisma.holviPayment.update({
+        where: { id: payment.id },
+        data: { status: 'MATCHED', matchedOrderId: match.orderId, matchedAt: now },
+      });
+      if (newlyPaid) {
+        paidOrderIds.push(match.orderId);
+        await auditOrderPaid(match.orderId);
+      }
+      matched += 1;
+    } else if (match.kind === 'partial' && match.orderId) {
+      await prisma.holviPayment.update({
+        where: { id: payment.id },
+        data: { status: 'PARTIAL', matchedOrderId: match.orderId },
+      });
+      const total = orderTotals.get(match.orderId) ?? 0;
+      const siblings = await prisma.holviPayment.findMany({
+        where: { matchedOrderId: match.orderId, status: { not: 'DISMISSED' } },
+        select: { id: true, amountCents: true },
+      });
+      const sum = siblings.reduce((acc, sibling) => acc + sibling.amountCents, 0);
+      if (sum >= total) {
+        const newlyPaid = await markOrderPaid(match.orderId, null);
+        await prisma.holviPayment.updateMany({
+          where: { id: { in: siblings.map((sibling) => sibling.id) } },
+          data: { status: 'MATCHED', matchedAt: now },
+        });
+        if (newlyPaid) {
+          paidOrderIds.push(match.orderId);
+          await auditOrderPaid(match.orderId);
+        }
+      }
+      partial += 1;
+    } else {
+      unmatched += 1;
+    }
+  }
+
+  if (!dryRun) {
+    if (matched + partial + unmatched > 0) {
+      try {
+        await recordAudit({
+          actor: { type: 'SYSTEM' },
+          action: 'holvi.reconcile',
+          entityType: 'holvi_connection',
+          entityId: 'singleton',
+          entityLabel: null,
+          summary: `Holvi-täsmäytys: ${matched} täsmäytetty, ${partial} osittainen, ${unmatched} yhdistämätön.`,
+          changes: null,
+        });
+      } catch (err) {
+        await reportError('Audit holvi.reconcile epäonnistui:', err);
+      }
+    }
+    await markReconciled(now);
+  }
+
+  return {
+    skipped: false,
+    reason: null,
+    scanned,
+    ignored,
+    matched,
+    partial,
+    unmatched,
+    paidOrderIds,
+    dryRun,
+  };
+}
