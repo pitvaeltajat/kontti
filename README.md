@@ -76,6 +76,10 @@ The webhook marks Orders PAID and decrements stock. Without a live webhook you
 can still complete a test payment; the order stays RECEIVED and the admin can
 mark it paid manually.
 
+Event and Kammi invoices are issued by the app itself: the troop's own IBAN/BIC
+and an RF reference derived from the invoice number are printed on the PDF. They
+do not use Stripe invoices or virtual accounts.
+
 ## Scripts
 
 | Command                        | What it does                                                         |
@@ -111,7 +115,9 @@ project:
   `https://kontti.pitva.fi/api/webhooks/stripe`, events
   `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
   `checkout.session.async_payment_failed`, `checkout.session.expired`,
-  `payment_intent.succeeded`, and `invoice.paid`)
+  `payment_intent.succeeded`, and `invoice.paid`). The `invoice.paid` event is
+  only needed to reconcile any in-flight Stripe invoices; new event and Kammi
+  invoices are self-issued and do not use Stripe.
 - `KAMMI_CALENDAR_ID`: optional Google Calendar ID used for Kammi availability
 - `NEXT_PUBLIC_APP_URL="https://kontti.pitva.fi"`: the app's public URL
 

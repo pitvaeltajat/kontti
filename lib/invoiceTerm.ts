@@ -32,6 +32,14 @@ export function resolveInvoiceTerm(
   return { daysUntilDue: DEFAULT_TERM_DAYS };
 }
 
+/**
+ * Resolve the concrete due date for a term. A fixed `dueDate` wins; otherwise
+ * the term's `daysUntilDue` (or the 14-day fallback) is added to `now`.
+ */
+export function resolveDueDate(term: InvoiceTerm, now: Date = new Date()): Date {
+  return term.dueDate ?? new Date(now.getTime() + (term.daysUntilDue ?? DEFAULT_TERM_DAYS) * 86_400_000);
+}
+
 /** "PITVA-2026-0001": prefix, issue year and a zero-padded sequence. */
 export function formatInvoiceNumber(refPrefix: string, sequence: number, year: number): string {
   return `${refPrefix}-${year}-${String(sequence).padStart(4, '0')}`;
@@ -39,10 +47,14 @@ export function formatInvoiceNumber(refPrefix: string, sequence: number, year: n
 
 /**
  * Allocate the next invoice number from the database sequence. The sequence is
- * gap-tolerant but never repeats, so two invoices cannot share a number.
+ * gap-tolerant but never repeats, so two invoices cannot share a number. The
+ * issue year comes from `now` so it matches the invoice's own timestamp.
  */
-export async function nextInvoiceNumber(refPrefix: string): Promise<string> {
+export async function nextInvoiceNumber(
+  refPrefix: string,
+  now: Date = new Date(),
+): Promise<string> {
   const rows = await prisma.$queryRaw<{ nextval: bigint }[]>`SELECT nextval('"InvoiceNumber_seq"')`;
   const sequence = Number(rows[0]?.nextval ?? 1);
-  return formatInvoiceNumber(refPrefix, sequence, new Date().getFullYear());
+  return formatInvoiceNumber(refPrefix, sequence, now.getFullYear());
 }

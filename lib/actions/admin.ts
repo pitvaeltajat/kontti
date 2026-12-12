@@ -31,10 +31,16 @@ import {
   refundOrderPayment,
   refundParticipantPayment,
 } from '@/lib/event-registration-cancel';
-import { sendOrderCancellationEmail, sendEventInvoiceEmail } from '@/lib/emails/orderEmails';
+import {
+  sendOrderCancellationEmail,
+  sendEventInvoiceEmail,
+  sendOrderReceiptEmail,
+  sendNewOrderAdminEmail,
+} from '@/lib/emails/orderEmails';
 import { trySendEmail } from '@/lib/emails';
-import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
-import { createAndFinalizeEventInvoice, isInvoicePending } from '@/lib/eventInvoice';
+import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
+import { createEventInvoice, isInvoicePending } from '@/lib/eventInvoice';
+import { markOrderPaid } from '@/lib/orders';
 
 export type ActionResult = { error?: string; ok?: boolean; message?: string };
 
@@ -368,7 +374,7 @@ export async function saveItem(
     }
     invoiceDueDate = parseDate((formData.get('invoiceDueDate') as string) ?? '');
     const settings = await getInvoiceSettings();
-    if (!isInvoiceSettingsConfigured(settings)) {
+    if (!isInvoicePaymentConfigured(settings)) {
       return { error: 'Täytä ensin laskutusasetukset (Asetukset → Laskutus).' };
     }
   }
@@ -1286,6 +1292,66 @@ export async function refundOrder(prev: ActionResult, formData: FormData): Promi
   return { ok: true };
 }
 
+export async function markOrderPaidAction(
+  prev: ActionResult,
+  formData: FormData,
+): Promise<ActionResult> {
+  if (!isSuperAdmin(await currentRole())) {
+    return { error: 'Ei oikeuksia.' };
+  }
+  const actor = await currentActor();
+  if (!actor) return { error: 'Ei oikeuksia.' };
+  const id = ((formData.get('id') as string) ?? '').trim();
+  if (!id) return { error: 'Tilausta ei löydy.' };
+
+  const order = await prisma.order.findUnique({
+    where: { id },
+    select: { status: true, invoiceAccessToken: true, invoiceNumber: true },
+  });
+  if (!order) return { error: 'Tilausta ei löytynyt.' };
+  if (order.invoiceAccessToken == null && order.invoiceNumber == null) {
+    return { error: 'Ei laskullinen tilaus.' };
+  }
+  if (['PAID', 'COMPLETED', 'CANCELLED'].includes(order.status)) {
+    return { ok: true, message: 'Tilaus on jo maksettu.' };
+  }
+
+  let newlyPaid: boolean;
+  try {
+    newlyPaid = await markOrderPaid(id, null);
+  } catch (err) {
+    await reportError('Tilauksen merkitseminen maksetuksi epäonnistui:', err);
+    return { error: 'Tilausta ei voitu merkitä maksetuksi. Yritä uudelleen.' };
+  }
+  if (!newlyPaid) {
+    return { ok: true, message: 'Tilaus on jo maksettu.' };
+  }
+
+  try {
+    await recordAudit({
+      actor,
+      action: 'order.paid',
+      entityType: 'order',
+      entityId: id,
+      entityLabel: shortOrderId(id),
+      summary: `Tilaus ${shortOrderId(id)} merkittiin maksetuksi käsin.`,
+      changes: [
+        { field: 'status', before: 'RECEIVED', after: 'PAID' },
+        { field: 'paidAt', before: null, after: new Date() },
+      ],
+    });
+  } catch (err) {
+    await reportError('Audit order.paid epäonnistui:', err);
+  }
+
+  await trySendEmail(`order receipt ${id}`, () => sendOrderReceiptEmail(id));
+  await trySendEmail(`new-order notice ${id}`, () => sendNewOrderAdminEmail(id));
+
+  revalidatePath('/admin');
+  revalidatePath('/admin/orders');
+  return { ok: true, message: 'Tilaus merkitty maksetuksi.' };
+}
+
 export async function cancelRegistrant(
   prev: ActionResult,
   formData: FormData,
@@ -1384,7 +1450,7 @@ export async function sendEventInvoices(
     return { error: 'Tapahtumaa ei löytynyt.' };
   }
 
-  if (!isInvoiceSettingsConfigured(await getInvoiceSettings())) {
+  if (!isInvoicePaymentConfigured(await getInvoiceSettings())) {
     return { error: 'Täytä ensin laskutusasetukset (Asetukset → Laskutus).' };
   }
 
@@ -1399,7 +1465,6 @@ export async function sendEventInvoices(
       email: true,
       status: true,
       invoiceAccessToken: true,
-      stripeInvoiceId: true,
       invoiceSentAt: true,
     },
     orderBy: { createdAt: 'asc' },
@@ -1417,7 +1482,7 @@ export async function sendEventInvoices(
       failed += 1;
       continue;
     }
-    const outcome = await createAndFinalizeEventInvoice(order.id, { now });
+    const outcome = await createEventInvoice(order.id, { now });
     if (!outcome.ok) {
       failed += 1;
       continue;

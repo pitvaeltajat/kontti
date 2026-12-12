@@ -8,7 +8,7 @@ import { ItemForm, type ItemFormValues } from '@/components/admin/item-form';
 import { requireEventAdmin } from '@/lib/admin-guard';
 import { isSuperAdmin } from '@/lib/admin';
 import { loadQuestionTemplates } from '@/lib/questionTemplates';
-import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
+import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 
 export const metadata: Metadata = { title: 'Muokkaa tapahtumaa' };
 
@@ -103,7 +103,7 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
         accountingClasses={accountingClasses}
         notificationUsers={users}
         item={formValues}
-        invoiceSettingsConfigured={isInvoiceSettingsConfigured(invoiceSettings)}
+        invoiceSettingsConfigured={isInvoicePaymentConfigured(invoiceSettings)}
         templates={templates}
         canManageTemplates={isSuperAdmin(role)}
         eventMode

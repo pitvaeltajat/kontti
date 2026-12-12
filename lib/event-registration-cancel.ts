@@ -35,7 +35,7 @@ const participantSelect = {
           status: true,
           totalCents: true,
           stripeSessionId: true,
-          stripeInvoiceId: true,
+          invoiceNumber: true,
         },
       },
     },
@@ -58,7 +58,7 @@ type ParticipantForCancel = {
       status: string;
       totalCents: number;
       stripeSessionId: string | null;
-      stripeInvoiceId: string | null;
+      invoiceNumber: string | null;
     };
   };
 };
@@ -71,7 +71,7 @@ function assertCancellable(participant: ParticipantForCancel, orderId?: string) 
   if (!CANCELLABLE.includes(order.status as (typeof CANCELLABLE)[number])) {
     throw new CancelError('Ilmoittautumista ei voi enää perua.', 400);
   }
-  if (order.status === 'RECEIVED' && order.stripeInvoiceId) {
+  if (order.status === 'RECEIVED' && order.invoiceNumber) {
     throw new CancelError('Laskullisen ilmoittautumisen voi perua vain kokonaan.', 400);
   }
   if (participant.cancelledAt) {

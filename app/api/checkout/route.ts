@@ -26,7 +26,8 @@ import {
   sendEventInvoiceEmail,
   trySendEmail,
 } from '@/lib/emails';
-import { createAndFinalizeEventInvoice } from '@/lib/eventInvoice';
+import { createEventInvoice } from '@/lib/eventInvoice';
+import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 import { recordAudit } from '@/lib/audit-record';
 import { shortOrderId } from '@/lib/audit';
 import { formatCents } from '@/lib/money';
@@ -362,6 +363,12 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  if (invoiceRequested && !isInvoicePaymentConfigured(await getInvoiceSettings())) {
+    return NextResponse.json(
+      { error: 'Laskutus ei ole käytössä. Ota yhteyttä ylläpitoon.' },
+      { status: 400 },
+    );
+  }
 
   const order = await prisma.order.create({
     data: {
@@ -500,9 +507,7 @@ export async function POST(req: Request) {
           invoiceAccessToken: order.invoiceAccessToken,
         });
       }
-      const outcome = await createAndFinalizeEventInvoice(order.id, {
-        idempotencyKey: checkoutKey ?? order.id,
-      });
+      const outcome = await createEventInvoice(order.id);
       if (!outcome.ok) throw new Error(outcome.error);
       await auditOrderCreated();
       await trySendEmail('event invoice', () => sendEventInvoiceEmail(order.id));

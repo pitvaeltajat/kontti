@@ -438,6 +438,10 @@ model InvoiceSettings {
   refPrefix  String   @default("")
   termDays   Int      @default(14)
   footer     String   @default("")
+  /// The troop's own bank account printed on every self-issued invoice.
+  iban          String @default("")
+  bic           String @default("")
+  accountHolder String @default("")
 }
 
 /// Singleton settings for the kammi rental (exactly one row, id "singleton"),

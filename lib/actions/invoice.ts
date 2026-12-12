@@ -46,6 +46,9 @@ export async function saveInvoiceSettings(
     refPrefix: text('refPrefix'),
     termDays,
     footer: text('footer'),
+    iban: text('iban'),
+    bic: text('bic'),
+    accountHolder: text('accountHolder'),
   };
 
   const current = await prisma.invoiceSettings.findUnique({ where: { id: 'singleton' } });
@@ -82,6 +85,9 @@ export async function saveInvoiceSettings(
                   refPrefix: current.refPrefix,
                   termDays: current.termDays,
                   footer: current.footer,
+                  iban: current.iban,
+                  bic: current.bic,
+                  accountHolder: current.accountHolder,
                 }
               : null,
             data,
@@ -98,7 +104,11 @@ export async function saveInvoiceSettings(
               'refPrefix',
               'termDays',
               'footer',
+              'iban',
+              'bic',
+              'accountHolder',
             ],
+            { secretFields: ['iban', 'bic'] },
           ),
         },
         tx,

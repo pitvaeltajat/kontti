@@ -1,5 +1,4 @@
 import { prisma } from '@/lib/prisma';
-import { getStripe } from '@/lib/stripe';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
@@ -8,8 +7,9 @@ export const runtime = 'nodejs';
 
 /**
  * Regenerate the invoice PDF on demand from the order's access token. The
- * virtual-account details are fetched from Stripe per request and never stored
- * in plain text; a Stripe failure just leaves the payment block blank.
+ * self-issued invoice (troop's own IBAN + RF reference) details are read from
+ * the stored invoice settings; a missing setting just leaves the payment block
+ * blank.
  */
 export async function GET(
   _request: Request,
@@ -29,7 +29,6 @@ export async function GET(
       totalCents: true,
       invoiceNumber: true,
       invoiceDueAt: true,
-      stripeCustomerId: true,
       lines: {
         select: {
           name: true,
@@ -48,24 +47,6 @@ export async function GET(
   }
 
   const settings = await prisma.invoiceSettings.findUnique({ where: { id: 'singleton' } });
-
-  let iban: { iban: string; bic: string; account_holder_name: string } | null = null;
-  if (order.stripeCustomerId) {
-    try {
-      const funding = await getStripe().customers.createFundingInstructions(
-        order.stripeCustomerId,
-        {
-          funding_type: 'bank_transfer',
-          bank_transfer: { type: 'eu_bank_transfer', eu_bank_transfer: { country: 'NL' } },
-          currency: 'eur',
-        },
-      );
-      iban =
-        funding.bank_transfer.financial_addresses.find((address) => address.iban)?.iban ?? null;
-    } catch {
-      iban = null;
-    }
-  }
 
   const now = new Date();
   const term = resolveInvoiceTerm(
@@ -111,9 +92,9 @@ export async function GET(
     ];
   });
   const payment = {
-    accountHolder: iban?.account_holder_name ?? seller.legalName,
-    iban: iban?.iban ?? '',
-    bic: iban?.bic ?? '',
+    accountHolder: settings?.accountHolder?.trim() || seller.legalName,
+    iban: settings?.iban ?? '',
+    bic: settings?.bic ?? '',
     reference: formatRfReference(referenceForInvoice(referenceBase)),
     amountCents: order.totalCents,
     dueDate,

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { cache } from 'react';
 import { Ban, Clock, FileText, Mail, MailCheck } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
-import { getStripe } from '@/lib/stripe';
+import { getInvoiceSettings } from '@/lib/invoiceSettings';
 import { formatCents } from '@/lib/money';
 import { orderLineTotalCents } from '@/lib/checkout';
 import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
@@ -33,8 +33,6 @@ const getOrder = cache(async (token: string | undefined) => {
       totalCents: true,
       invoiceDueAt: true,
       invoiceNumber: true,
-      stripeCustomerId: true,
-      stripeInvoiceId: true,
       lines: {
         select: {
           name: true,
@@ -58,7 +56,7 @@ export async function generateMetadata({
   const { token } = await searchParams;
   const order = await getOrder(token);
   return {
-    title: order && !order.stripeInvoiceId ? 'Ilmoittautuminen vastaanotettu' : 'Lasku lähetetty',
+    title: order && !order.invoiceNumber ? 'Ilmoittautuminen vastaanotettu' : 'Lasku lähetetty',
   };
 }
 
@@ -72,42 +70,22 @@ export default async function InvoiceSuccessPage({
 
   const paid = order?.status === 'PAID' || order?.status === 'COMPLETED';
   const cancelled = order?.status === 'CANCELLED';
-  const batchPending = Boolean(order && !order.stripeInvoiceId && !paid);
+  const batchPending = Boolean(order && !order.invoiceNumber && !paid);
   const reference = order
     ? formatRfReference(referenceForInvoice(order.invoiceNumber?.trim() || order.id))
     : null;
 
-  // The virtual account is created per invoice by Stripe. Fetch it on demand so
-  // the bank details are never stored in plain text; a Stripe failure just
-  // hides the Maksutiedot block and keeps the order summary.
-  let bankDetails: BankDetails | null = null;
-  if (order && !paid && !cancelled && order.stripeCustomerId) {
-    try {
-      const instructions = await getStripe().customers.createFundingInstructions(
-        order.stripeCustomerId,
-        {
-          funding_type: 'bank_transfer',
-          bank_transfer: {
-            type: 'eu_bank_transfer',
-            eu_bank_transfer: { country: 'NL' },
-          },
-          currency: 'eur',
-        },
-      );
-      const iban = instructions.bank_transfer.financial_addresses.find(
-        (address) => address.iban,
-      )?.iban;
-      if (iban) {
-        bankDetails = {
-          accountHolder: iban.account_holder_name,
-          iban: iban.iban,
-          bic: iban.bic,
-        };
+  // The troop's own bank details live in the InvoiceSettings singleton. When no
+  // IBAN is configured the Maksutiedot block is hidden and the customer is told
+  // the details will follow separately.
+  const settings = await getInvoiceSettings();
+  const bankDetails: BankDetails | null = settings?.iban?.trim()
+    ? {
+        accountHolder: settings.accountHolder?.trim() || settings.legalName,
+        iban: settings.iban,
+        bic: settings.bic,
       }
-    } catch {
-      bankDetails = null;
-    }
-  }
+    : null;
 
   return (
     <div className="container flex justify-center py-12">
@@ -235,6 +213,13 @@ export default async function InvoiceSuccessPage({
                       </div>
                     </dl>
                   </section>
+                )}
+
+                {!paid && !bankDetails && !batchPending && (
+                  <div className="flex items-start gap-3 rounded-md border border-primary/25 bg-primary/5 p-4">
+                    <Mail className="mt-0.5 size-5 shrink-0 text-primary" />
+                    <p className="text-sm text-muted-foreground">Maksutiedot toimitetaan erikseen.</p>
+                  </div>
                 )}
 
                 {batchPending && (

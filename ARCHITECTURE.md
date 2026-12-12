@@ -60,24 +60,26 @@ meaningful for events (`isEvent`).
   verkkopankki).
 - `FREE`: registration only. The order is confirmed PAID immediately and stock
   is decremented; no payment is taken.
-- `INVOICE`: registration only. The app creates a Stripe invoice with a virtual
-  bank account (`customer_balance` + `eu_bank_transfer`, country `NL`), fetches
-  the funding instructions (IBAN/BIC) via
-  `stripe.customers.createFundingInstructions`, renders a custom PDF with
-  `pdf-lib` (`lib/invoicePdf.ts`), and emails it as an SES attachment
-  (`SendRawEmailCommand` in `lib/emails/ses-client.ts`). The existing
-  `invoice.paid` webhook reconciles the bank transfer to PAID.
+- `INVOICE`: registration only. The app issues the invoice itself: it allocates
+  an invoice number, prints the troop's own bank account (IBAN/BIC from the
+  `InvoiceSettings` singleton) and an ISO 11649 RF reference derived from the
+  invoice number, renders a custom PDF with `pdf-lib` (`lib/invoicePdf.ts`), and
+  emails it as an SES attachment (`SendRawEmailCommand` in
+  `lib/emails/ses-client.ts`). No Stripe invoice or virtual account is created.
+  Bank transfers are reconciled manually (the admin marks the order paid) until
+  the Holvi MCP lands; the legacy `invoice.paid` webhook still reconciles any
+  in-flight Stripe invoices.
 
 Payment term resolution (`lib/invoiceTerm.ts`): a fixed `Item.invoiceDueDate`
 wins over `Item.invoiceTermDays`, which wins over the global
-`InvoiceSettings.termDays` (14). The `InvoiceSettings` singleton (id
-`"singleton"`) is superadmin-only and edited at `/admin/settings/laskutus`.
-The tokenized PDF route `/api/invoice/[token]/pdf` serves the invoice to a
-bearer `invoiceAccessToken` until its expiry.
+`InvoiceSettings.termDays` (14); `resolveDueDate` turns the resolved term into a
+concrete date. The `InvoiceSettings` singleton (id `"singleton"`) is
+superadmin-only and edited at `/admin/settings/laskutus`. The tokenized PDF
+route `/api/invoice/[token]/pdf` serves the invoice to a bearer
+`invoiceAccessToken` until its expiry.
 
-Deliberate simplification: the virtual IBAN is a Stripe-issued SEPA account
-(country `NL`; Stripe does not offer a Finnish VBAN), and the invoice number
-doubles as the bank-transfer reference.
+Deliberate simplification: the troop's own Holvi account is printed on every
+invoice and the invoice number doubles as the bank-transfer reference (RF).
 
 ## Admin
 
@@ -188,6 +190,7 @@ If the brand tokens move in the other apps, move them here too.
   sync; fine until prices are managed outside the app.
 - Overbooking is possible: stock is decremented on the paid webhook, not
   reserved at checkout. Acceptable for a scout store.
-- Event invoices use a Stripe-issued SEPA virtual account (country `NL`; no
-  Finnish VBAN) and the invoice number as the transfer reference. The app
-  renders and emails the PDF itself instead of using Stripe's hosted invoice.
+- Event and Kammi invoices are self-issued: the troop's own Holvi IBAN/BIC and
+  an RF reference derived from the invoice number are printed on the PDF. The
+  app renders and emails the PDF itself; there is no Stripe invoice or virtual
+  account. Transfers are reconciled manually until the Holvi MCP.

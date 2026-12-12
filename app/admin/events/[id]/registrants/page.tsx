@@ -48,7 +48,7 @@ export default async function EventRegistrationsPage({
           { status: 'RECEIVED' },
           {
             status: 'CANCELLED',
-            OR: [{ paidAt: { not: null } }, { stripeInvoiceId: { not: null } }],
+            OR: [{ paidAt: { not: null } }, { invoiceNumber: { not: null } }],
           },
         ],
       },
@@ -60,7 +60,6 @@ export default async function EventRegistrationsPage({
         createdAt: true,
         paidAt: true,
         stripeSessionId: true,
-        stripeInvoiceId: true,
         invoiceAccessToken: true,
         invoiceSentAt: true,
         totalCents: true,
