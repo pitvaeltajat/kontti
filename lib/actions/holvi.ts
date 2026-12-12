@@ -73,6 +73,7 @@ export async function syncHolviNowAction(
         'no-connection': 'Holvi-yhteyttä ei ole. Yhdistä tili ensin.',
         'needs-reauth': 'Holvi-yhteys on vanhentunut. Yhdistä tili uudelleen.',
         disconnected: 'Holvi-yhteys on katkaistu. Yhdistä tili uudelleen.',
+        'no-account': 'Holvi-tiliä ei löytynyt. Yhdistä tili uudelleen.',
       };
       return { error: reasons[result.reason ?? ''] ?? 'Maksuja ei voitu hakea.' };
     }

@@ -23,7 +23,7 @@ vi.mock('@/lib/holviOauth', async (importOriginal) => {
 });
 
 import { HolviOauthError } from '@/lib/holviOauth';
-import { getAccessToken, getMe } from '@/lib/holviMcp';
+import { getAccessToken, getMe, listAccounts } from '@/lib/holviMcp';
 
 function jsonResponse(body: unknown, status = 200) {
   return {
@@ -31,6 +31,21 @@ function jsonResponse(body: unknown, status = 200) {
     status,
     text: async () => JSON.stringify(body),
   };
+}
+
+function stubToolResult(result: unknown) {
+  const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { id: number; method: string };
+    if (body.method === 'initialize') {
+      return jsonResponse({ jsonrpc: '2.0', id: body.id, result: {} });
+    }
+    return jsonResponse({
+      jsonrpc: '2.0',
+      id: body.id,
+      result: { content: [{ type: 'text', text: JSON.stringify(result) }] },
+    });
+  });
+  vi.stubGlobal('fetch', fetchMock);
 }
 
 beforeEach(() => {
@@ -135,5 +150,73 @@ describe('withAuth', () => {
     expect(mocks.saveHolviTokens).toHaveBeenCalledWith(
       expect.objectContaining({ refreshToken: 'retry-r2' }),
     );
+  });
+});
+
+describe('getMe', () => {
+  it('extracts the company name and uuid from a nested company object', async () => {
+    stubToolResult({ company: { uuid: 'company-1', name: 'Acme Oy' } });
+
+    await expect(getMe('token')).resolves.toEqual({
+      companyUuid: 'company-1',
+      companyName: 'Acme Oy',
+      workspaceHandle: null,
+    });
+  });
+
+  it('extracts the company name from a data envelope', async () => {
+    stubToolResult({ data: { company: { name: 'Envelope Oy' } } });
+
+    await expect(getMe('token')).resolves.toEqual({
+      companyUuid: null,
+      companyName: 'Envelope Oy',
+      workspaceHandle: null,
+    });
+  });
+
+  it('extracts the company name and uuid from a companies array', async () => {
+    stubToolResult({ companies: [{ uuid: 'company-2', name: 'Array Oy' }] });
+
+    await expect(getMe('token')).resolves.toEqual({
+      companyUuid: 'company-2',
+      companyName: 'Array Oy',
+      workspaceHandle: null,
+    });
+  });
+
+  it('extracts the company name from a display_name field', async () => {
+    stubToolResult({ company: { display_name: 'Display Oy' } });
+
+    await expect(getMe('token')).resolves.toEqual({
+      companyUuid: null,
+      companyName: 'Display Oy',
+      workspaceHandle: null,
+    });
+  });
+});
+
+describe('listAccounts', () => {
+  it('extracts the IBAN from an accounts array', async () => {
+    stubToolResult({ accounts: [{ uuid: 'acct-1', iban: 'FI123' }] });
+
+    await expect(listAccounts('token')).resolves.toEqual([
+      { uuid: 'acct-1', name: null, iban: 'FI123', currency: null },
+    ]);
+  });
+
+  it('extracts the IBAN from a data envelope with iban_number', async () => {
+    stubToolResult({ data: { accounts: [{ uuid: 'acct-2', iban_number: 'FI456' }] } });
+
+    await expect(listAccounts('token')).resolves.toEqual([
+      { uuid: 'acct-2', name: null, iban: 'FI456', currency: null },
+    ]);
+  });
+
+  it('extracts the IBAN from a top-level array', async () => {
+    stubToolResult([{ uuid: 'acct-3', iban: 'FI789' }]);
+
+    await expect(listAccounts('token')).resolves.toEqual([
+      { uuid: 'acct-3', name: null, iban: 'FI789', currency: null },
+    ]);
   });
 });
