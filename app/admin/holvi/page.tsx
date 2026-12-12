@@ -19,12 +19,14 @@ const PAYMENT_SELECT = {
   counterpartyName: true,
   status: true,
   matchedOrderId: true,
+  matchedKammiBookingId: true,
+  matchedKammiBooking: { select: { invoiceNumber: true } },
 } as const;
 
 export default async function AdminHolviPage() {
   await requireSuperAdmin();
 
-  const [connection, queue, recent, orders] = await Promise.all([
+  const [connection, queue, recent, orders, bookingRows] = await Promise.all([
     getHolviConnection(),
     prisma.holviPayment.findMany({
       where: { status: { in: ['UNMATCHED', 'PARTIAL'] } },
@@ -43,7 +45,25 @@ export default async function AdminHolviPage() {
       take: 200,
       select: { id: true, name: true, email: true, totalCents: true, createdAt: true },
     }),
+    prisma.kammiBooking.findMany({
+      where: { status: 'PENDING', invoiceNumber: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: {
+        id: true,
+        invoiceNumber: true,
+        name: true,
+        email: true,
+        totalCents: true,
+        startDate: true,
+        endDate: true,
+      },
+    }),
   ]);
+
+  const bookings = bookingRows.flatMap((booking) =>
+    booking.invoiceNumber ? [{ ...booking, invoiceNumber: booking.invoiceNumber }] : [],
+  );
 
   const connectionView: HolviConnectionView = connection
     ? {
@@ -66,7 +86,7 @@ export default async function AdminHolviPage() {
       </div>
 
       <HolviConnectionCard connection={connectionView} />
-      <HolviPaymentsTable payments={queue} recent={recent} orders={orders} />
+      <HolviPaymentsTable payments={queue} recent={recent} orders={orders} bookings={bookings} />
     </div>
   );
 }

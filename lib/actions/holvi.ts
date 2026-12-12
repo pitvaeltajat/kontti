@@ -9,6 +9,12 @@ import { reportError } from '@/lib/reportError';
 import { disconnectHolvi } from '@/lib/holviConnection';
 import { reconcileHolviPayments } from '@/lib/holviReconcile';
 import { markOrderPaid } from '@/lib/orders';
+import { confirmKammiBooking } from '@/lib/kammiBookings';
+import {
+  sendKammiConfirmationEmail,
+  sendKammiHostNotificationEmail,
+  trySendEmail,
+} from '@/lib/emails';
 import { shortOrderId } from '@/lib/audit';
 import type { ActionResult } from '@/lib/actions/admin';
 
@@ -81,7 +87,7 @@ export async function syncHolviNowAction(
   }
 }
 
-/** Attach a queued Holvi payment to an open invoice order and mark it paid. */
+/** Attach a queued Holvi payment to an open invoice order or Kammi booking. */
 export async function matchHolviPaymentAction(
   _prev: ActionResult,
   formData: FormData,
@@ -90,8 +96,11 @@ export async function matchHolviPaymentAction(
   if (!email) return { error: NO_ACCESS };
 
   const paymentId = ((formData.get('paymentId') as string) ?? '').trim();
-  const orderId = ((formData.get('orderId') as string) ?? '').trim();
-  if (!paymentId || !orderId) return { error: 'Valitse tilaus.' };
+  const targetId = ((formData.get('targetId') as string) ?? '').trim();
+  const targetKind = ((formData.get('targetKind') as string) ?? '').trim();
+  if (!paymentId || !targetId || (targetKind !== 'order' && targetKind !== 'kammi')) {
+    return { error: 'Valitse tilaus tai varaus.' };
+  }
 
   const payment = await prisma.holviPayment.findUnique({ where: { id: paymentId } });
   if (!payment) return { error: 'Maksua ei löytynyt.' };
@@ -99,44 +108,103 @@ export async function matchHolviPaymentAction(
     return { error: 'Maksu on jo käsitelty.' };
   }
 
-  const order = await prisma.order.findUnique({
-    where: { id: orderId },
-    select: { id: true, status: true },
-  });
-  if (!order) return { error: 'Tilausta ei löytynyt.' };
-  if (order.status !== 'RECEIVED') return { error: 'Tilaus ei ole enää avoin.' };
-
   const now = new Date();
   try {
-    await markOrderPaid(orderId, null);
-    await prisma.holviPayment.update({
-      where: { id: paymentId },
-      data: {
-        status: 'MATCHED',
-        matchedOrderId: orderId,
-        matchedAt: now,
-        matchedByEmail: email,
-      },
-    });
-    await recordAudit({
-      actor: { type: 'USER', email },
-      action: 'holvi.payment_match',
-      entityType: 'holvi_payment',
-      entityId: paymentId,
-      entityLabel: shortOrderId(orderId),
-      summary: `Holvi-maksu yhdistettiin tilaukseen ${shortOrderId(orderId)}.`,
-      changes: [
-        { field: 'status', before: payment.status, after: 'MATCHED' },
-        { field: 'matchedOrderId', before: payment.matchedOrderId, after: orderId },
-      ],
-    });
+    if (targetKind === 'order') {
+      const order = await prisma.order.findUnique({
+        where: { id: targetId },
+        select: { id: true, status: true },
+      });
+      if (!order) return { error: 'Tilausta ei löytynyt.' };
+      if (order.status !== 'RECEIVED') return { error: 'Tilaus ei ole enää avoin.' };
+
+      await markOrderPaid(targetId, null);
+      await prisma.holviPayment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'MATCHED',
+          matchedOrderId: targetId,
+          matchedAt: now,
+          matchedByEmail: email,
+        },
+      });
+      await recordAudit({
+        actor: { type: 'USER', email },
+        action: 'holvi.payment_match',
+        entityType: 'holvi_payment',
+        entityId: paymentId,
+        entityLabel: shortOrderId(targetId),
+        summary: `Holvi-maksu yhdistettiin tilaukseen ${shortOrderId(targetId)}.`,
+        changes: [
+          { field: 'status', before: payment.status, after: 'MATCHED' },
+          { field: 'matchedOrderId', before: payment.matchedOrderId, after: targetId },
+        ],
+      });
+    } else {
+      const booking = await prisma.kammiBooking.findUnique({
+        where: { id: targetId },
+        select: { id: true, status: true, invoiceNumber: true },
+      });
+      if (!booking) return { error: 'Varausta ei löytynyt.' };
+      if (booking.status !== 'PENDING' || !booking.invoiceNumber) {
+        return { error: 'Varaus ei ole enää avoin.' };
+      }
+
+      const newlyConfirmed = await confirmKammiBooking(targetId, null);
+      await prisma.holviPayment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'MATCHED',
+          matchedKammiBookingId: targetId,
+          matchedAt: now,
+          matchedByEmail: email,
+        },
+      });
+      if (newlyConfirmed) {
+        await trySendEmail(`kammi confirmation ${targetId}`, () =>
+          sendKammiConfirmationEmail(targetId),
+        );
+        await trySendEmail(`kammi host notice ${targetId}`, () =>
+          sendKammiHostNotificationEmail(targetId),
+        );
+      }
+      await recordAudit({
+        actor: { type: 'USER', email },
+        action: 'holvi.payment_match',
+        entityType: 'holvi_payment',
+        entityId: paymentId,
+        entityLabel: booking.invoiceNumber,
+        summary: `Holvi-maksu yhdistettiin varaukseen ${booking.invoiceNumber}.`,
+        changes: [
+          { field: 'status', before: payment.status, after: 'MATCHED' },
+          { field: 'matchedKammiBookingId', before: payment.matchedKammiBookingId, after: targetId },
+        ],
+      });
+      if (newlyConfirmed) {
+        try {
+          await recordAudit({
+            actor: { type: 'USER', email },
+            action: 'kammi.booking_confirmed',
+            entityType: 'kammi_booking',
+            entityId: targetId,
+            entityLabel: null,
+            summary: 'Holvi-täsmäytys: Kammi-varaus vahvistettiin laskun maksun jälkeen.',
+            changes: [{ field: 'status', before: 'PENDING', after: 'CONFIRMED' }],
+          });
+        } catch (err) {
+          await reportError('Audit kammi.booking_confirmed epäonnistui:', err);
+        }
+      }
+      revalidatePath('/admin/kammi');
+      revalidatePath('/kammi');
+    }
   } catch (error) {
     await reportError('Holvi-maksun yhdistäminen epäonnistui:', error);
     return { error: 'Maksun yhdistäminen epäonnistui. Yritä uudelleen.' };
   }
 
   revalidatePath('/admin/holvi');
-  return { ok: true, message: 'Maksu yhdistetty tilaukseen.' };
+  return { ok: true, message: 'Maksu yhdistetty.' };
 }
 
 /** Dismiss a queued Holvi payment so it leaves the reconciliation queue. */

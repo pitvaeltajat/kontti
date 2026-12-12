@@ -4,11 +4,16 @@ const mocks = vi.hoisted(() => ({
   paymentFindUnique: vi.fn(),
   paymentUpdate: vi.fn(),
   orderFindUnique: vi.fn(),
+  kammiBookingFindUnique: vi.fn(),
   auth: vi.fn(),
   getUserRole: vi.fn(),
   isSuperAdmin: vi.fn(),
   recordAudit: vi.fn(),
   markOrderPaid: vi.fn(),
+  confirmKammiBooking: vi.fn(),
+  trySendEmail: vi.fn(),
+  sendKammiConfirmationEmail: vi.fn(),
+  sendKammiHostNotificationEmail: vi.fn(),
   disconnectHolvi: vi.fn(),
   reconcileHolviPayments: vi.fn(),
   reportError: vi.fn(),
@@ -19,6 +24,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     holviPayment: { findUnique: mocks.paymentFindUnique, update: mocks.paymentUpdate },
     order: { findUnique: mocks.orderFindUnique },
+    kammiBooking: { findUnique: mocks.kammiBookingFindUnique },
   },
 }));
 vi.mock('@/lib/auth', () => ({ auth: mocks.auth }));
@@ -28,6 +34,12 @@ vi.mock('@/lib/admin', () => ({
 }));
 vi.mock('@/lib/audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('@/lib/orders', () => ({ markOrderPaid: mocks.markOrderPaid }));
+vi.mock('@/lib/kammiBookings', () => ({ confirmKammiBooking: mocks.confirmKammiBooking }));
+vi.mock('@/lib/emails', () => ({
+  trySendEmail: mocks.trySendEmail,
+  sendKammiConfirmationEmail: mocks.sendKammiConfirmationEmail,
+  sendKammiHostNotificationEmail: mocks.sendKammiHostNotificationEmail,
+}));
 vi.mock('@/lib/holviConnection', () => ({ disconnectHolvi: mocks.disconnectHolvi }));
 vi.mock('@/lib/holviReconcile', () => ({ reconcileHolviPayments: mocks.reconcileHolviPayments }));
 vi.mock('@/lib/reportError', () => ({ reportError: mocks.reportError }));
@@ -55,6 +67,10 @@ beforeEach(() => {
   mocks.isSuperAdmin.mockReturnValue(true);
   mocks.recordAudit.mockResolvedValue(undefined);
   mocks.markOrderPaid.mockResolvedValue(true);
+  mocks.confirmKammiBooking.mockResolvedValue(true);
+  mocks.trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
+  mocks.sendKammiConfirmationEmail.mockResolvedValue(undefined);
+  mocks.sendKammiHostNotificationEmail.mockResolvedValue(undefined);
   mocks.paymentUpdate.mockResolvedValue({});
   mocks.disconnectHolvi.mockResolvedValue(undefined);
   mocks.reportError.mockResolvedValue(undefined);
@@ -68,7 +84,10 @@ describe('matchHolviPaymentAction', () => {
   it('rejects a non-superadmin', async () => {
     mocks.isSuperAdmin.mockReturnValue(false);
 
-    const result = await matchHolviPaymentAction({}, formData({ paymentId: 'p1', orderId: 'o1' }));
+    const result = await matchHolviPaymentAction(
+      {},
+      formData({ paymentId: 'p1', targetId: 'o1', targetKind: 'order' }),
+    );
 
     expect(result.error).toBeTruthy();
     expect(mocks.paymentFindUnique).not.toHaveBeenCalled();
@@ -83,7 +102,10 @@ describe('matchHolviPaymentAction', () => {
     });
     mocks.orderFindUnique.mockResolvedValue({ id: 'o1', status: 'RECEIVED' });
 
-    const result = await matchHolviPaymentAction({}, formData({ paymentId: 'p1', orderId: 'o1' }));
+    const result = await matchHolviPaymentAction(
+      {},
+      formData({ paymentId: 'p1', targetId: 'o1', targetKind: 'order' }),
+    );
 
     expect(result.ok).toBe(true);
     expect(mocks.markOrderPaid).toHaveBeenCalledWith('o1', null);
@@ -108,14 +130,88 @@ describe('matchHolviPaymentAction', () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/admin/holvi');
   });
 
+  it('confirms a Kammi booking and sends the confirmation email on a valid match', async () => {
+    mocks.paymentFindUnique.mockResolvedValue({
+      id: 'p1',
+      status: 'UNMATCHED',
+      matchedKammiBookingId: null,
+    });
+    mocks.kammiBookingFindUnique.mockResolvedValue({
+      id: 'b1',
+      status: 'PENDING',
+      invoiceNumber: '2026-1001',
+    });
+
+    const result = await matchHolviPaymentAction(
+      {},
+      formData({ paymentId: 'p1', targetId: 'b1', targetKind: 'kammi' }),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(mocks.confirmKammiBooking).toHaveBeenCalledWith('b1', null);
+    expect(mocks.sendKammiConfirmationEmail).toHaveBeenCalledWith('b1');
+    expect(mocks.sendKammiHostNotificationEmail).toHaveBeenCalledWith('b1');
+    expect(mocks.markOrderPaid).not.toHaveBeenCalled();
+    expect(mocks.paymentUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'p1' },
+        data: expect.objectContaining({
+          status: 'MATCHED',
+          matchedKammiBookingId: 'b1',
+          matchedByEmail: 'admin@example.com',
+        }),
+      }),
+    );
+    expect(mocks.recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: ADMIN_ACTOR,
+        action: 'holvi.payment_match',
+        entityType: 'holvi_payment',
+        entityId: 'p1',
+      }),
+    );
+    expect(mocks.recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: ADMIN_ACTOR,
+        action: 'kammi.booking_confirmed',
+        entityType: 'kammi_booking',
+        entityId: 'b1',
+      }),
+    );
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/admin/holvi');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/admin/kammi');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/kammi');
+  });
+
   it('refuses to match an order that is no longer open', async () => {
     mocks.paymentFindUnique.mockResolvedValue({ id: 'p1', status: 'UNMATCHED' });
     mocks.orderFindUnique.mockResolvedValue({ id: 'o1', status: 'CANCELLED' });
 
-    const result = await matchHolviPaymentAction({}, formData({ paymentId: 'p1', orderId: 'o1' }));
+    const result = await matchHolviPaymentAction(
+      {},
+      formData({ paymentId: 'p1', targetId: 'o1', targetKind: 'order' }),
+    );
 
     expect(result.error).toBeTruthy();
     expect(mocks.markOrderPaid).not.toHaveBeenCalled();
+    expect(mocks.paymentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to match a booking that is no longer open', async () => {
+    mocks.paymentFindUnique.mockResolvedValue({ id: 'p1', status: 'UNMATCHED' });
+    mocks.kammiBookingFindUnique.mockResolvedValue({
+      id: 'b1',
+      status: 'CONFIRMED',
+      invoiceNumber: '2026-1001',
+    });
+
+    const result = await matchHolviPaymentAction(
+      {},
+      formData({ paymentId: 'p1', targetId: 'b1', targetKind: 'kammi' }),
+    );
+
+    expect(result.error).toBeTruthy();
+    expect(mocks.confirmKammiBooking).not.toHaveBeenCalled();
     expect(mocks.paymentUpdate).not.toHaveBeenCalled();
   });
 });

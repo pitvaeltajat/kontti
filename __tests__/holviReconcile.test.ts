@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   orderFindMany: vi.fn(),
+  kammiBookingFindMany: vi.fn(),
   paymentUpsert: vi.fn(),
   paymentUpdate: vi.fn(),
   paymentUpdateMany: vi.fn(),
@@ -11,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   getHolviConnection: vi.fn(),
   markReconciled: vi.fn(),
   markOrderPaid: vi.fn(),
+  confirmKammiBooking: vi.fn(),
+  trySendEmail: vi.fn(),
+  sendKammiConfirmationEmail: vi.fn(),
+  sendKammiHostNotificationEmail: vi.fn(),
   recordAudit: vi.fn(),
   reportError: vi.fn(),
 }));
@@ -18,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     order: { findMany: mocks.orderFindMany },
+    kammiBooking: { findMany: mocks.kammiBookingFindMany },
     holviPayment: {
       upsert: mocks.paymentUpsert,
       update: mocks.paymentUpdate,
@@ -35,6 +41,12 @@ vi.mock('@/lib/holviConnection', () => ({
   markReconciled: mocks.markReconciled,
 }));
 vi.mock('@/lib/orders', () => ({ markOrderPaid: mocks.markOrderPaid }));
+vi.mock('@/lib/kammiBookings', () => ({ confirmKammiBooking: mocks.confirmKammiBooking }));
+vi.mock('@/lib/emails', () => ({
+  trySendEmail: mocks.trySendEmail,
+  sendKammiConfirmationEmail: mocks.sendKammiConfirmationEmail,
+  sendKammiHostNotificationEmail: mocks.sendKammiHostNotificationEmail,
+}));
 vi.mock('@/lib/audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('@/lib/reportError', () => ({ reportError: mocks.reportError }));
 
@@ -73,12 +85,17 @@ beforeEach(() => {
     accountUuid: 'acct-1',
   });
   mocks.orderFindMany.mockResolvedValue([]);
+  mocks.kammiBookingFindMany.mockResolvedValue([]);
   mocks.listTransactions.mockResolvedValue({ transactions: [], nextCursor: null });
   mocks.paymentUpsert.mockResolvedValue({ id: 'p1', status: 'UNMATCHED' });
   mocks.paymentUpdate.mockResolvedValue({});
   mocks.paymentUpdateMany.mockResolvedValue({ count: 0 });
   mocks.paymentFindMany.mockResolvedValue([]);
   mocks.markOrderPaid.mockResolvedValue(true);
+  mocks.confirmKammiBooking.mockResolvedValue(true);
+  mocks.trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
+  mocks.sendKammiConfirmationEmail.mockResolvedValue(undefined);
+  mocks.sendKammiHostNotificationEmail.mockResolvedValue(undefined);
   mocks.recordAudit.mockResolvedValue(undefined);
   mocks.reportError.mockResolvedValue(undefined);
   mocks.markReconciled.mockResolvedValue(undefined);
@@ -117,6 +134,7 @@ describe('normalizeReference / isKonttiReference', () => {
 describe('matchTransaction', () => {
   const reference = referenceForInvoice('2026-0001');
   const orders = new Map([[reference, { id: 'o1', totalCents: 10000 }]]);
+  const bookings = new Map([[reference, { id: 'b1', totalCents: 10000 }]]);
 
   it('ignores a reference that is not in Kontti format', () => {
     expect(
@@ -127,25 +145,55 @@ describe('matchTransaction', () => {
     ).toEqual({ kind: 'ignored' });
   });
 
-  it('matches a full payment', () => {
+  it('matches a full payment to an order', () => {
     expect(
       matchTransaction(
         { structuredReference: reference, unstructuredReference: null, amountCents: 10000 },
         orders,
       ),
-    ).toEqual({ kind: 'matched', orderId: 'o1' });
+    ).toEqual({ kind: 'matched', targetKind: 'order', targetId: 'o1' });
   });
 
-  it('flags a short payment as partial', () => {
+  it('flags a short order payment as partial', () => {
     expect(
       matchTransaction(
         { structuredReference: reference, unstructuredReference: null, amountCents: 4000 },
         orders,
       ),
-    ).toEqual({ kind: 'partial', orderId: 'o1' });
+    ).toEqual({ kind: 'partial', targetKind: 'order', targetId: 'o1' });
   });
 
-  it('queues a Kontti reference with no open order', () => {
+  it('matches a full payment to a Kammi booking', () => {
+    expect(
+      matchTransaction(
+        { structuredReference: reference, unstructuredReference: null, amountCents: 10000 },
+        new Map(),
+        bookings,
+      ),
+    ).toEqual({ kind: 'matched', targetKind: 'kammi', targetId: 'b1' });
+  });
+
+  it('flags a short booking payment as partial', () => {
+    expect(
+      matchTransaction(
+        { structuredReference: reference, unstructuredReference: null, amountCents: 4000 },
+        new Map(),
+        bookings,
+      ),
+    ).toEqual({ kind: 'partial', targetKind: 'kammi', targetId: 'b1' });
+  });
+
+  it('prefers an order over a booking for the same reference', () => {
+    expect(
+      matchTransaction(
+        { structuredReference: reference, unstructuredReference: null, amountCents: 10000 },
+        orders,
+        bookings,
+      ),
+    ).toEqual({ kind: 'matched', targetKind: 'order', targetId: 'o1' });
+  });
+
+  it('queues a Kontti reference with no open order or booking', () => {
     expect(
       matchTransaction(
         {
@@ -154,6 +202,7 @@ describe('matchTransaction', () => {
           amountCents: 10000,
         },
         orders,
+        bookings,
       ),
     ).toEqual({ kind: 'unmatched' });
   });
@@ -218,6 +267,66 @@ describe('reconcileHolviPayments', () => {
     const second = await reconcileHolviPayments();
     expect(second.partial).toBe(1);
     expect(mocks.markOrderPaid).toHaveBeenCalledWith('o2', null);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'MATCHED' }) }),
+    );
+  });
+
+  it('matches an incoming payment to a Kammi invoice booking and confirms it', async () => {
+    const invoiceNumber = '2026-1001';
+    const reference = referenceForInvoice(invoiceNumber);
+    mocks.kammiBookingFindMany.mockResolvedValue([{ id: 'b1', invoiceNumber, totalCents: 20000 }]);
+    mocks.listTransactions.mockResolvedValue({
+      transactions: [tx({ structuredReference: reference, amountCents: 20000 })],
+      nextCursor: null,
+    });
+    mocks.paymentUpsert.mockResolvedValue({ id: 'p1', status: 'UNMATCHED' });
+
+    const result = await reconcileHolviPayments();
+
+    expect(mocks.confirmKammiBooking).toHaveBeenCalledWith('b1', null);
+    expect(mocks.trySendEmail).toHaveBeenCalled();
+    expect(mocks.sendKammiConfirmationEmail).toHaveBeenCalledWith('b1');
+    expect(mocks.sendKammiHostNotificationEmail).toHaveBeenCalledWith('b1');
+    expect(mocks.paymentUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'MATCHED', matchedKammiBookingId: 'b1' }),
+      }),
+    );
+    expect(result.matched).toBe(1);
+    expect(result.confirmedBookingIds).toEqual(['b1']);
+    expect(mocks.markOrderPaid).not.toHaveBeenCalled();
+  });
+
+  it('accumulates partial payments until the booking total is reached', async () => {
+    const invoiceNumber = '2026-1002';
+    const reference = referenceForInvoice(invoiceNumber);
+    mocks.kammiBookingFindMany.mockResolvedValue([{ id: 'b2', invoiceNumber, totalCents: 10000 }]);
+
+    mocks.listTransactions.mockResolvedValue({
+      transactions: [tx({ uuid: 't1', structuredReference: reference, amountCents: 4000 })],
+      nextCursor: null,
+    });
+    mocks.paymentUpsert.mockResolvedValue({ id: 'p1', status: 'UNMATCHED' });
+    mocks.paymentFindMany.mockResolvedValue([{ id: 'p1', amountCents: 4000 }]);
+
+    const first = await reconcileHolviPayments();
+    expect(first.partial).toBe(1);
+    expect(mocks.confirmKammiBooking).not.toHaveBeenCalled();
+
+    mocks.listTransactions.mockResolvedValue({
+      transactions: [tx({ uuid: 't2', structuredReference: reference, amountCents: 6000 })],
+      nextCursor: null,
+    });
+    mocks.paymentUpsert.mockResolvedValue({ id: 'p2', status: 'UNMATCHED' });
+    mocks.paymentFindMany.mockResolvedValue([
+      { id: 'p1', amountCents: 4000 },
+      { id: 'p2', amountCents: 6000 },
+    ]);
+
+    const second = await reconcileHolviPayments();
+    expect(second.partial).toBe(1);
+    expect(mocks.confirmKammiBooking).toHaveBeenCalledWith('b2', null);
     expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'MATCHED' }) }),
     );

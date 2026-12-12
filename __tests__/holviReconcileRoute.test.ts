@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   orderFindMany: vi.fn(),
+  kammiBookingFindMany: vi.fn(),
   paymentUpsert: vi.fn(),
   paymentUpdate: vi.fn(),
   paymentUpdateMany: vi.fn(),
@@ -11,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   getHolviConnection: vi.fn(),
   markReconciled: vi.fn(),
   markOrderPaid: vi.fn(),
+  confirmKammiBooking: vi.fn(),
+  trySendEmail: vi.fn(),
+  sendKammiConfirmationEmail: vi.fn(),
   recordAudit: vi.fn(),
   reportError: vi.fn(),
 }));
@@ -18,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     order: { findMany: mocks.orderFindMany },
+    kammiBooking: { findMany: mocks.kammiBookingFindMany },
     holviPayment: {
       upsert: mocks.paymentUpsert,
       update: mocks.paymentUpdate,
@@ -35,6 +40,11 @@ vi.mock('@/lib/holviConnection', () => ({
   markReconciled: mocks.markReconciled,
 }));
 vi.mock('@/lib/orders', () => ({ markOrderPaid: mocks.markOrderPaid }));
+vi.mock('@/lib/kammiBookings', () => ({ confirmKammiBooking: mocks.confirmKammiBooking }));
+vi.mock('@/lib/emails', () => ({
+  trySendEmail: mocks.trySendEmail,
+  sendKammiConfirmationEmail: mocks.sendKammiConfirmationEmail,
+}));
 vi.mock('@/lib/audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('@/lib/reportError', () => ({ reportError: mocks.reportError }));
 
@@ -80,12 +90,16 @@ beforeEach(() => {
     accountUuid: 'acct-1',
   });
   mocks.orderFindMany.mockResolvedValue([]);
+  mocks.kammiBookingFindMany.mockResolvedValue([]);
   mocks.listTransactions.mockResolvedValue({ transactions: [], nextCursor: null });
   mocks.paymentUpsert.mockResolvedValue({ id: 'p1', status: 'UNMATCHED' });
   mocks.paymentUpdate.mockResolvedValue({});
   mocks.paymentUpdateMany.mockResolvedValue({ count: 0 });
   mocks.paymentFindMany.mockResolvedValue([]);
   mocks.markOrderPaid.mockResolvedValue(true);
+  mocks.confirmKammiBooking.mockResolvedValue(true);
+  mocks.trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
+  mocks.sendKammiConfirmationEmail.mockResolvedValue(undefined);
   mocks.recordAudit.mockResolvedValue(undefined);
   mocks.reportError.mockResolvedValue(undefined);
   mocks.markReconciled.mockResolvedValue(undefined);

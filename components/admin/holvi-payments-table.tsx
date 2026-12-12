@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useMemo, useRef, useState } from 'react';
+import { useActionState, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
 import { fi } from 'date-fns/locale';
@@ -29,6 +29,8 @@ export type HolviPaymentRow = {
   counterpartyName: string | null;
   status: 'UNMATCHED' | 'PARTIAL' | 'MATCHED' | 'DISMISSED';
   matchedOrderId: string | null;
+  matchedKammiBookingId: string | null;
+  matchedKammiBooking: { invoiceNumber: string | null } | null;
 };
 
 export type HolviOrderOption = {
@@ -38,6 +40,41 @@ export type HolviOrderOption = {
   totalCents: number;
   createdAt: Date;
 };
+
+export type HolviBookingOption = {
+  id: string;
+  invoiceNumber: string;
+  name: string | null;
+  email: string | null;
+  totalCents: number;
+  startDate: Date;
+  endDate: Date;
+};
+
+type MatchOption =
+  | {
+      kind: 'order';
+      id: string;
+      name: string | null;
+      email: string | null;
+      totalCents: number;
+      createdAt: Date;
+    }
+  | {
+      kind: 'kammi';
+      id: string;
+      invoiceNumber: string;
+      name: string | null;
+      email: string | null;
+      totalCents: number;
+      startDate: Date;
+      endDate: Date;
+    };
+
+/** Neutral outline label distinguishing an order from a Kammi booking. */
+function TypeBadge({ children }: { children: ReactNode }) {
+  return <Badge variant="outline">{children}</Badge>;
+}
 
 function ReferenceLabel({ payment }: { payment: HolviPaymentRow }) {
   const reference = payment.structuredReference ?? payment.unstructuredReference;
@@ -49,14 +86,39 @@ function ReferenceLabel({ payment }: { payment: HolviPaymentRow }) {
   );
 }
 
-function OrderPickerDialog({
+/** The order/booking a payment was matched to, as `[Tilaus] #…` / `[Varaus] …`. */
+function MatchTargetLabel({ payment }: { payment: HolviPaymentRow }) {
+  if (payment.matchedOrderId) {
+    return (
+      <>
+        <TypeBadge>Tilaus</TypeBadge>
+        <span className="text-foreground">{shortOrderId(payment.matchedOrderId)}</span>
+      </>
+    );
+  }
+  if (payment.matchedKammiBookingId) {
+    return (
+      <>
+        <TypeBadge>Varaus</TypeBadge>
+        <span className="font-mono text-foreground">
+          {payment.matchedKammiBooking?.invoiceNumber ?? '—'}
+        </span>
+      </>
+    );
+  }
+  return null;
+}
+
+function MatchPickerDialog({
   payment,
   orders,
+  bookings,
   open,
   onOpenChange,
 }: {
   payment: HolviPaymentRow;
   orders: HolviOrderOption[];
+  bookings: HolviBookingOption[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -64,7 +126,7 @@ function OrderPickerDialog({
   const toast = useToast();
   const router = useRouter();
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState<{ kind: 'order' | 'kammi'; id: string } | null>(null);
 
   const [state, action, pending] = useActionState(
     async (prev: ActionResult, formData: FormData) => {
@@ -79,23 +141,38 @@ function OrderPickerDialog({
     {},
   );
 
+  const options = useMemo<MatchOption[]>(
+    () => [
+      ...orders.map((order) => ({ kind: 'order' as const, ...order })),
+      ...bookings.map((booking) => ({ kind: 'kammi' as const, ...booking })),
+    ],
+    [orders, bookings],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return orders;
-    return orders.filter((order) => {
+    if (!q) return options;
+    return options.filter((option) => {
+      if (option.kind === 'order') {
+        return (
+          shortOrderId(option.id).toLowerCase().includes(q) ||
+          option.id.toLowerCase().includes(q) ||
+          (option.name ?? '').toLowerCase().includes(q) ||
+          (option.email ?? '').toLowerCase().includes(q)
+        );
+      }
       return (
-        shortOrderId(order.id).toLowerCase().includes(q) ||
-        order.id.toLowerCase().includes(q) ||
-        (order.name ?? '').toLowerCase().includes(q) ||
-        (order.email ?? '').toLowerCase().includes(q)
+        option.invoiceNumber.toLowerCase().includes(q) ||
+        (option.name ?? '').toLowerCase().includes(q) ||
+        (option.email ?? '').toLowerCase().includes(q)
       );
     });
-  }, [orders, query]);
+  }, [options, query]);
 
   function handleOpenChange(next: boolean) {
     if (!next) {
       setQuery('');
-      setSelected('');
+      setSelected(null);
     }
     onOpenChange(next);
   }
@@ -104,11 +181,9 @@ function OrderPickerDialog({
     <ConfirmDialog
       open={open}
       onOpenChange={handleOpenChange}
-      title="Yhdistä maksu tilaukseen"
-      description={`Valitse tilaus, johon maksu ${formatCents(payment.amountCents)} (${
-        payment.counterpartyName ?? 'tuntematon maksaja'
-      }) kuuluu. Vain avoimet laskutilaukset näytetään.`}
-      confirmLabel="Yhdistä tilaus"
+      title="Yhdistä maksu"
+      description="Valitse tilaus tai varaus, johon maksu kuuluu. Vain avoimet laskulliset tilaukset ja varaukset näytetään."
+      confirmLabel="Yhdistä"
       cancelLabel="Peruuta"
       onConfirm={() => formRef.current?.requestSubmit()}
       pending={pending}
@@ -116,6 +191,7 @@ function OrderPickerDialog({
     >
       <form ref={formRef} action={action}>
         <input type="hidden" name="paymentId" value={payment.id} />
+        <input type="hidden" name="targetKind" value={selected?.kind ?? ''} />
         <Input
           type="search"
           value={query}
@@ -123,43 +199,67 @@ function OrderPickerDialog({
           onKeyDown={(event) => {
             if (event.key === 'Enter') event.preventDefault();
           }}
-          placeholder="Hae tilausnumerolla, nimellä tai sähköpostilla"
-          aria-label="Hae tilaus"
+          placeholder="Hae laskunumerolla, nimellä tai sähköpostilla"
+          aria-label="Hae tilaus tai varaus"
         />
         <fieldset className="mt-3 max-h-64 space-y-2 overflow-y-auto">
-          <legend className="sr-only">Valitse tilaus</legend>
+          <legend className="sr-only">Valitse tilaus tai varaus</legend>
           {filtered.length === 0 ? (
-            <p className="px-1 py-2 text-sm text-muted-foreground">Ei avoimia tilauksia.</p>
+            <p className="px-1 py-2 text-sm text-muted-foreground">
+              Ei avoimia tilauksia tai varauksia.
+            </p>
           ) : (
-            filtered.map((order) => (
-              <label
-                key={order.id}
-                className={cn(
-                  'flex cursor-pointer items-start gap-3 rounded-md border p-3',
-                  selected === order.id ? 'border-primary bg-accent' : 'hover:bg-muted/40',
-                )}
-              >
-                <input
-                  type="radio"
-                  name="orderId"
-                  value={order.id}
-                  checked={selected === order.id}
-                  onChange={() => setSelected(order.id)}
-                  className="mt-1"
-                />
-                <span className="min-w-0 flex-1 text-sm">
-                  <span className="font-semibold">{shortOrderId(order.id)}</span>
-                  <span className="ml-2 text-muted-foreground">
-                    {format(order.createdAt, 'd.M.yyyy', { locale: fi })}
+            filtered.map((option) => {
+              const isSelected = selected?.kind === option.kind && selected.id === option.id;
+              return (
+                <label
+                  key={`${option.kind}:${option.id}`}
+                  className={cn(
+                    'flex cursor-pointer items-start gap-3 rounded-md border p-3',
+                    isSelected ? 'border-primary bg-accent' : 'hover:bg-muted/40',
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="targetId"
+                    value={option.id}
+                    checked={isSelected}
+                    onChange={() => setSelected({ kind: option.kind, id: option.id })}
+                    className="mt-1"
+                  />
+                  <span className="min-w-0 flex-1 text-sm">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <TypeBadge>{option.kind === 'order' ? 'Tilaus' : 'Varaus'}</TypeBadge>
+                      {option.kind === 'order' ? (
+                        <span className="font-semibold">{shortOrderId(option.id)}</span>
+                      ) : (
+                        <span className="font-mono font-semibold">{option.invoiceNumber}</span>
+                      )}
+                      <span className="text-muted-foreground">
+                        {option.kind === 'order'
+                          ? format(option.createdAt, 'd.M.yyyy', { locale: fi })
+                          : `${format(option.startDate, 'd.M.yyyy', { locale: fi })} – ${format(
+                              option.endDate,
+                              'd.M.yyyy',
+                              { locale: fi },
+                            )}`}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block text-muted-foreground">
+                      {option.name ?? 'Ei nimeä'} {option.email ? `· ${option.email}` : ''}
+                    </span>
+                    <span className="mt-0.5 block font-medium">
+                      {formatCents(option.totalCents)}
+                    </span>
                   </span>
-                  <span className="mt-0.5 block text-muted-foreground">
-                    {order.name ?? 'Ei nimeä'} {order.email ? `· ${order.email}` : ''}
-                  </span>
-                  <span className="mt-0.5 block font-medium">{formatCents(order.totalCents)}</span>
-                </span>
-                <StatusBadge status="RECEIVED" kind="order" />
-              </label>
-            ))
+                  {option.kind === 'order' ? (
+                    <StatusBadge status="RECEIVED" kind="order" />
+                  ) : (
+                    <StatusBadge status="PENDING" kind="kammi" />
+                  )}
+                </label>
+              );
+            })
           )}
         </fieldset>
       </form>
@@ -170,9 +270,11 @@ function OrderPickerDialog({
 function PaymentRow({
   payment,
   orders,
+  bookings,
 }: {
   payment: HolviPaymentRow;
   orders: HolviOrderOption[];
+  bookings: HolviBookingOption[];
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dismissOpen, setDismissOpen] = useState(false);
@@ -207,24 +309,27 @@ function PaymentRow({
         <p className="mt-0.5 text-muted-foreground">
           Maksaja: {payment.counterpartyName ?? 'Tuntematon'}
         </p>
-        {payment.status === 'PARTIAL' && payment.matchedOrderId ? (
-          <p className="mt-0.5 text-muted-foreground">
-            Osittainen maksu · Tilaus {shortOrderId(payment.matchedOrderId)}
+        {payment.status === 'PARTIAL' &&
+        (payment.matchedOrderId || payment.matchedKammiBookingId) ? (
+          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
+            <span>Osittainen maksu ·</span>
+            <MatchTargetLabel payment={payment} />
           </p>
         ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="cta" size="sm" onClick={() => setPickerOpen(true)}>
-          Yhdistä tilaukseen
+          Yhdistä tilaukseen tai varaukseen
         </Button>
         <Button variant="ghost" size="sm" onClick={() => setDismissOpen(true)}>
           Hylkää
         </Button>
       </div>
 
-      <OrderPickerDialog
+      <MatchPickerDialog
         payment={payment}
         orders={orders}
+        bookings={bookings}
         open={pickerOpen}
         onOpenChange={setPickerOpen}
       />
@@ -254,10 +359,12 @@ export function HolviPaymentsTable({
   payments,
   recent,
   orders,
+  bookings,
 }: {
   payments: HolviPaymentRow[];
   recent: HolviPaymentRow[];
   orders: HolviOrderOption[];
+  bookings: HolviBookingOption[];
 }) {
   return (
     <>
@@ -280,7 +387,12 @@ export function HolviPaymentsTable({
         ) : (
           <div className="space-y-3">
             {payments.map((payment) => (
-              <PaymentRow key={payment.id} payment={payment} orders={orders} />
+              <PaymentRow
+                key={payment.id}
+                payment={payment}
+                orders={orders}
+                bookings={bookings}
+              />
             ))}
           </div>
         )}
@@ -312,14 +424,21 @@ export function HolviPaymentsTable({
                         {format(payment.bookingDate, 'd.M.yyyy', { locale: fi })}
                       </span>
                     </p>
-                    <p className="mt-0.5 text-muted-foreground">
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
                       <ReferenceLabel payment={payment} />
-                      {payment.matchedOrderId
-                        ? ` · Tilaus ${shortOrderId(payment.matchedOrderId)}`
-                        : ''}
+                      {payment.matchedOrderId || payment.matchedKammiBookingId ? (
+                        <>
+                          <span>·</span>
+                          <MatchTargetLabel payment={payment} />
+                        </>
+                      ) : null}
                     </p>
                   </div>
-                  <StatusBadge status="PAID" kind="order" />
+                  {payment.matchedKammiBookingId ? (
+                    <StatusBadge status="CONFIRMED" kind="kammi" />
+                  ) : (
+                    <StatusBadge status="PAID" kind="order" />
+                  )}
                 </li>
               ))}
             </ul>
