@@ -281,33 +281,147 @@ function asNumber(value: unknown): number | null {
   return null;
 }
 
+/** Resolve a dotted path with optional `[n]` indexing, e.g. `companies[0].uuid`. */
+function getPath(root: unknown, path: string): unknown {
+  let current: unknown = root;
+  for (const segment of path.split('.')) {
+    if (current == null) return undefined;
+    const match = /^([^[\]]*)((?:\[\d+\])*)$/.exec(segment);
+    if (!match) return undefined;
+    const [, name, indexes] = match;
+    if (name) current = asRecord(current)[name];
+    for (const index of indexes.match(/\d+/g) ?? []) {
+      if (!Array.isArray(current)) return undefined;
+      current = current[Number(index)];
+    }
+  }
+  return current;
+}
+
+/** The first non-empty string found at any of `paths` across `sources`. */
+function pickString(sources: unknown[], paths: string[]): string | null {
+  for (const path of paths) {
+    for (const source of sources) {
+      const value = asString(getPath(source, path));
+      if (value) return value;
+    }
+  }
+  return null;
+}
+
+/** The first array among `values`, or an empty array. */
+function firstArray(values: unknown[]): unknown[] {
+  for (const value of values) {
+    if (Array.isArray(value)) return value;
+  }
+  return [];
+}
+
+/** Bounded recursive search for the first string under any of `keys` (case/`_`/`-`-insensitive). */
+function deepFindString(value: unknown, keys: string[], depth = 0): string | null {
+  if (depth > 4 || value == null) return null;
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = deepFindString(entry, keys, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const record = asRecord(value);
+  const wanted = new Set(keys.map((key) => key.toLowerCase().replace(/[_-]/g, '')));
+  for (const [key, entry] of Object.entries(record)) {
+    if (wanted.has(key.toLowerCase().replace(/[_-]/g, ''))) {
+      const found = asString(entry);
+      if (found) return found;
+    }
+  }
+  for (const entry of Object.values(record)) {
+    if (entry && typeof entry === 'object') {
+      const found = deepFindString(entry, keys, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+const COMPANY_NAME_PATHS = [
+  'company.name',
+  'company.display_name',
+  'company.displayName',
+  'company.legal_name',
+  'company.legalName',
+  'company_name',
+  'companyName',
+  'companies[0].name',
+  'organization.name',
+  'organisation.name',
+  'workspace.company.name',
+  'profile.company.name',
+  'name',
+];
+
+const COMPANY_UUID_PATHS = [
+  'company.uuid',
+  'company.id',
+  'company_uuid',
+  'companyUuid',
+  'companies[0].uuid',
+  'companies[0].id',
+  'organization.uuid',
+  'organisation.uuid',
+];
+
+const WORKSPACE_HANDLE_PATHS = [
+  'workspace.handle',
+  'workspace.slug',
+  'workspace_handle',
+  'workspaceHandle',
+];
+
 function normalizeMe(data: unknown): HolviMe {
   const record = asRecord(data);
-  const company = asRecord(record.company);
-  const workspace = asRecord(record.workspace);
+  const sources = [record, asRecord(record.data)];
   return {
-    companyUuid:
-      asString(company.uuid) ?? asString(record.company_uuid) ?? asString(record.companyUuid),
-    companyName:
-      asString(company.name) ?? asString(record.company_name) ?? asString(record.companyName),
-    workspaceHandle:
-      asString(workspace.handle) ??
-      asString(record.workspace_handle) ??
-      asString(record.workspaceHandle),
+    companyUuid: pickString(sources, COMPANY_UUID_PATHS),
+    companyName: pickString(sources, COMPANY_NAME_PATHS),
+    workspaceHandle: pickString(sources, WORKSPACE_HANDLE_PATHS),
   };
 }
 
 function normalizeAccounts(data: unknown): HolviAccount[] {
   const record = asRecord(data);
-  const list = Array.isArray(data) ? data : Array.isArray(record.accounts) ? record.accounts : [];
+  const inner = asRecord(record.data);
+  const list = firstArray([
+    data,
+    record.accounts,
+    record.items,
+    record.results,
+    inner.accounts,
+    inner.items,
+    inner.results,
+    record.data,
+  ]);
   return list
     .map((entry) => {
       const account = asRecord(entry);
       return {
-        uuid: asString(account.uuid) ?? asString(account.account_uuid) ?? '',
-        name: asString(account.name),
-        iban: asString(account.iban),
-        currency: asString(account.currency),
+        uuid: pickString([account], ['uuid', 'id', 'account_uuid', 'accountUuid']) ?? '',
+        name: pickString([account], [
+          'name',
+          'account_name',
+          'accountName',
+          'label',
+          'display_name',
+        ]),
+        iban:
+          pickString([account], [
+            'iban',
+            'iban_number',
+            'ibanNumber',
+            'account_number',
+            'accountNumber',
+          ]) ?? deepFindString(account, ['iban']),
+        currency: pickString([account], ['currency', 'currency_code', 'currencyCode']),
       };
     })
     .filter((account) => account.uuid.length > 0);

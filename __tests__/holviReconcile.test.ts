@@ -9,8 +9,11 @@ const mocks = vi.hoisted(() => ({
   paymentFindMany: vi.fn(),
   listTransactions: vi.fn(),
   withAuth: vi.fn(),
+  getMe: vi.fn(),
+  listAccounts: vi.fn(),
   getHolviConnection: vi.fn(),
   markReconciled: vi.fn(),
+  updateHolviMetadata: vi.fn(),
   markOrderPaid: vi.fn(),
   confirmKammiBooking: vi.fn(),
   trySendEmail: vi.fn(),
@@ -35,10 +38,13 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/holviMcp', () => ({
   listTransactions: mocks.listTransactions,
   withAuth: mocks.withAuth,
+  getMe: mocks.getMe,
+  listAccounts: mocks.listAccounts,
 }));
 vi.mock('@/lib/holviConnection', () => ({
   getHolviConnection: mocks.getHolviConnection,
   markReconciled: mocks.markReconciled,
+  updateHolviMetadata: mocks.updateHolviMetadata,
 }));
 vi.mock('@/lib/orders', () => ({ markOrderPaid: mocks.markOrderPaid }));
 vi.mock('@/lib/kammiBookings', () => ({ confirmKammiBooking: mocks.confirmKammiBooking }));
@@ -83,7 +89,18 @@ beforeEach(() => {
     id: 'singleton',
     status: 'CONNECTED',
     accountUuid: 'acct-1',
+    companyName: 'Kontti ry',
+    iban: 'FI21 1234 5600 0007 85',
   });
+  mocks.getMe.mockResolvedValue({
+    companyUuid: 'company-1',
+    companyName: 'Kontti ry',
+    workspaceHandle: 'kontti',
+  });
+  mocks.listAccounts.mockResolvedValue([
+    { uuid: 'acct-1', name: 'Kontti', iban: 'FI21 1234 5600 0007 85', currency: 'EUR' },
+  ]);
+  mocks.updateHolviMetadata.mockResolvedValue(undefined);
   mocks.orderFindMany.mockResolvedValue([]);
   mocks.kammiBookingFindMany.mockResolvedValue([]);
   mocks.listTransactions.mockResolvedValue({ transactions: [], nextCursor: null });
@@ -420,5 +437,85 @@ describe('reconcileHolviPayments', () => {
     expect(result.skipped).toBe(true);
     expect(result.reason).toBe('needs-reauth');
     expect(mocks.listTransactions).not.toHaveBeenCalled();
+  });
+
+  it('refreshes missing metadata and reconciles against the fetched account', async () => {
+    mocks.getHolviConnection.mockResolvedValue({
+      id: 'singleton',
+      status: 'CONNECTED',
+      accountUuid: 'acct-old',
+    });
+    mocks.getMe.mockResolvedValue({
+      companyUuid: 'company-1',
+      companyName: 'Kontti ry',
+      workspaceHandle: 'kontti',
+    });
+    mocks.listAccounts.mockResolvedValue([
+      { uuid: 'acct-new', name: 'Kontti', iban: 'FI21 1234 5600 0007 85', currency: 'EUR' },
+    ]);
+
+    await reconcileHolviPayments();
+
+    expect(mocks.getMe).toHaveBeenCalledTimes(1);
+    expect(mocks.listAccounts).toHaveBeenCalledTimes(1);
+    expect(mocks.updateHolviMetadata).toHaveBeenCalledWith({
+      companyName: 'Kontti ry',
+      iban: 'FI21 1234 5600 0007 85',
+      accountUuid: 'acct-new',
+      companyUuid: 'company-1',
+      workspaceHandle: 'kontti',
+    });
+    expect(mocks.listTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({ accountUuid: 'acct-new' }),
+    );
+  });
+
+  it('fetches the metadata refresh on a dry run without persisting it', async () => {
+    mocks.getHolviConnection.mockResolvedValue({
+      id: 'singleton',
+      status: 'CONNECTED',
+      accountUuid: 'acct-old',
+    });
+    mocks.listAccounts.mockResolvedValue([
+      { uuid: 'acct-new', name: 'Kontti', iban: 'FI21 1234 5600 0007 85', currency: 'EUR' },
+    ]);
+
+    await reconcileHolviPayments({ dryRun: true });
+
+    expect(mocks.getMe).toHaveBeenCalledTimes(1);
+    expect(mocks.listAccounts).toHaveBeenCalledTimes(1);
+    expect(mocks.updateHolviMetadata).not.toHaveBeenCalled();
+  });
+
+  it('skips with no-account when no account can be resolved', async () => {
+    mocks.getHolviConnection.mockResolvedValue({
+      id: 'singleton',
+      status: 'CONNECTED',
+      accountUuid: '',
+    });
+    mocks.listAccounts.mockResolvedValue([]);
+
+    const result = await reconcileHolviPayments();
+
+    expect(result.skipped).toBe(true);
+    expect(result.reason).toBe('no-account');
+    expect(mocks.listTransactions).not.toHaveBeenCalled();
+  });
+
+  it('proceeds with the stored account when the metadata refresh fails', async () => {
+    mocks.getHolviConnection.mockResolvedValue({
+      id: 'singleton',
+      status: 'CONNECTED',
+      accountUuid: 'acct-1',
+    });
+    mocks.getMe.mockRejectedValue(new Error('boom'));
+
+    const result = await reconcileHolviPayments();
+
+    expect(mocks.reportError).toHaveBeenCalled();
+    expect(result.skipped).toBe(false);
+    expect(mocks.listTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({ accountUuid: 'acct-1' }),
+    );
   });
 });

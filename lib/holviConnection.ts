@@ -62,6 +62,27 @@ export async function saveHolviTokens(input: SaveHolviTokensInput): Promise<void
   });
 }
 
+export type HolviMetadataInput = {
+  companyName?: string | null;
+  iban?: string | null;
+  accountUuid?: string;
+  companyUuid?: string | null;
+  workspaceHandle?: string | null;
+};
+
+/** Update only the display metadata; never touches tokens or status. */
+export async function updateHolviMetadata(input: HolviMetadataInput): Promise<void> {
+  const data = {
+    ...(input.companyName !== undefined ? { companyName: input.companyName } : {}),
+    ...(input.iban !== undefined ? { iban: input.iban } : {}),
+    ...(input.accountUuid !== undefined ? { accountUuid: input.accountUuid } : {}),
+    ...(input.companyUuid !== undefined ? { companyUuid: input.companyUuid } : {}),
+    ...(input.workspaceHandle !== undefined ? { workspaceHandle: input.workspaceHandle } : {}),
+  };
+  if (Object.keys(data).length === 0) return;
+  await prisma.holviConnection.update({ where: { id: 'singleton' }, data });
+}
+
 /** Decrypt the stored tokens, or null when there is no live connection. */
 export async function getDecryptedTokens(): Promise<HolviTokens | null> {
   const connection = await getHolviConnection();

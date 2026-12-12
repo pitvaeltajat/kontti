@@ -4,10 +4,16 @@
 // considered; every other payment on the troop's account is ignored (never
 // matched, queued or stored).
 
-import type { Prisma } from '@prisma/client';
+import type { HolviConnection, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { getHolviConnection, markReconciled } from '@/lib/holviConnection';
-import { listTransactions, withAuth, type HolviTransaction } from '@/lib/holviMcp';
+import { getHolviConnection, markReconciled, updateHolviMetadata } from '@/lib/holviConnection';
+import {
+  getMe,
+  listAccounts,
+  listTransactions,
+  withAuth,
+  type HolviTransaction,
+} from '@/lib/holviMcp';
 import { markOrderPaid } from '@/lib/orders';
 import { confirmKammiBooking } from '@/lib/kammiBookings';
 import {
@@ -115,7 +121,7 @@ export function matchTransaction(
 
 export type ReconcileResult = {
   skipped: boolean;
-  reason: 'no-connection' | 'needs-reauth' | 'disconnected' | null;
+  reason: 'no-connection' | 'needs-reauth' | 'disconnected' | 'no-account' | null;
   scanned: number;
   ignored: number;
   matched: number;
@@ -144,6 +150,38 @@ function toDate(value: string | null | undefined): Date | null {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Refresh the stored company/account display metadata from Holvi when any of it
+ * is missing (e.g. a connection made before the fields existed, or a response
+ * shape the parser previously missed). Best-effort: a failure is reported but
+ * never blocks reconciliation. Returns the account uuid to reconcile against.
+ * When `dryRun` is true the refresh is still fetched (which may rotate tokens
+ * via `withAuth`), but only the metadata write is skipped.
+ */
+async function ensureHolviMetadata(connection: HolviConnection, dryRun: boolean): Promise<string> {
+  if (connection.companyName && connection.iban && connection.accountUuid) {
+    return connection.accountUuid;
+  }
+  try {
+    const me = await getMe();
+    const accounts = await listAccounts();
+    const account = accounts[0];
+    if (!dryRun) {
+      await updateHolviMetadata({
+        companyName: me.companyName ?? connection.companyName,
+        iban: account?.iban ?? connection.iban,
+        accountUuid: account?.uuid || connection.accountUuid,
+        companyUuid: me.companyUuid ?? connection.companyUuid,
+        workspaceHandle: me.workspaceHandle ?? connection.workspaceHandle,
+      });
+    }
+    return account?.uuid || connection.accountUuid;
+  } catch (error) {
+    await reportError('Holvi-metatietojen päivitys epäonnistui:', error);
+    return connection.accountUuid;
+  }
 }
 
 async function upsertPayment(tx: HolviTransaction) {
@@ -243,6 +281,9 @@ export async function reconcileHolviPayments(
   if (connection.status === 'NEEDS_REAUTH') return skipped('needs-reauth');
   if (connection.status === 'DISCONNECTED') return skipped('disconnected');
 
+  const accountUuid = await ensureHolviMetadata(connection, dryRun);
+  if (!accountUuid) return skipped('no-account');
+
   const orders = await prisma.order.findMany({
     where: { status: 'RECEIVED', invoiceNumber: { not: null } },
     select: { id: true, invoiceNumber: true, totalCents: true },
@@ -287,7 +328,7 @@ export async function reconcileHolviPayments(
     let pages = 0;
     do {
       const page = await listTransactions({
-        accountUuid: connection.accountUuid,
+        accountUuid,
         direction: 'in',
         dateFrom,
         dateTo,
