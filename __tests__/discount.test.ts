@@ -3,6 +3,7 @@ import { buildCheckout, type BuildableItem } from '@/lib/checkout';
 import {
   discountedUnitCents,
   discountApplies,
+  discountUsableForItems,
   LEADER_DISCOUNT_CODE,
   LEADER_DISCOUNT_PERCENT,
   normalizeCode,
@@ -44,6 +45,14 @@ describe('discount helpers', () => {
     expect(discountApplies(JOHTAJA, { leaderDiscount: true })).toBe(true);
     expect(discountApplies(JOHTAJA, { leaderDiscount: false })).toBe(false);
     expect(discountApplies({ leaderOnly: false }, { leaderDiscount: false })).toBe(true);
+  });
+
+  it('is usable only when a leader-only code has an eligible line', () => {
+    expect(discountUsableForItems(JOHTAJA, [{ leaderDiscount: true }])).toBe(true);
+    expect(discountUsableForItems(JOHTAJA, [{ leaderDiscount: false }])).toBe(false);
+    expect(discountUsableForItems(JOHTAJA, [])).toBe(false);
+    expect(discountUsableForItems({ leaderOnly: false }, [])).toBe(true);
+    expect(discountUsableForItems({ leaderOnly: false }, [{ leaderDiscount: false }])).toBe(true);
   });
 
   it('normalizes typed codes', () => {

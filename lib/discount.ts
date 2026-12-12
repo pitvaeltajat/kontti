@@ -25,6 +25,28 @@ export function discountApplies(
   return !discount.leaderOnly || line.leaderDiscount === true;
 }
 
+/**
+ * True when the code can discount at least one of the given lines. A
+ * leader-only code needs a line whose item opted in; any other code applies to
+ * the whole cart.
+ */
+export function discountUsableForItems(
+  discount: Pick<DiscountCodeLike, 'leaderOnly'>,
+  items: { leaderDiscount?: boolean }[],
+): boolean {
+  return !discount.leaderOnly || items.some((item) => item.leaderDiscount === true);
+}
+
+/** Finnish error shown when a leader-only code can't apply to any cart line. */
+export function leaderDiscountUnusableMessage(code: string): string {
+  return `Alennuskoodi ${code} toimii vain tapahtumissa, joissa johtajien alennus on käytössä.`;
+}
+
+/** Finnish notice shown when an applied leader-only code is auto-removed. */
+export function leaderDiscountRemovedMessage(code: string): string {
+  return `Alennuskoodi ${code} poistettiin, koska ostoskorissa ei enää ole tapahtumaa, jossa johtajien alennus on käytössä.`;
+}
+
 /** Discounted unit price in cents, rounded. Clamped to a sane 1..100 %. */
 export function discountedUnitCents(priceCents: number, percentOff: number): number {
   const pct = Math.min(100, Math.max(0, percentOff));

@@ -12,6 +12,8 @@ import {
   type DiscountCodeLike,
   discountApplies,
   discountedUnitCents,
+  discountUsableForItems,
+  leaderDiscountRemovedMessage,
   normalizeCode,
 } from '@/lib/discount';
 import { priceParticipant } from '@/lib/question-pricing';
@@ -300,6 +302,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
   const [codeInput, setCodeInput] = useState('');
   const [discount, setDiscount] = useState<DiscountCodeLike | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [codeNotice, setCodeNotice] = useState<string | null>(null);
   const [codeChecking, setCodeChecking] = useState(false);
   const checkoutRequestKey = useRef<string | null>(null);
   const checkoutGeneration = useRef(0);
@@ -341,6 +344,28 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       (item?.variants.length === 1 ? item.variants[0] : undefined);
     return [{ cartItem, item, variant }];
   });
+
+  // The auto-remove notice clears on the next cart change. Declared before the
+  // auto-remove effect so that when both run in the same commit the removal
+  // message set below wins.
+  useEffect(() => {
+    setCodeNotice(null);
+  }, [idsKey]);
+
+  // A leader-only code only applies while the cart still has an eligible line.
+  // If the cart changes so none is left, drop the code and explain why. An
+  // empty cart has no eligible line and needs no catalog wait, so only wait for
+  // the catalog while there are still ids to resolve.
+  useEffect(() => {
+    if (!discount) return;
+    if (ids.length > 0 && !catalogLoaded) return;
+    const eligible = discountUsableForItems(discount, lines.map(({ item }) => item ?? {}));
+    if (!eligible) {
+      setDiscount(null);
+      setCodeInput('');
+      setCodeNotice(leaderDiscountRemovedMessage(discount.code));
+    }
+  }, [discount, catalogLoaded, ids.length, lines]);
 
   // Client preview of the server's line pricing (UX only - checkout
   // re-validates prices, stock and answers against the database).
@@ -432,10 +457,13 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
   async function applyCode() {
     const code = normalizeCode(codeInput);
     if (!code) return;
+    setCodeNotice(null);
     setCodeError(null);
     setCodeChecking(true);
     try {
-      const res = await fetch(`/api/discount?code=${encodeURIComponent(code)}`);
+      const res = await fetch(
+        `/api/discount?code=${encodeURIComponent(code)}&ids=${encodeURIComponent(ids.join(','))}`,
+      );
       const data = (await res.json()) as { discount?: DiscountCodeLike; error?: string };
       if (!res.ok || !data.discount) {
         setDiscount(null);
@@ -455,6 +483,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
     setDiscount(null);
     setCodeInput('');
     setCodeError(null);
+    setCodeNotice(null);
   }
 
   function setAnswer(
@@ -1059,6 +1088,8 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                   placeholder="Syötä alennuskoodi"
                   spellCheck={false}
                   autoCapitalize="characters"
+                  aria-invalid={codeError ? true : undefined}
+                  aria-describedby={codeError ? 'discount-code-error' : undefined}
                   className="font-mono uppercase"
                 />
                 <Button
@@ -1071,10 +1102,14 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                 </Button>
               </div>
             )}
-            {codeError && <p className="text-xs text-destructive">{codeError}</p>}
-            {discount?.leaderOnly && discountCents === 0 && (
-              <p className="text-xs text-muted-foreground">
-                Koodi koskee vain tapahtumia, joissa johtajien alennus on käytössä.
+            {codeError && (
+              <p id="discount-code-error" className="text-xs text-destructive" role="alert">
+                {codeError}
+              </p>
+            )}
+            {codeNotice && (
+              <p className="text-xs text-muted-foreground" role="status">
+                {codeNotice}
               </p>
             )}
           </div>
