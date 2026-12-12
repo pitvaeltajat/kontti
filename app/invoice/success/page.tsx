@@ -6,11 +6,12 @@ import { getInvoiceSettings } from '@/lib/invoiceSettings';
 import { formatCents } from '@/lib/money';
 import { formatIban } from '@/lib/iban';
 import { orderLineTotalCents } from '@/lib/checkout';
-import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
+import { formatReference, referenceForInvoice } from '@/lib/reference';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { CopyableOrderRef } from '@/components/copyable-order-ref';
+import { CopyReferenceButton } from '@/components/copy-reference-button';
 import { ClearCartOnSuccess } from '@/components/clear-cart-on-success';
 
 type BankDetails = { accountHolder: string; iban: string; bic: string };
@@ -73,7 +74,7 @@ export default async function InvoiceSuccessPage({
   const cancelled = order?.status === 'CANCELLED';
   const batchPending = Boolean(order && !order.invoiceNumber && !paid);
   const reference = order
-    ? formatRfReference(referenceForInvoice(order.invoiceNumber?.trim() || order.id))
+    ? formatReference(referenceForInvoice(order.invoiceNumber?.trim() || order.id))
     : null;
 
   // The troop's own bank details live in the InvoiceSettings singleton. When no
@@ -194,12 +195,15 @@ export default async function InvoiceSuccessPage({
                           {bankDetails.bic}
                         </dd>
                       </div>
-                      <div className="grid gap-0.5 sm:contents">
-                        <dt className="text-muted-foreground">RF-viite</dt>
-                        <dd className="break-words font-mono font-semibold [overflow-wrap:anywhere]">
-                          {reference}
-                        </dd>
-                      </div>
+                      {reference && (
+                        <div className="grid gap-0.5 sm:contents">
+                          <dt className="text-muted-foreground">Viitenumero</dt>
+                          <dd className="flex flex-wrap items-center gap-2 break-words font-mono font-semibold [overflow-wrap:anywhere]">
+                            {reference}
+                            <CopyReferenceButton value={reference} />
+                          </dd>
+                        </div>
+                      )}
                       <div className="grid gap-0.5 sm:contents">
                         <dt className="text-muted-foreground">Eräpäivä</dt>
                         <dd className="break-words font-semibold [overflow-wrap:anywhere]">

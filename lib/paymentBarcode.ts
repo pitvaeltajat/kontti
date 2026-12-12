@@ -1,12 +1,11 @@
-// Finnish payment barcode (pankkiviivakoodi), symbol version 5, Code 128
+// Finnish payment barcode (pankkiviivakoodi), symbol version 4, Code 128
 // subset C. Pure helpers so the invoice PDF can render the barcode without a
 // database. See the Finanssiala ry "Pankkiviivakoodi-opas" (Bank Bar Code
-// Guide) for the geometry and field layout. The 23-character reference field
-// for an RF (ISO 11649) reference drops the leading "RF" and zero-pads the
-// base after the 2 check digits: check digits first, then the base padded to
-// 21 digits.
+// Guide) for the geometry and field layout. Version 4 carries a domestic
+// reference (viitenumero): the 20-digit reference field is the reference
+// zero-padded on the left.
 
-import { isValidRfReference } from '@/lib/rfReference';
+import { isValidReference } from '@/lib/reference';
 
 // Code 128 bar/space widths, alternating bar-first. Values 0–106; the stop
 // symbol (106) has seven digits, every other symbol has six.
@@ -124,9 +123,9 @@ const START_C = 105;
 const STOP = 106;
 
 /**
- * Build the 54-digit pankkiviivakoodi version 5 payload, or null when the
- * inputs cannot produce one (non-Finnish IBAN, invalid/non-numeric RF
- * reference, out-of-range amount).
+ * Build the 54-digit pankkiviivakoodi version 4 payload, or null when the
+ * inputs cannot produce one (non-Finnish IBAN, invalid domestic reference,
+ * out-of-range amount).
  */
 export function buildPaymentBarcode(input: {
   iban: string;
@@ -139,14 +138,9 @@ export function buildPaymentBarcode(input: {
     .toUpperCase();
   if (!/^FI\d{16}$/.test(iban)) return null;
 
-  const reference = String(input.reference ?? '')
-    .replace(/\s+/g, '')
-    .toUpperCase();
-  if (!isValidRfReference(reference)) return null;
-
-  const rfBase = reference.slice(4);
-  if (!/^\d+$/.test(rfBase)) return null;
-  const rfField = reference.slice(2, 4) + rfBase.padStart(21, '0');
+  const reference = String(input.reference ?? '').replace(/\s+/g, '');
+  if (!isValidReference(reference)) return null;
+  const referenceField = reference.padStart(20, '0');
 
   const { amountCents, dueDate } = input;
   if (Number.isNaN(dueDate.getTime())) return null;
@@ -158,7 +152,7 @@ export function buildPaymentBarcode(input: {
   const mm = String(dueDate.getMonth() + 1).padStart(2, '0');
   const dd = String(dueDate.getDate()).padStart(2, '0');
 
-  return '5' + iban.slice(2) + euros + cents + rfField + yy + mm + dd;
+  return '4' + iban.slice(2) + euros + cents + '000' + referenceField + yy + mm + dd;
 }
 
 /**

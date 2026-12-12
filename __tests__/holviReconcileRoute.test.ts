@@ -54,7 +54,7 @@ vi.mock('@/lib/emails', () => ({
 vi.mock('@/lib/audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('@/lib/reportError', () => ({ reportError: mocks.reportError }));
 
-import { referenceForInvoice } from '@/lib/rfReference';
+import { referenceForInvoice } from '@/lib/reference';
 import { GET } from '@/app/api/cron/holviReconcile/route';
 
 function request(query = '', auth?: string) {

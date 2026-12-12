@@ -1,13 +1,13 @@
 import { prisma } from '@/lib/prisma';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
-import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
+import { formatReference, referenceForInvoice } from '@/lib/reference';
 
 export const runtime = 'nodejs';
 
 /**
  * Regenerate the invoice PDF on demand from the order's access token. The
- * self-issued invoice (troop's own IBAN + RF reference) details are read from
+ * self-issued invoice (troop's own IBAN + domestic reference) details are read from
  * the stored invoice settings; a missing setting just leaves the payment block
  * blank.
  */
@@ -95,7 +95,7 @@ export async function GET(
     accountHolder: settings?.accountHolder?.trim() || seller.legalName,
     iban: settings?.iban ?? '',
     bic: settings?.bic ?? '',
-    reference: formatRfReference(referenceForInvoice(referenceBase)),
+    reference: formatReference(referenceForInvoice(referenceBase)),
     amountCents: order.totalCents,
     dueDate,
   };

@@ -62,16 +62,16 @@ meaningful for events (`isEvent`).
   is decremented; no payment is taken.
 - `INVOICE`: registration only. The app issues the invoice itself: it allocates
   an invoice number, prints the troop's own bank account (IBAN/BIC from the
-  `InvoiceSettings` singleton) and an ISO 11649 RF reference derived from the
-  invoice number, renders a custom PDF with `pdf-lib` (`lib/invoicePdf.ts`), and
-  emails it as an SES attachment (`SendRawEmailCommand` in
-  `lib/emails/ses-client.ts`). No Stripe invoice or virtual account is created.
+  `InvoiceSettings` singleton) and a domestic reference (viitenumero) derived
+  from the invoice number, renders a custom PDF with `pdf-lib`
+  (`lib/invoicePdf.ts`), and emails it as an SES attachment (`SendRawEmailCommand`
+  in `lib/emails/ses-client.ts`). No Stripe invoice or virtual account is created.
   Incoming transfers are reconciled automatically: the troop connects its Holvi
   account once (OAuth + PKCE, `lib/holviOauth.ts` / `lib/holviConnection.ts`,
   tokens encrypted at rest with `lib/crypto.ts`) and a daily cron
   (`/api/cron/holviReconcile`, `lib/holviReconcile.ts`) reads incoming
-  transactions, matches the RF reference to an open invoice and marks the order
-  paid. Only references in Kontti's own format are considered; every other
+  transactions, matches the domestic reference to an open invoice and marks the
+  order paid. Only references in Kontti's own format are considered; every other
   payment on the account is ignored. Unmatched Kontti-reference payments are
   queued at `/admin/holvi` for a superadmin to match or dismiss. The legacy
   `invoice.paid` webhook still reconciles any in-flight Stripe invoices.
@@ -85,7 +85,7 @@ route `/api/invoice/[token]/pdf` serves the invoice to a bearer
 `invoiceAccessToken` until its expiry.
 
 Deliberate simplification: the troop's own Holvi account is printed on every
-invoice and the invoice number doubles as the bank-transfer reference (RF).
+invoice and the invoice number doubles as the bank-transfer reference (viitenumero).
 
 ## Admin
 
@@ -197,8 +197,8 @@ If the brand tokens move in the other apps, move them here too.
 - Overbooking is possible: stock is decremented on the paid webhook, not
   reserved at checkout. Acceptable for a scout store.
 - Event and Kammi invoices are self-issued: the troop's own Holvi IBAN/BIC and
-  an RF reference derived from the invoice number are printed on the PDF. The
-  app renders and emails the PDF itself; there is no Stripe invoice or virtual
-  account. Incoming transfers are reconciled against those references by the
-  daily Holvi job (see above); unmatched Kontti-reference payments are handled
-  by hand at `/admin/holvi`.
+  a domestic reference (viitenumero) derived from the invoice number are
+  printed on the PDF. The app renders and emails the PDF itself; there is no
+  Stripe invoice or virtual account. Incoming transfers are reconciled against
+  those references by the daily Holvi job (see above); unmatched Kontti-reference
+  payments are handled by hand at `/admin/holvi`.

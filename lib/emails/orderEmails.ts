@@ -6,7 +6,7 @@ import { formatEventDates } from '@/lib/catalog';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
-import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
+import { formatReference, referenceForInvoice } from '@/lib/reference';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail } from './ses-client';
@@ -292,7 +292,7 @@ function formatInvoiceDate(date: Date): string {
 
 /**
  * Email a PDF invoice for an event registration, repeating the self-issued
- * invoice (troop's own IBAN + RF reference) details inline in the body. No-op
+ * invoice (troop's own IBAN + domestic reference) details inline in the body. No-op
  * without a buyer email or configured invoice payment settings.
  */
 export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
@@ -371,7 +371,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     accountHolder: settings?.accountHolder?.trim() || seller.legalName,
     iban: settings?.iban ?? '',
     bic: settings?.bic ?? '',
-    reference: formatRfReference(referenceForInvoice(referenceBase)),
+    reference: formatReference(referenceForInvoice(referenceBase)),
     amountCents: order.totalCents,
     dueDate,
   };
@@ -415,7 +415,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
       Saaja: ${escapeHtml(payment.accountHolder)}<br>
       IBAN: ${escapeHtml(formatIban(payment.iban))}<br>
       BIC: ${escapeHtml(payment.bic)}<br>
-      RF-viite: ${escapeHtml(payment.reference)}<br>
+      ${payment.reference ? `Viitenumero: ${escapeHtml(payment.reference)}<br>` : ''}
       Eräpäivä: ${formatInvoiceDate(dueDate)}<br>
       Summa: ${formatCents(order.totalCents)}
     </div>

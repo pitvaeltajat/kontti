@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { renderInvoicePdf, type InvoicePdfData } from '@/lib/invoicePdf';
-import { formatRfReference } from '@/lib/rfReference';
+import { formatReference, referenceForInvoice } from '@/lib/reference';
 
 const fixture: InvoicePdfData = {
   seller: {
@@ -26,7 +26,7 @@ const fixture: InvoicePdfData = {
     accountHolder: 'Pitkäjärven Vaeltajat ry',
     iban: 'FI21 1234 5600 0007 85',
     bic: 'ABNANL2A',
-    reference: formatRfReference('RF18 1234 5678 9'),
+    reference: formatReference(referenceForInvoice('2026-0001')),
     amountCents: 3500,
     dueDate: new Date('2026-12-14T00:00:00.000Z'),
   },
@@ -188,6 +188,14 @@ describe('renderInvoicePdf', () => {
     const doc = await PDFDocument.load(bytes);
     const placements = extractPlacements(readPageContent(doc, 0));
     expect(placements.some((p) => p.text === 'Maksutiedot toimitetaan erikseen.')).toBe(true);
+  });
+
+  it('labels the payment reference as Viitenumero, not RF-viite', async () => {
+    const bytes = await renderInvoicePdf(fixture);
+    const doc = await PDFDocument.load(bytes);
+    const texts = extractPlacements(readPageContent(doc, 0)).map((p) => p.text);
+    expect(texts).toContain('Viitenumero');
+    expect(texts).not.toContain('RF-viite');
   });
 
   it('draws the payment barcode for a Finnish IBAN', async () => {

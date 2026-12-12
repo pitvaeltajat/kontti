@@ -322,7 +322,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
                   BIC <span className="font-mono">{values.bic || 'HOLVFIHH'}</span>
                 </p>
                 <p>
-                  RF-viite <span className="font-mono">RF18 1234 5678 9</span>
+                  Viitenumero <span className="font-mono">202600017</span>
                 </p>
               </div>
             </div>
@@ -333,7 +333,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
           </div>
           <p className="text-xs text-muted-foreground">
             Nämä ovat yhdistyksen omat Holvi-tilitiedot, jotka tulostuvat jokaisen laskun
-            maksutietoihin. Maksuviite (RF) muodostetaan laskun numerosta.
+            maksutietoihin. Viitenumero muodostetaan laskun numerosta.
           </p>
         </div>
       </div>

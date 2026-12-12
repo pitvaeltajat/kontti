@@ -415,7 +415,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
             ['Saaja', data.payment.accountHolder, bold],
             ['IBAN', formatIban(data.payment.iban), courierBold],
             ['BIC', data.payment.bic, courierBold],
-            ['RF-viite', data.payment.reference, courierBold],
+            ['Viitenumero', data.payment.reference, courierBold],
             ['Eräpäivä', formatDate(data.payment.dueDate), bold],
             ['Summa', formatCents(data.payment.amountCents), bold],
           ];
@@ -436,7 +436,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
       });
     }
 
-    // Pankkiviivakoodi (version 5, Code 128 subset C) beneath the rows.
+    // Pankkiviivakoodi (version 4, Code 128 subset C) beneath the rows.
     if (!data.receipt && data.payment) {
       const payload = buildPaymentBarcode({
         iban: data.payment.iban,

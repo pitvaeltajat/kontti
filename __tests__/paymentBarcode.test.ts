@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { buildPaymentBarcode, code128cModules } from '@/lib/paymentBarcode';
-import { formatRfReference, referenceForInvoice, toRfReference } from '@/lib/rfReference';
+import { formatReference, referenceForInvoice } from '@/lib/reference';
 
 const IBAN = 'FI21 1234 5600 0007 85';
-const REFERENCE = formatRfReference(referenceForInvoice('2026-0001'));
+const REFERENCE = formatReference(referenceForInvoice('2026-0001'));
 const DUE = new Date(2026, 11, 26);
 
 describe('buildPaymentBarcode', () => {
-  it('builds the 54-digit version 5 payload', () => {
+  it('builds the 54-digit version 4 payload', () => {
     const payload = buildPaymentBarcode({
       iban: IBAN,
       reference: REFERENCE,
@@ -16,37 +16,24 @@ describe('buildPaymentBarcode', () => {
     });
 
     expect(payload).toMatch(/^\d{54}$/);
-    expect(payload![0]).toBe('5');
+    expect(payload![0]).toBe('4');
     expect(payload!.slice(1, 17)).toBe('2112345600000785');
     expect(payload!.slice(17, 23)).toBe('000210');
     expect(payload!.slice(23, 25)).toBe('00');
-    expect(payload!.slice(25, 48)).toBe('31000000000000020260001');
+    expect(payload!.slice(25, 28)).toBe('000');
+    expect(payload!.slice(28, 48)).toBe('00000000000202600017');
     expect(payload!.slice(48, 54)).toBe('261226');
   });
 
   it('matches the official Finanssiala guide test vector', () => {
     const payload = buildPaymentBarcode({
       iban: 'FI58 1017 1000 0001 22',
-      reference: 'RF06 559582243294671',
+      reference: '559582243294671',
       amountCents: 48299,
-      dueDate: new Date(2010, 0, 31),
+      dueDate: new Date(2012, 0, 31),
     });
 
-    expect(payload).toBe('558101710000001220004829906000000559582243294671100131');
-  });
-
-  it('keeps the reference field at 23 digits for a maximum-length RF base', () => {
-    const base = '123456789012345678901'; // 21 digits, the ISO 11649 maximum
-    const reference = toRfReference(base);
-    const payload = buildPaymentBarcode({
-      iban: IBAN,
-      reference,
-      amountCents: 21000,
-      dueDate: DUE,
-    })!;
-
-    expect(payload.slice(25, 48)).toHaveLength(23);
-    expect(payload.slice(25, 48)).toBe(reference.slice(2, 4) + base);
+    expect(payload).toBe('458101710000001220004829900000000559582243294671120131');
   });
 
   it('returns null for a non-Finnish IBAN', () => {
@@ -60,22 +47,22 @@ describe('buildPaymentBarcode', () => {
     ).toBeNull();
   });
 
-  it('returns null for an invalid RF reference', () => {
+  it('returns null for a wrong check digit', () => {
     expect(
       buildPaymentBarcode({
         iban: IBAN,
-        reference: 'RF00 2026 0001',
+        reference: '202600018',
         amountCents: 21000,
         dueDate: DUE,
       }),
     ).toBeNull();
   });
 
-  it('returns null for a non-numeric RF reference', () => {
+  it('returns null for a non-numeric reference', () => {
     expect(
       buildPaymentBarcode({
         iban: IBAN,
-        reference: toRfReference('ABC'),
+        reference: 'RF18539007547034',
         amountCents: 21000,
         dueDate: DUE,
       }),
@@ -148,14 +135,14 @@ describe('code128cModules', () => {
   it('computes the check symbol for the Finanssiala guide payload', () => {
     const payload = buildPaymentBarcode({
       iban: 'FI58 1017 1000 0001 22',
-      reference: 'RF06 559582243294671',
+      reference: '559582243294671',
       amountCents: 48299,
-      dueDate: new Date(2010, 0, 31),
+      dueDate: new Date(2012, 0, 31),
     })!;
 
-    // Check symbol value 31 (pattern '212321'): START C occupies runs 0–5, the
+    // Check symbol value 55 (pattern '311321'): START C occupies runs 0–5, the
     // 27 data symbols occupy runs 6–167, so the check symbol is runs 168–173.
-    expect(code128cModules(payload).slice(168, 174)).toEqual([2, 1, 2, 3, 2, 1]);
+    expect(code128cModules(payload).slice(168, 174)).toEqual([3, 1, 1, 3, 2, 1]);
   });
 
   it('computes the check symbol for a small known payload', () => {

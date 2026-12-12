@@ -57,7 +57,7 @@ vi.mock('@/lib/audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('@/lib/reportError', () => ({ reportError: mocks.reportError }));
 
 import type { HolviTransaction } from '@/lib/holviMcp';
-import { referenceForInvoice } from '@/lib/rfReference';
+import { referenceForInvoice } from '@/lib/reference';
 import {
   isKonttiReference,
   matchTransaction,
@@ -131,19 +131,19 @@ describe('toCents', () => {
 });
 
 describe('normalizeReference / isKonttiReference', () => {
-  it('normalizes separators and case', () => {
-    expect(normalizeReference('rf18 5390 0754 7034')).toBe('RF18539007547034');
+  it('strips everything but digits', () => {
+    expect(normalizeReference('2026 0001 7')).toBe('202600017');
   });
 
-  it('accepts a valid RF reference whose base is a Kontti invoice number', () => {
+  it('accepts a valid domestic reference whose base is a Kontti invoice number', () => {
     expect(isKonttiReference(referenceForInvoice('2026-0001'))).toBe(true);
   });
 
-  it('rejects a valid RF reference with a different base', () => {
-    expect(isKonttiReference('RF18539007547034')).toBe(false);
+  it('rejects a valid domestic reference with a different base', () => {
+    expect(isKonttiReference('1234561')).toBe(false);
   });
 
-  it('rejects a non-RF reference', () => {
+  it('rejects a non-Kontti reference', () => {
     expect(isKonttiReference('123456789')).toBe(false);
   });
 });
@@ -226,7 +226,7 @@ describe('matchTransaction', () => {
 });
 
 describe('reconcileHolviPayments', () => {
-  it('matches an incoming payment by its RF reference and marks the order paid', async () => {
+  it('matches an incoming payment by its domestic reference and marks the order paid', async () => {
     const invoiceNumber = '2026-0001';
     const reference = referenceForInvoice(invoiceNumber);
     mocks.orderFindMany.mockResolvedValue([{ id: 'o1', invoiceNumber, totalCents: 10000 }]);

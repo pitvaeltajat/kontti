@@ -26,8 +26,8 @@ export function isInvoicePending(order: {
 
 /**
  * Issues a self-issued event invoice for an order: allocates the invoice number
- * and persists the number and due date. The troop's own bank details and the RF
- * reference are rendered by the caller from `InvoiceSettings`. Safe to retry: an
+ * and persists the number and due date. The troop's own bank details and the
+ * domestic reference are rendered by the caller from `InvoiceSettings`. Safe to retry: an
  * order that already has an `invoiceNumber` is returned as-is. Does not email
  * anything - the caller sends the invoice. On failure it returns `{ ok: false }`
  * rather than throwing.
