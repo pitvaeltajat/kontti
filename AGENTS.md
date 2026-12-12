@@ -84,15 +84,51 @@ migration or SQL statement, a backup/rollback plan, and a post-change
 verification. Never use `DROP`, `TRUNCATE`, bulk `DELETE`, or broad `UPDATE`
 against production from an agent.
 
+## Concurrent agents
+
+Several agents may work in this repository at once. A `git switch` /
+`git checkout` in the shared checkout moves the working tree for *everyone*,
+and uncommitted changes follow the switch — so two agents can silently mix
+their work or commit each other's files.
+
+Give each agent its own working directory with a **git worktree** instead of
+switching branches in the shared checkout. Put it outside the repository
+(e.g. `../kontti-<topic>`) or under a gitignored path such as
+`.claude/worktrees/<topic>`; never commit a worktree:
+
+```sh
+git fetch origin
+git worktree add -b <topic> ../kontti-<topic> origin/main
+cd ../kontti-<topic>
+pnpm install
+# copy the gitignored .env / .env.local from the main checkout
+# work, run the gate, commit, push and open the PR from here
+cd -
+git worktree remove ../kontti-<topic>   # once the PR is merged
+```
+
+Worktrees share one `.git` (refs, object store and remotes stay consistent) but
+have independent working trees, so one agent's branch switch never disturbs
+another's. Never run `git switch` / `git checkout` in the shared checkout while
+another agent may be using it. Worktrees also share the local Postgres
+(`DATABASE_URL`), so avoid running `pnpm build` (which runs
+`prisma migrate deploy`) from two worktrees at once.
+
+If worktrees are unavailable, work in the shared checkout with discipline:
+
+- create your branch once at the start and do not switch again mid-session;
+- before staging, run `git status` and `git add` only your own paths — never
+  `git add -A` or `git commit -a`;
+- if the checkout has moved to another branch under you, do not commit the
+  other agent's files: create your branch and stage only your paths.
+
 ## Delivery
 
 The site is live and can handle real money. Every commit must be verified and
 tested before it reaches `main`.
 
-- Start each agentic session on its own branch: create and switch to a fresh
-  branch (e.g. `git switch -c <short-topic>`) before making any change, so
-  concurrent agents sharing this local checkout do not collide. Never work
-  directly on `main`.
+- Start each agentic session in its own git worktree on its own branch (see
+  **Concurrent agents**); never work directly on `main`.
 - Run the full gate locally before committing: `pnpm type-check`, `pnpm lint`,
   `pnpm test`, and `pnpm build`. All four must pass.
 - `main` is protected by the `protect-main` ruleset: no direct pushes, no
