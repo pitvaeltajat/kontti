@@ -2,9 +2,9 @@ import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
 import { orderLineTotalCents } from '@/lib/checkout';
 import { formatEventDates } from '@/lib/catalog';
-import { getStripe } from '@/lib/stripe';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
@@ -290,9 +290,9 @@ function formatInvoiceDate(date: Date): string {
 }
 
 /**
- * Email a PDF invoice for an event registration, repeating the virtual-account
- * details inline in the body. No-op without a buyer email and a Stripe customer
- * (the funding instructions need one).
+ * Email a PDF invoice for an event registration, repeating the self-issued
+ * invoice (troop's own IBAN + RF reference) details inline in the body. No-op
+ * without a buyer email or configured invoice payment settings.
  */
 export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
   const order = await prisma.order.findUnique({
@@ -302,7 +302,6 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
       email: true,
       name: true,
       totalCents: true,
-      stripeCustomerId: true,
       invoiceNumber: true,
       invoiceDueAt: true,
       lines: {
@@ -318,16 +317,10 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
       },
     },
   });
-  if (!order?.email || !order.stripeCustomerId) return;
+  if (!order?.email) return;
 
   const settings = await prisma.invoiceSettings.findUnique({ where: { id: 'singleton' } });
-
-  const funding = await getStripe().customers.createFundingInstructions(order.stripeCustomerId, {
-    funding_type: 'bank_transfer',
-    bank_transfer: { type: 'eu_bank_transfer', eu_bank_transfer: { country: 'NL' } },
-    currency: 'eur',
-  });
-  const iban = funding.bank_transfer.financial_addresses.find((address) => address.iban)?.iban;
+  if (!isInvoicePaymentConfigured(settings)) return;
 
   const now = new Date();
   const term = resolveInvoiceTerm(
@@ -374,9 +367,9 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     ];
   });
   const payment = {
-    accountHolder: iban?.account_holder_name ?? seller.legalName,
-    iban: iban?.iban ?? '',
-    bic: iban?.bic ?? '',
+    accountHolder: settings?.accountHolder?.trim() || seller.legalName,
+    iban: settings?.iban ?? '',
+    bic: settings?.bic ?? '',
     reference: formatRfReference(referenceForInvoice(referenceBase)),
     amountCents: order.totalCents,
     dueDate,

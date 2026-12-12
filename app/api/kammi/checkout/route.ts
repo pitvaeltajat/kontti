@@ -5,8 +5,8 @@ import { getStripe, CHECKOUT_PAYMENT_METHOD_TYPES } from '@/lib/stripe';
 import { auth } from '@/lib/auth';
 import { getUserRole, isEventAdmin } from '@/lib/admin';
 import { createKammiHold, cancelKammiBooking } from '@/lib/kammiBookings';
-import { createAndFinalizeKammiInvoice } from '@/lib/kammiInvoice';
-import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
+import { createKammiInvoice } from '@/lib/kammiInvoice';
+import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 import {
   trySendEmail,
   sendKammiConfirmationEmail,
@@ -90,7 +90,7 @@ export async function POST(req: Request) {
         );
         return NextResponse.json({ url: existingSession.url });
       }
-      if (existing.stripeInvoiceId) {
+      if (existing.invoiceNumber) {
         return NextResponse.json({ url: '/kammi/kiitos?status=invoice' });
       }
       return NextResponse.json(
@@ -104,7 +104,7 @@ export async function POST(req: Request) {
   // misconfigured deployment never leaves a dangling booking. This runs after
   // the replay block so a retry of an already-created invoice booking still
   // resolves to its stored landing URL.
-  if (paymentMode === 'invoice' && !isInvoiceSettingsConfigured(await getInvoiceSettings()))
+  if (paymentMode === 'invoice' && !isInvoicePaymentConfigured(await getInvoiceSettings()))
     return NextResponse.json(
       { error: 'Laskutus ei ole käytössä. Ota yhteyttä ylläpitoon.' },
       { status: 400 },
@@ -188,9 +188,7 @@ export async function POST(req: Request) {
   };
 
   if (paymentMode === 'invoice') {
-    const invoice = await createAndFinalizeKammiInvoice(booking.id, {
-      idempotencyKey: requestKey ?? booking.id,
-    });
+    const invoice = await createKammiInvoice(booking.id);
     if (!invoice.ok) {
       await cancelKammiBooking(booking.id).catch(() => {});
       return NextResponse.json({ error: invoice.error }, { status: 500 });

@@ -7,7 +7,7 @@ const {
   getUserRole,
   isEventAdmin,
   createKammiHold,
-  createAndFinalizeKammiInvoice,
+  createKammiInvoice,
   getInvoiceSettings,
   getStripe,
   trySendEmail,
@@ -22,7 +22,7 @@ const {
   getUserRole: vi.fn(),
   isEventAdmin: vi.fn(),
   createKammiHold: vi.fn(),
-  createAndFinalizeKammiInvoice: vi.fn(),
+  createKammiInvoice: vi.fn(),
   getInvoiceSettings: vi.fn(),
   getStripe: vi.fn(),
   trySendEmail: vi.fn(),
@@ -38,7 +38,7 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/auth', () => ({ auth }));
 vi.mock('@/lib/admin', () => ({ getUserRole, isEventAdmin }));
 vi.mock('@/lib/kammiBookings', () => ({ createKammiHold, cancelKammiBooking: vi.fn() }));
-vi.mock('@/lib/kammiInvoice', () => ({ createAndFinalizeKammiInvoice }));
+vi.mock('@/lib/kammiInvoice', () => ({ createKammiInvoice }));
 vi.mock('@/lib/invoiceSettings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/invoiceSettings')>();
   return { ...actual, getInvoiceSettings };
@@ -103,7 +103,24 @@ describe('POST /api/kammi/checkout', () => {
       error: 'Laskutus ei ole käytössä. Ota yhteyttä ylläpitoon.',
     });
     expect(createKammiHold).not.toHaveBeenCalled();
-    expect(createAndFinalizeKammiInvoice).not.toHaveBeenCalled();
+    expect(createKammiInvoice).not.toHaveBeenCalled();
+  });
+
+  it('rejects invoice mode when no bank IBAN is configured', async () => {
+    getInvoiceSettings.mockResolvedValue({
+      legalName: 'Pitkäjärven Vaeltajat ry',
+      businessId: '1234567-8',
+      iban: '',
+    });
+
+    const res = await post({ ...baseBooking, acceptTerms: true, paymentMode: 'invoice' });
+
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({
+      error: 'Laskutus ei ole käytössä. Ota yhteyttä ylläpitoon.',
+    });
+    expect(createKammiHold).not.toHaveBeenCalled();
+    expect(createKammiInvoice).not.toHaveBeenCalled();
   });
 
   it('replays an existing invoice booking even when invoice settings are unconfigured', async () => {
@@ -111,7 +128,7 @@ describe('POST /api/kammi/checkout', () => {
     bookingFindUnique.mockResolvedValue({
       status: 'PENDING',
       stripeSessionId: null,
-      stripeInvoiceId: 'in_existing',
+      invoiceNumber: 'PITVA-2026-0001',
       totalCents: 20000,
     });
 
@@ -125,6 +142,6 @@ describe('POST /api/kammi/checkout', () => {
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({ url: '/kammi/kiitos?status=invoice' });
     expect(createKammiHold).not.toHaveBeenCalled();
-    expect(createAndFinalizeKammiInvoice).not.toHaveBeenCalled();
+    expect(createKammiInvoice).not.toHaveBeenCalled();
   });
 });

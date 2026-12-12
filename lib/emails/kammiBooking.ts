@@ -1,11 +1,14 @@
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
 import { toISODate, kammiTierLabel } from '@/lib/kammi';
-import { getStripe } from '@/lib/stripe';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { formatRfReference, referenceForInvoice } from '@/lib/rfReference';
-import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
+import {
+  getInvoiceSettings,
+  isInvoicePaymentConfigured,
+  isInvoiceSettingsConfigured,
+} from '@/lib/invoiceSettings';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail, defaultReplyTo } from './ses-client';
 
@@ -88,7 +91,7 @@ export async function sendKammiConfirmationEmail(bookingId: string): Promise<voi
           seller: invoiceSettings,
           number: kammiReceiptNumber(booking.id),
           paidAt: booking.paidAt,
-          method: booking.stripeInvoiceId ? 'Tilisiirto (lasku)' : 'Verkkomaksu',
+          method: booking.invoiceNumber ? 'Tilisiirto (lasku)' : 'Verkkomaksu',
           name: booking.name,
           email: booking.email,
           line: `Kammi ${startISO}–${endISO} (${booking.nights} yötä)`,
@@ -317,9 +320,9 @@ export async function sendKammiHostNotificationEmail(bookingId: string): Promise
 }
 
 /**
- * Email a PDF invoice for a Kammi booking, repeating the virtual-account
- * details inline in the body. No-op without a recipient, a Stripe customer (the
- * funding instructions need one) or configured invoice settings.
+ * Email a PDF invoice for a Kammi booking, repeating the self-issued invoice
+ * (troop's own IBAN + RF reference) details inline in the body. No-op without a
+ * recipient or configured invoice payment settings.
  */
 export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
   const booking = await prisma.kammiBooking.findUnique({
@@ -333,23 +336,15 @@ export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
       endDate: true,
       nights: true,
       totalCents: true,
-      stripeCustomerId: true,
       invoiceNumber: true,
       invoiceDueAt: true,
     },
   });
   const recipient = booking?.billingEmail ?? booking?.email;
-  if (!booking || !recipient || !booking.stripeCustomerId) return;
+  if (!booking || !recipient) return;
 
   const settings = await getInvoiceSettings();
-  if (!settings || !isInvoiceSettingsConfigured(settings)) return;
-
-  const funding = await getStripe().customers.createFundingInstructions(booking.stripeCustomerId, {
-    funding_type: 'bank_transfer',
-    bank_transfer: { type: 'eu_bank_transfer', eu_bank_transfer: { country: 'NL' } },
-    currency: 'eur',
-  });
-  const iban = funding.bank_transfer.financial_addresses.find((address) => address.iban)?.iban;
+  if (!settings || !isInvoicePaymentConfigured(settings)) return;
 
   const startISO = toISODate(booking.startDate);
   const endISO = toISODate(booking.endDate);
@@ -382,9 +377,9 @@ export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
     },
   ];
   const payment = {
-    accountHolder: iban?.account_holder_name ?? seller.legalName,
-    iban: iban?.iban ?? '',
-    bic: iban?.bic ?? '',
+    accountHolder: settings.accountHolder?.trim() || seller.legalName,
+    iban: settings.iban ?? '',
+    bic: settings.bic ?? '',
     reference: formatRfReference(referenceForInvoice(invoiceNumber)),
     amountCents: booking.totalCents,
     dueDate,

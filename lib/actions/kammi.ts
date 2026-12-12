@@ -214,9 +214,14 @@ export async function confirmKammiBookingAction(formData: FormData): Promise<voi
   if (!id) return;
   const booking = await prisma.kammiBooking.findUnique({
     where: { id },
-    select: { startDate: true, endDate: true, status: true },
+    select: { startDate: true, endDate: true, status: true, invoiceNumber: true },
   });
-  if (!booking || booking.status !== 'AWAITING_CONFIRMATION') return;
+  if (
+    !booking ||
+    (booking.status !== 'AWAITING_CONFIRMATION' &&
+      !(booking.status === 'PENDING' && booking.invoiceNumber))
+  )
+    return;
   const actor = await currentActor();
   const confirmed = await confirmKammiBooking(id, null);
   if (!confirmed) return;
@@ -231,7 +236,7 @@ export async function confirmKammiBookingAction(formData: FormData): Promise<voi
         entityId: id,
         entityLabel: dates,
         summary: `Kammi-varaus ${dates} vahvistettiin.`,
-        changes: [{ field: 'status', before: 'AWAITING_CONFIRMATION', after: 'CONFIRMED' }],
+        changes: [{ field: 'status', before: booking.status, after: 'CONFIRMED' }],
       });
     } catch (err) {
       await reportError('Audit kammi.booking_confirmed epäonnistui:', err);

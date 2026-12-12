@@ -93,7 +93,8 @@ export default async function AdminKammiBookingPage({
 
         {booking.status !== 'CANCELLED' && (
           <div className="mt-6 flex flex-wrap gap-3 border-t pt-4">
-            {booking.status === 'AWAITING_CONFIRMATION' && (
+            {(booking.status === 'AWAITING_CONFIRMATION' ||
+              (booking.status === 'PENDING' && booking.invoiceNumber)) && (
               <form action={confirmKammiBookingAction}>
                 <input type="hidden" name="id" value={booking.id} />
                 <FormButton

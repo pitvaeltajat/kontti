@@ -11,3 +11,14 @@ export function isInvoiceSettingsConfigured(
 ): boolean {
   return Boolean(settings?.legalName.trim() && settings?.businessId.trim());
 }
+
+/**
+ * True when an invoice can actually be paid: the seller details are present and
+ * the troop's own bank account (IBAN) is configured. Self-issued invoices print
+ * these details, so without an IBAN there is nowhere to send the money.
+ */
+export function isInvoicePaymentConfigured(
+  settings: { legalName: string; businessId: string; iban: string } | null,
+): boolean {
+  return isInvoiceSettingsConfigured(settings) && Boolean(settings?.iban.trim());
+}

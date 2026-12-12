@@ -19,7 +19,7 @@ export function applyQuantityToStock(spends: StockSpend[]): StockResult[] {
 /** Returns true only when this call performed the RECEIVED→PAID transition. */
 export async function markOrderPaid(
   orderId: string,
-  payment: Stripe.Checkout.Session | Stripe.Invoice,
+  payment: Stripe.Checkout.Session | Stripe.Invoice | null,
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({
@@ -50,21 +50,22 @@ export async function markOrderPaid(
       data: {
         status: 'PAID',
         paidAt: new Date(),
-        stripeSessionId: payment.object === 'checkout.session' ? payment.id : order.stripeSessionId,
-        stripeInvoiceId: payment.object === 'invoice' ? payment.id : order.stripeInvoiceId,
+        stripeSessionId:
+          payment?.object === 'checkout.session' ? payment.id : order.stripeSessionId,
+        stripeInvoiceId: payment?.object === 'invoice' ? payment.id : order.stripeInvoiceId,
         email:
           order.email ??
-          (payment.object === 'checkout.session'
+          (payment?.object === 'checkout.session'
             ? payment.customer_details?.email
-            : payment.object === 'invoice'
+            : payment?.object === 'invoice'
               ? payment.customer_email
               : null) ??
           null,
         name:
           order.name ??
-          (payment.object === 'checkout.session'
+          (payment?.object === 'checkout.session'
             ? payment.customer_details?.name
-            : payment.object === 'invoice'
+            : payment?.object === 'invoice'
               ? payment.customer_name
               : null) ??
           null,

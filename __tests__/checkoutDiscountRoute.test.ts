@@ -19,7 +19,7 @@ vi.mock('@/lib/emails', () => ({
   sendEventInvoiceEmail: vi.fn(),
   trySendEmail: vi.fn(),
 }));
-vi.mock('@/lib/eventInvoice', () => ({ createAndFinalizeEventInvoice: vi.fn() }));
+vi.mock('@/lib/eventInvoice', () => ({ createEventInvoice: vi.fn() }));
 vi.mock('@/lib/audit-record', () => ({ recordAudit: vi.fn() }));
 vi.mock('@/lib/reportError', () => ({ reportError: vi.fn() }));
 

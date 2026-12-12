@@ -24,6 +24,9 @@ export type InvoiceSettingsValues = {
   refPrefix: string;
   termDays: number;
   footer: string;
+  iban: string;
+  bic: string;
+  accountHolder: string;
 };
 
 type FormState = Omit<InvoiceSettingsValues, 'termDays'> & { termDays: string };
@@ -155,6 +158,56 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
 
           <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
             <div>
+              <h2 className="text-base font-semibold">Maksutiedot</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Yhdistyksen oma tili, jolle laskut maksetaan.
+              </p>
+            </div>
+
+            <Field label="IBAN" htmlFor="iban">
+              <Input
+                id="iban"
+                name="iban"
+                className="font-mono"
+                autoCapitalize="characters"
+                spellCheck={false}
+                value={values.iban}
+                onChange={set('iban')}
+                placeholder="FI00 0000 0000 0000 00"
+              />
+            </Field>
+
+            <Field label="BIC" htmlFor="bic">
+              <Input
+                id="bic"
+                name="bic"
+                className="font-mono"
+                autoCapitalize="characters"
+                spellCheck={false}
+                value={values.bic}
+                onChange={set('bic')}
+                placeholder="HOLVFIHH"
+              />
+            </Field>
+
+            <Field
+              label="Saajan nimi"
+              htmlFor="accountHolder"
+              hint="Tilinomistaja, joka tulostuu laskun maksutietoihin. Jos tyhjä, käytetään yhdistyksen virallista nimeä."
+            >
+              <Input
+                id="accountHolder"
+                name="accountHolder"
+                value={values.accountHolder}
+                onChange={set('accountHolder')}
+                placeholder="Esimerkki ry"
+                aria-describedby={describedBy('accountHolder', { hint: true })}
+              />
+            </Field>
+          </section>
+
+          <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
+            <div>
               <h2 className="text-base font-semibold">ALV-merkintä</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 Vapaamuotoinen merkintä, joka tulostuu laskuun ALV-tilan alle.
@@ -267,13 +320,19 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
                   Maksutiedot
                 </p>
                 <p>
+                  Saaja{' '}
+                  <span className="font-semibold">
+                    {values.accountHolder || values.legalName || 'Esimerkki ry'}
+                  </span>
+                </p>
+                <p>
+                  IBAN <span className="font-mono">{values.iban || 'FI00 0000 0000 0000 00'}</span>
+                </p>
+                <p>
+                  BIC <span className="font-mono">{values.bic || 'HOLVFIHH'}</span>
+                </p>
+                <p>
                   RF-viite <span className="font-mono">RF18 1234 5678 9</span>
-                </p>
-                <p>
-                  IBAN <span className="font-mono">FI00 0000 0000 0000 00</span>
-                </p>
-                <p>
-                  BIC <span className="font-mono">NDEAFIHH</span>
                 </p>
               </div>
             </div>
@@ -283,8 +342,8 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            IBAN, BIC ja RF-viite ovat esimerkkejä. Jokaiselle laskulle Stripe luo oman
-            virtuaalitilin, joka täsmäytetään automaattisesti.
+            Nämä ovat yhdistyksen omat Holvi-tilitiedot, jotka tulostuvat jokaisen laskun
+            maksutietoihin. Maksuviite (RF) muodostetaan laskun numerosta.
           </p>
         </div>
       </div>

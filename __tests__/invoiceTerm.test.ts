@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatInvoiceNumber, resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { formatInvoiceNumber, resolveDueDate, resolveInvoiceTerm } from '@/lib/invoiceTerm';
 
 const NOW = new Date('2026-11-30T12:00:00.000Z');
 
@@ -67,6 +67,23 @@ describe('resolveInvoiceTerm', () => {
       sendNow,
     );
     expect(termDays).toEqual({ daysUntilDue: 10 });
+  });
+});
+
+describe('resolveDueDate', () => {
+  it('returns a fixed due date unchanged', () => {
+    const fixed = new Date('2026-12-24T00:00:00.000Z');
+    expect(resolveDueDate({ dueDate: fixed }, NOW)).toBe(fixed);
+  });
+
+  it('adds daysUntilDue to now', () => {
+    expect(resolveDueDate({ daysUntilDue: 7 }, NOW).getTime()).toBe(
+      NOW.getTime() + 7 * 86_400_000,
+    );
+  });
+
+  it('falls back to 14 days when the term is empty', () => {
+    expect(resolveDueDate({}, NOW).getTime()).toBe(NOW.getTime() + 14 * 86_400_000);
   });
 });
 

@@ -74,7 +74,8 @@ export default async function AdminKammiPage() {
                 <span className="font-bold">
                   {b.totalCents === 0 ? 'Maksuton' : formatCents(b.totalCents)}
                 </span>
-                {b.status === 'AWAITING_CONFIRMATION' && (
+                {(b.status === 'AWAITING_CONFIRMATION' ||
+                  (b.status === 'PENDING' && b.invoiceNumber)) && (
                   <form action={confirmKammiBookingAction}>
                     <input type="hidden" name="id" value={b.id} />
                     <FormButton

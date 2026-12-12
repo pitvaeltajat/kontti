@@ -5,7 +5,7 @@ import { bookingIdsByDay, dayStatuses, labelsByDay } from '@/lib/kammi';
 import { auth } from '@/lib/auth';
 import { getUserRole, isSuperAdmin, isEventAdmin } from '@/lib/admin';
 import { getKammiSettings, getBusyRanges, bookingWindow } from '@/lib/kammiBookings';
-import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
+import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 import { KammiBooking } from '@/components/kammi-booking';
 import { Card } from '@/components/ui/card';
 
@@ -24,7 +24,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function KammiPage() {
   const settings = await getKammiSettings();
-  const invoiceConfigured = isInvoiceSettingsConfigured(await getInvoiceSettings());
+  const invoiceConfigured = isInvoicePaymentConfigured(await getInvoiceSettings());
   const { fromISO, toISO } = bookingWindow(6);
 
   const session = await auth();

@@ -32,6 +32,9 @@ export default async function AdminInvoiceSettingsPage() {
           refPrefix: settings?.refPrefix ?? '',
           termDays: settings?.termDays ?? 14,
           footer: settings?.footer ?? '',
+          iban: settings?.iban ?? '',
+          bic: settings?.bic ?? '',
+          accountHolder: settings?.accountHolder ?? '',
         }}
       />
     </div>

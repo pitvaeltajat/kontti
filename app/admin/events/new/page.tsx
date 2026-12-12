@@ -7,7 +7,7 @@ import { isSuperAdmin } from '@/lib/admin';
 import { loadQuestionTemplates } from '@/lib/questionTemplates';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
-import { getInvoiceSettings, isInvoiceSettingsConfigured } from '@/lib/invoiceSettings';
+import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 
 export const metadata: Metadata = { title: 'Uusi tapahtuma' };
 
@@ -38,7 +38,7 @@ export default async function NewEventPage() {
         accountingClasses={accountingClasses}
         notificationUsers={users}
         creatorEmail={session?.user?.email?.trim().toLowerCase() ?? null}
-        invoiceSettingsConfigured={isInvoiceSettingsConfigured(invoiceSettings)}
+        invoiceSettingsConfigured={isInvoicePaymentConfigured(invoiceSettings)}
         templates={templates}
         canManageTemplates={isSuperAdmin(role)}
         eventMode

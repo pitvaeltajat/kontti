@@ -16,7 +16,11 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { FilterBar } from '@/components/ui/filter-bar';
 import { Pagination } from '@/components/ui/pagination';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { CancelOrderForm, RefundOrderForm } from '@/components/admin/order-actions';
+import {
+  CancelOrderForm,
+  RefundOrderForm,
+  MarkOrderPaidForm,
+} from '@/components/admin/order-actions';
 
 export const metadata: Metadata = { title: 'Tilaukset' };
 
@@ -88,6 +92,7 @@ export default async function AdminOrdersPage({
       paidAt: true,
       refundedAt: true,
       stripeSessionId: true,
+      invoiceAccessToken: true,
       lines: {
         select: {
           id: true,
@@ -291,6 +296,9 @@ export default async function AdminOrdersPage({
                 </ul>
 
                 <div className="relative z-10 mt-3 flex flex-wrap gap-2">
+                  {order.status === 'RECEIVED' && order.invoiceAccessToken != null && (
+                    <MarkOrderPaidForm orderId={order.id} />
+                  )}
                   {order.status === 'RECEIVED' && (
                     <CancelOrderForm orderId={order.id} statusParam={status} />
                   )}

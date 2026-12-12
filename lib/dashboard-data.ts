@@ -158,11 +158,11 @@ export async function loadSuperadminDashboard(
       },
     }),
     prisma.order.count({ where: { status: 'RECEIVED' } }),
-    prisma.order.count({ where: { status: 'RECEIVED', stripeInvoiceId: { not: null } } }),
+    prisma.order.count({ where: { status: 'RECEIVED', invoiceNumber: { not: null } } }),
     prisma.order.count({
       where: {
         status: 'RECEIVED',
-        stripeInvoiceId: { not: null },
+        invoiceNumber: { not: null },
         invoiceDueAt: { lt: now },
       },
     }),
@@ -180,7 +180,7 @@ export async function loadSuperadminDashboard(
       select: upcomingEventSelect,
     }),
     prisma.order.findMany({
-      where: { status: 'RECEIVED', stripeInvoiceId: { not: null } },
+      where: { status: 'RECEIVED', invoiceNumber: { not: null } },
       orderBy: { invoiceDueAt: 'asc' },
       take: 4,
       select: { id: true, totalCents: true, invoiceDueAt: true },

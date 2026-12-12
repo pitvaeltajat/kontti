@@ -143,6 +143,9 @@ export const fieldLabels: Record<string, string> = {
   title: 'Otsikko',
   description: 'Kuvaus',
   questionCount: 'Kysymysten määrä',
+  iban: 'IBAN',
+  bic: 'BIC',
+  accountHolder: 'Saajan nimi',
 };
 
 /** Values that must never be written to the log; recorded as "changed". */

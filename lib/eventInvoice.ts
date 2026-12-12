@@ -1,13 +1,12 @@
 import { reportError } from '@/lib/reportError';
 import { prisma } from '@/lib/prisma';
-import { getStripe } from '@/lib/stripe';
 import { getInvoiceSettings } from '@/lib/invoiceSettings';
-import { nextInvoiceNumber, resolveInvoiceTerm } from '@/lib/invoiceTerm';
+import { nextInvoiceNumber, resolveDueDate, resolveInvoiceTerm } from '@/lib/invoiceTerm';
 
-export type CreateEventInvoiceOptions = { now?: Date; idempotencyKey?: string };
+export type CreateEventInvoiceOptions = { now?: Date };
 
 export type CreateEventInvoiceOutcome =
-  | { ok: true; stripeInvoiceId: string; dueDate: Date | null; alreadyCreated: boolean }
+  | { ok: true; invoiceNumber: string; dueDate: Date | null; alreadyCreated: boolean }
   | { ok: false; error: string };
 
 /**
@@ -18,7 +17,6 @@ export type CreateEventInvoiceOutcome =
 export function isInvoicePending(order: {
   status: string;
   invoiceAccessToken: string | null;
-  stripeInvoiceId: string | null;
   invoiceSentAt: Date | null;
 }): boolean {
   return (
@@ -27,15 +25,14 @@ export function isInvoicePending(order: {
 }
 
 /**
- * Creates and finalizes a Stripe event invoice for an order, then persists the
- * invoice fields on the order. Safe to retry: an order that already has a
- * `stripeInvoiceId` is returned as-is without calling Stripe. Does not email
+ * Issues a self-issued event invoice for an order: allocates the invoice number
+ * and persists the number and due date. The troop's own bank details and the RF
+ * reference are rendered by the caller from `InvoiceSettings`. Safe to retry: an
+ * order that already has an `invoiceNumber` is returned as-is. Does not email
  * anything - the caller sends the invoice. On failure it returns `{ ok: false }`
- * rather than throwing and deliberately leaves the Stripe customer and draft
- * invoice in place: the retry reuses the same idempotency keys, so deleting
- * them would make the retry fetch a stale deleted object.
+ * rather than throwing.
  */
-export async function createAndFinalizeEventInvoice(
+export async function createEventInvoice(
   orderId: string,
   options: CreateEventInvoiceOptions = {},
 ): Promise<CreateEventInvoiceOutcome> {
@@ -47,98 +44,30 @@ export async function createAndFinalizeEventInvoice(
         email: true,
         name: true,
         totalCents: true,
-        checkoutKey: true,
-        stripeCustomerId: true,
-        stripeInvoiceId: true,
         invoiceNumber: true,
         invoiceDueAt: true,
         lines: {
           select: {
-            itemId: true,
-            name: true,
-            priceCents: true,
-            quantity: true,
-            variantId: true,
             item: { select: { isEvent: true, invoiceTermDays: true, invoiceDueDate: true } },
-            participants: {
-              where: { cancelledAt: null },
-              select: { name: true, priceCents: true },
-              orderBy: { createdAt: 'asc' },
-            },
           },
         },
       },
     });
     if (!order) return { ok: false, error: 'Tilausta ei löydy.' };
 
-    if (order.stripeInvoiceId) {
+    if (order.invoiceNumber) {
       return {
         ok: true,
-        stripeInvoiceId: order.stripeInvoiceId,
+        invoiceNumber: order.invoiceNumber,
         dueDate: order.invoiceDueAt,
         alreadyCreated: true,
       };
     }
 
-    const key = options.idempotencyKey ?? order.checkoutKey ?? order.id;
-    const stripe = getStripe();
-
-    let customerId = order.stripeCustomerId;
-    if (!customerId) {
-      const customer = await stripe.customers.create(
-        {
-          email: order.email ?? undefined,
-          name: order.name ?? undefined,
-          metadata: { orderId: order.id },
-        },
-        { idempotencyKey: `${key}:customer` },
-      );
-      customerId = customer.id;
-    }
-
-    for (const [index, line] of order.lines.entries()) {
-      if (line.item.isEvent) {
-        for (const [participantIndex, participant] of line.participants.entries()) {
-          // Stripe rejects a zero amount; the participant row still stores it.
-          if (participant.priceCents <= 0) continue;
-          await stripe.invoiceItems.create(
-            {
-              customer: customerId,
-              amount: participant.priceCents,
-              currency: 'eur',
-              description: `${line.name} — ${participant.name}`,
-              metadata: {
-                orderId: order.id,
-                itemId: line.itemId,
-                ...(line.variantId ? { variantId: line.variantId } : {}),
-              },
-            },
-            { idempotencyKey: `${key}:item:${index}:${participantIndex}` },
-          );
-        }
-        continue;
-      }
-      const amount = line.priceCents * line.quantity;
-      if (amount <= 0) continue;
-      await stripe.invoiceItems.create(
-        {
-          customer: customerId,
-          amount,
-          currency: 'eur',
-          description: `${line.name} × ${line.quantity}`,
-          metadata: {
-            orderId: order.id,
-            itemId: line.itemId,
-            ...(line.variantId ? { variantId: line.variantId } : {}),
-          },
-        },
-        { idempotencyKey: `${key}:item:${index}` },
-      );
-    }
-
     // The payment term comes from the event item; when several event lines
     // disagree, the first one wins.
     const settings = await getInvoiceSettings();
+    const now = options.now ?? new Date();
     const termItem = order.lines.find((line) => line.item.isEvent);
     const term = resolveInvoiceTerm(
       {
@@ -146,73 +75,23 @@ export async function createAndFinalizeEventInvoice(
         invoiceDueDate: termItem?.item.invoiceDueDate ?? null,
       },
       settings ? { termDays: settings.termDays } : null,
-      options.now ?? new Date(),
+      now,
     );
+    const dueDate = resolveDueDate(term, now);
 
-    const invoice = await stripe.invoices.create(
-      {
-        customer: customerId,
-        collection_method: 'send_invoice',
-        auto_advance: false,
-        pending_invoice_items_behavior: 'include',
-        ...(term.dueDate
-          ? { due_date: Math.floor(term.dueDate.getTime() / 1000) }
-          : { days_until_due: term.daysUntilDue }),
-        payment_settings: {
-          payment_method_types: ['customer_balance'],
-          payment_method_options: {
-            customer_balance: {
-              funding_type: 'bank_transfer',
-              bank_transfer: {
-                type: 'eu_bank_transfer',
-                eu_bank_transfer: { country: 'NL' },
-              },
-            },
-          },
-        },
-        description: `Pitkäjärven Vaeltajat -tapahtumailmoittautuminen ${order.id.slice(-8).toUpperCase()}`,
-        footer: 'Ilmoittautuminen vahvistuu, kun lasku on maksettu.',
-        metadata: { orderId: order.id },
-      },
-      { idempotencyKey: `${key}:invoice` },
-    );
-    const finalized =
-      invoice.status === 'draft' ? await stripe.invoices.finalizeInvoice(invoice.id) : invoice;
+    const invoiceNumber = await nextInvoiceNumber(settings?.refPrefix || 'PITVA', now);
 
-    // Stripe creates a per-invoice virtual account; the app renders and emails
-    // the PDF itself instead of letting Stripe send the invoice.
-    const funding = await stripe.customers.createFundingInstructions(customerId, {
-      funding_type: 'bank_transfer',
-      bank_transfer: { type: 'eu_bank_transfer', eu_bank_transfer: { country: 'NL' } },
-      currency: 'eur',
-    });
-    const iban = funding.bank_transfer.financial_addresses.find((address) => address.iban)?.iban;
-    if (!iban) throw new Error('Stripe ei palauttanut laskun virtuaalitilin tietoja.');
-
-    // Allocate the number only after funding succeeds so a failure does not
-    // burn a sequence value.
-    const invoiceNumber =
-      order.invoiceNumber ?? (await nextInvoiceNumber(settings?.refPrefix || 'PITVA'));
-
-    const dueDate = finalized.due_date ? new Date(finalized.due_date * 1000) : null;
     await prisma.order.update({
       where: { id: order.id },
       data: {
-        stripeCustomerId: customerId,
-        stripeInvoiceId: finalized.id,
-        invoiceUrl: finalized.hosted_invoice_url,
-        invoicePdfUrl: finalized.invoice_pdf,
+        invoiceNumber,
         invoiceDueAt: dueDate,
         invoiceAccessTokenExpiresAt: dueDate,
-        invoiceNumber,
       },
     });
 
-    return { ok: true, stripeInvoiceId: finalized.id, dueDate, alreadyCreated: false };
+    return { ok: true, invoiceNumber, dueDate, alreadyCreated: false };
   } catch (err) {
-    // The Stripe customer and draft invoice are intentionally left in place:
-    // the retry reuses the same idempotency keys, so deleting them would make
-    // the retry fetch a stale deleted object.
     await reportError('Tapahtumalaskun luonti epäonnistui:', err);
     return { ok: false, error: err instanceof Error ? err.message : 'Laskun luonti epäonnistui.' };
   }
