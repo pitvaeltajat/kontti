@@ -66,9 +66,15 @@ meaningful for events (`isEvent`).
   invoice number, renders a custom PDF with `pdf-lib` (`lib/invoicePdf.ts`), and
   emails it as an SES attachment (`SendRawEmailCommand` in
   `lib/emails/ses-client.ts`). No Stripe invoice or virtual account is created.
-  Bank transfers are reconciled manually (the admin marks the order paid) until
-  the Holvi MCP lands; the legacy `invoice.paid` webhook still reconciles any
-  in-flight Stripe invoices.
+  Incoming transfers are reconciled automatically: the troop connects its Holvi
+  account once (OAuth + PKCE, `lib/holviOauth.ts` / `lib/holviConnection.ts`,
+  tokens encrypted at rest with `lib/crypto.ts`) and a daily cron
+  (`/api/cron/holviReconcile`, `lib/holviReconcile.ts`) reads incoming
+  transactions, matches the RF reference to an open invoice and marks the order
+  paid. Only references in Kontti's own format are considered; every other
+  payment on the account is ignored. Unmatched Kontti-reference payments are
+  queued at `/admin/holvi` for a superadmin to match or dismiss. The legacy
+  `invoice.paid` webhook still reconciles any in-flight Stripe invoices.
 
 Payment term resolution (`lib/invoiceTerm.ts`): a fixed `Item.invoiceDueDate`
 wins over `Item.invoiceTermDays`, which wins over the global
@@ -193,4 +199,6 @@ If the brand tokens move in the other apps, move them here too.
 - Event and Kammi invoices are self-issued: the troop's own Holvi IBAN/BIC and
   an RF reference derived from the invoice number are printed on the PDF. The
   app renders and emails the PDF itself; there is no Stripe invoice or virtual
-  account. Transfers are reconciled manually until the Holvi MCP.
+  account. Incoming transfers are reconciled against those references by the
+  daily Holvi job (see above); unmatched Kontti-reference payments are handled
+  by hand at `/admin/holvi`.

@@ -16,7 +16,7 @@ const fixture: InvoicePdfData = {
     vatNote: 'Ei arvonlisäveroa (vähäinen toiminta).',
     footer: 'Maksun viivästyessä perimme korkolain mukaisen viivästyskoron.',
   },
-  invoiceNumber: 'PITVA-2026-0001',
+  invoiceNumber: '2026-0001',
   issuedAt: new Date('2026-11-30T00:00:00.000Z'),
   dueDate: new Date('2026-12-14T00:00:00.000Z'),
   billTo: { name: 'Maija Meikäläinen', email: 'maija@example.fi' },
@@ -24,7 +24,7 @@ const fixture: InvoicePdfData = {
   totalCents: 3500,
   payment: {
     accountHolder: 'Pitkäjärven Vaeltajat ry',
-    iban: 'NL91 ABNA 0417 1643 00',
+    iban: 'FI21 1234 5600 0007 85',
     bic: 'ABNANL2A',
     reference: formatRfReference('RF18 1234 5678 9'),
     amountCents: 3500,
@@ -110,6 +110,11 @@ function extractPlacements(content: string): Placement[] {
   return placements;
 }
 
+/** Count filled rectangle paths (pdf-lib emits `m`/`l`/`h`/`f`, not `re`). */
+function countRectangles(content: string): number {
+  return (content.match(/^f$/gm) ?? []).length;
+}
+
 describe('renderInvoicePdf', () => {
   it('returns bytes starting with %PDF', async () => {
     const bytes = await renderInvoicePdf(fixture);
@@ -183,6 +188,19 @@ describe('renderInvoicePdf', () => {
     const doc = await PDFDocument.load(bytes);
     const placements = extractPlacements(readPageContent(doc, 0));
     expect(placements.some((p) => p.text === 'Maksutiedot toimitetaan erikseen.')).toBe(true);
+  });
+
+  it('draws the payment barcode for a Finnish IBAN', async () => {
+    const withBarcode = await renderInvoicePdf(fixture);
+    const withoutBarcode = await renderInvoicePdf({
+      ...fixture,
+      payment: { ...fixture.payment!, iban: 'NL91 ABNA 0417 1643 00' },
+    });
+    const withDoc = await PDFDocument.load(withBarcode);
+    const withoutDoc = await PDFDocument.load(withoutBarcode);
+    expect(countRectangles(readPageContent(withDoc, 0))).toBeGreaterThan(
+      countRectangles(readPageContent(withoutDoc, 0)),
+    );
   });
 
   it('renders a normal invoice without throwing on a single page', async () => {

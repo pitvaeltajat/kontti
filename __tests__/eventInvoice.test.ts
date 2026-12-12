@@ -88,7 +88,7 @@ describe('createEventInvoice', () => {
       email: 'a@b.fi',
       name: 'Testi',
       totalCents: 1500,
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
       invoiceDueAt: dueDate,
       lines: [],
     });
@@ -97,7 +97,7 @@ describe('createEventInvoice', () => {
 
     expect(result).toEqual({
       ok: true,
-      invoiceNumber: 'PITVA-2026-0001',
+      invoiceNumber: '2026-0001',
       dueDate,
       alreadyCreated: true,
     });
@@ -117,7 +117,7 @@ describe('createEventInvoice', () => {
       invoiceDueAt: null,
       lines: [{ item: { isEvent: true, invoiceTermDays: 7, invoiceDueDate: null } }],
     });
-    getInvoiceSettings.mockResolvedValue({ refPrefix: 'PITVA', termDays: 14 });
+    getInvoiceSettings.mockResolvedValue({ termDays: 14 });
     queryRaw.mockResolvedValue([{ nextval: 1n }]);
     orderUpdate.mockResolvedValue({});
 
@@ -126,7 +126,7 @@ describe('createEventInvoice', () => {
     const expectedDueDate = new Date(now.getTime() + 7 * 86_400_000);
     expect(result).toEqual({
       ok: true,
-      invoiceNumber: `PITVA-${now.getFullYear()}-0001`,
+      invoiceNumber: `${now.getFullYear()}-0001`,
       dueDate: expectedDueDate,
       alreadyCreated: false,
     });
@@ -134,14 +134,14 @@ describe('createEventInvoice', () => {
     expect(orderUpdate).toHaveBeenCalledWith({
       where: { id: 'o1' },
       data: {
-        invoiceNumber: `PITVA-${now.getFullYear()}-0001`,
+        invoiceNumber: `${now.getFullYear()}-0001`,
         invoiceDueAt: expectedDueDate,
         invoiceAccessTokenExpiresAt: expectedDueDate,
       },
     });
   });
 
-  it('uses the settings refPrefix and falls back to 14 days', async () => {
+  it('falls back to 14 days when no term is configured', async () => {
     const now = new Date('2026-11-30T12:00:00.000Z');
     orderFindUnique.mockResolvedValue({
       id: 'o1',
@@ -152,7 +152,7 @@ describe('createEventInvoice', () => {
       invoiceDueAt: null,
       lines: [],
     });
-    getInvoiceSettings.mockResolvedValue({ refPrefix: 'KONTTI', termDays: 14 });
+    getInvoiceSettings.mockResolvedValue({ termDays: 14 });
     queryRaw.mockResolvedValue([{ nextval: 42n }]);
     orderUpdate.mockResolvedValue({});
 
@@ -160,7 +160,7 @@ describe('createEventInvoice', () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.invoiceNumber).toBe(`KONTTI-${now.getFullYear()}-0042`);
+      expect(result.invoiceNumber).toBe(`${now.getFullYear()}-0042`);
       expect(result.dueDate?.getTime()).toBe(now.getTime() + 14 * 86_400_000);
     }
   });

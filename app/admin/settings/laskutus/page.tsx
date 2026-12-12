@@ -29,7 +29,6 @@ export default async function AdminInvoiceSettingsPage() {
           phone: settings?.phone ?? '',
           website: settings?.website ?? '',
           vatNote: settings?.vatNote ?? '',
-          refPrefix: settings?.refPrefix ?? '',
           termDays: settings?.termDays ?? 14,
           footer: settings?.footer ?? '',
           iban: settings?.iban ?? '',

@@ -89,10 +89,10 @@ describe('resolveDueDate', () => {
 
 describe('formatInvoiceNumber', () => {
   it('pads the sequence to four digits', () => {
-    expect(formatInvoiceNumber('PITVA', 1, 2026)).toBe('PITVA-2026-0001');
-    expect(formatInvoiceNumber('PITVA', 42, 2026)).toBe('PITVA-2026-0042');
+    expect(formatInvoiceNumber(1, 2026)).toBe('2026-0001');
+    expect(formatInvoiceNumber(42, 2026)).toBe('2026-0042');
   });
   it('does not truncate a longer sequence', () => {
-    expect(formatInvoiceNumber('PITVA', 12345, 2026)).toBe('PITVA-2026-12345');
+    expect(formatInvoiceNumber(12345, 2026)).toBe('2026-12345');
   });
 });

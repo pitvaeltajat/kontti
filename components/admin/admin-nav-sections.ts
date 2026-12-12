@@ -33,6 +33,10 @@ export function adminNavSections(superadmin: boolean): AdminNavSection[] {
             ],
           },
           {
+            label: 'Maksut',
+            links: [{ href: '/admin/holvi', label: 'Holvi' }],
+          },
+          {
             label: 'Kammi',
             links: [
               { href: '/admin/kammi', label: 'Varaukset' },

@@ -23,8 +23,8 @@ describe('rfReference', () => {
   });
 
   it('derives a valid, stable reference from an invoice number', () => {
-    const reference = referenceForInvoice('PITVA-2026-0001');
+    const reference = referenceForInvoice('2026-0001');
     expect(isValidRfReference(reference)).toBe(true);
-    expect(referenceForInvoice('PITVA-2026-0001')).toBe(reference);
+    expect(referenceForInvoice('2026-0001')).toBe(reference);
   });
 });

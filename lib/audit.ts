@@ -8,10 +8,7 @@ import { formatCents } from '@/lib/money';
 export type AuditActorType = 'USER' | 'SYSTEM' | 'STRIPE' | 'CUSTOMER';
 
 export type AuditActor =
-  | { type: 'USER'; email: string }
-  | { type: 'SYSTEM' }
-  | { type: 'STRIPE' }
-  | { type: 'CUSTOMER' };
+  { type: 'USER'; email: string } | { type: 'SYSTEM' } | { type: 'STRIPE' } | { type: 'CUSTOMER' };
 
 export type AuditChange = { field: string; before: unknown; after: unknown };
 
@@ -23,7 +20,8 @@ export type AuditCategory =
   | 'discounts'
   | 'users'
   | 'kammi'
-  | 'settings';
+  | 'settings'
+  | 'holvi';
 
 export type AuditEntityType =
   | 'order'
@@ -35,7 +33,9 @@ export type AuditEntityType =
   | 'kammi_booking'
   | 'accounting_class'
   | 'question_template'
-  | 'settings';
+  | 'settings'
+  | 'holvi_connection'
+  | 'holvi_payment';
 
 /** The action taxonomy: dotted code -> Finnish label + filter category. */
 export const AUDIT_ACTIONS: Record<string, { label: string; category: AuditCategory }> = {
@@ -88,6 +88,12 @@ export const AUDIT_ACTIONS: Record<string, { label: string; category: AuditCateg
   'question_template.create': { label: 'Kysymyssarja luotu', category: 'settings' },
   'question_template.update': { label: 'Kysymyssarja muokattu', category: 'settings' },
   'question_template.delete': { label: 'Kysymyssarja poistettu', category: 'settings' },
+
+  'holvi.connect': { label: 'Holvi-tili yhdistetty', category: 'holvi' },
+  'holvi.disconnect': { label: 'Holvi-yhteys katkaistu', category: 'holvi' },
+  'holvi.payment_match': { label: 'Maksu täsmäytetty', category: 'holvi' },
+  'holvi.payment_dismiss': { label: 'Maksu hylätty', category: 'holvi' },
+  'holvi.reconcile': { label: 'Maksut täsmäytetty', category: 'holvi' },
 };
 
 export const ACTION_CATEGORY_LABEL: Record<AuditCategory, string> = {
@@ -99,6 +105,7 @@ export const ACTION_CATEGORY_LABEL: Record<AuditCategory, string> = {
   users: 'Käyttäjät',
   kammi: 'Kammi',
   settings: 'Asetukset',
+  holvi: 'Holvi',
 };
 
 export const ENTITY_LABELS: Record<AuditEntityType, string> = {
@@ -112,6 +119,8 @@ export const ENTITY_LABELS: Record<AuditEntityType, string> = {
   accounting_class: 'Kirjanpitoluokka',
   question_template: 'Kysymyssarja',
   settings: 'Asetukset',
+  holvi_connection: 'Holvi-yhteys',
+  holvi_payment: 'Holvi-maksu',
 };
 
 /** Finnish names for the fields that may appear in a change diff. */
@@ -160,6 +169,10 @@ export const SECRET_FIELDS: ReadonlySet<string> = new Set([
   'requestKey',
   'iban',
   'bic',
+  'refreshToken',
+  'accessToken',
+  'refreshTokenEnc',
+  'accessTokenEnc',
 ]);
 
 /** Finnish labels for the status/role enums that appear in diffs. */

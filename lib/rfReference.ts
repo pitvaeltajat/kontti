@@ -55,7 +55,7 @@ export function formatRfReference(reference: string): string {
   return compact.replace(/(.{4})/g, '$1 ').trim();
 }
 
-/** The RF reference for an invoice number, e.g. `PITVA-2026-0001`. */
+/** The RF reference for an invoice number, e.g. `2026-0001`. */
 export function referenceForInvoice(invoiceNumber: string): string {
   return toRfReference(invoiceNumber);
 }

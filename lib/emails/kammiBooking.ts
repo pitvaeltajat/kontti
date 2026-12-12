@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
+import { formatIban } from '@/lib/iban';
 import { toISODate, kammiTierLabel } from '@/lib/kammi';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
 import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
@@ -404,7 +405,7 @@ export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
     <div class="info-box">
       <strong>Maksutiedot</strong><br>
       Saaja: ${escapeHtml(payment.accountHolder)}<br>
-      IBAN: ${escapeHtml(payment.iban)}<br>
+      IBAN: ${escapeHtml(formatIban(payment.iban))}<br>
       BIC: ${escapeHtml(payment.bic)}<br>
       RF-viite: ${escapeHtml(payment.reference)}<br>
       Eräpäivä: ${fi(toISODate(dueDate))}<br>

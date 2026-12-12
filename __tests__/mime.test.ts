@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildRawEmail, type EmailAttachment } from '@/lib/emails/ses-client';
 
 const attachment: EmailAttachment = {
-  filename: 'lasku-PITVA-2026-0001.pdf',
+  filename: 'lasku-2026-0001.pdf',
   content: Buffer.from('%PDF-1.7 fake invoice'),
   contentType: 'application/pdf',
 };
@@ -13,7 +13,7 @@ describe('buildRawEmail', () => {
     const mime = buildRawEmail({
       from: 'kontti@example.fi',
       to: ['maija@example.fi'],
-      subject: 'Lasku PITVA-2026-0001',
+      subject: 'Lasku 2026-0001',
       html,
       attachments: [attachment],
     });
