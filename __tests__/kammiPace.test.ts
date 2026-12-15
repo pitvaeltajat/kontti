@@ -55,6 +55,12 @@ describe('computePace', () => {
     expect(at(pitva, 2026)).toBe(1);
     expect(at(other, 2026)).toBe(2);
   });
+
+  it('leaves the covid years 2021–2022 out of the table and the average', () => {
+    const t = computePace([...bookings, b('2022-06-01', '2022-01-10T10:00:00Z')], 'all', now, 5);
+    expect(t.years.map((s) => s.year)).toEqual([2027, 2026, 2025, 2024, 2023]);
+    expect(t.averageYears).toEqual([2025, 2024, 2023]);
+  });
 });
 
 describe('looksPitva', () => {

@@ -56,6 +56,9 @@ function helsinkiYearMonth(d: Date): { year: number; month: number } {
   return { year: get('year'), month: get('month') };
 }
 
+/** Covid years distort the comparison: left out of the table and the average. */
+export const PACE_EXCLUDED_YEARS = new Set([2021, 2022]);
+
 function inGroup(b: PaceBooking, group: PaceGroup): boolean {
   return group === 'all' || (group === 'pitva') === b.isPitva;
 }
@@ -92,6 +95,7 @@ export function computePace(
 
   const years: PaceSeries[] = [];
   for (let y = lastYear; y >= firstYear; y--) {
+    if (PACE_EXCLUDED_YEARS.has(y)) continue;
     const row = counts.get(y)!;
     let sum = 0;
     const points = row.map((n, point) => {
