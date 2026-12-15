@@ -6,6 +6,8 @@ import { Eye, EyeOff, Trash2 } from 'lucide-react';
 import { saveKammiSettings } from '@/lib/actions/kammi';
 import { formatCentsInput } from '@/lib/money';
 import { KuvatPicker } from '@/components/admin/kuvat-picker';
+import { UserPicker } from '@/components/admin/user-picker';
+import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { ButtonLink } from '@/components/ui/button-link';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -63,9 +65,6 @@ export function KammiSettingsForm({
   const [keycode, setKeycode] = useState(settings.keycode);
   const [showKeycode, setShowKeycode] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
-  const [notifyFilter, setNotifyFilter] = useState('');
-  const [notifyEmails, setNotifyEmails] = useState(new Set(settings.hostNotifyEmails));
-  const notifyQuery = notifyFilter.trim().toLowerCase();
   const { success } = useToast();
 
   useEffect(() => {
@@ -235,48 +234,15 @@ export function KammiSettingsForm({
             valittu, ilmoitus menee osoitteeseen {fallbackHostEmail}.
           </p>
         </div>
-        {[...notifyEmails].map((email) => (
-          <input key={email} type="hidden" name="hostNotifyEmails" value={email} />
-        ))}
-        <Input
-          type="search"
-          aria-label="Hae henkilöä"
-          placeholder="Hae nimellä tai sähköpostilla"
-          value={notifyFilter}
-          onChange={(e) => setNotifyFilter(e.target.value)}
-        />
-        <fieldset className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
-          <legend className="sr-only">Ilmoitusten vastaanottajat</legend>
-          {people
-            .filter(
-              (p) =>
-                !notifyQuery ||
-                notifyEmails.has(p.email) ||
-                p.email.includes(notifyQuery) ||
-                p.name?.toLowerCase().includes(notifyQuery),
-            )
-            .map((p) => (
-              <label key={p.email} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-primary"
-                  checked={notifyEmails.has(p.email)}
-                  onChange={(e) =>
-                    setNotifyEmails((prev) => {
-                      const next = new Set(prev);
-                      if (e.target.checked) next.add(p.email);
-                      else next.delete(p.email);
-                      return next;
-                    })
-                  }
-                />
-                <span>
-                  {p.name ?? p.email}
-                  {p.name && <span className="text-muted-foreground"> · {p.email}</span>}
-                </span>
-              </label>
-            ))}
-        </fieldset>
+        <div className="space-y-1.5">
+          <Label htmlFor="hostNotifyEmails">Vastaanottajat</Label>
+          <UserPicker
+            id="hostNotifyEmails"
+            name="hostNotifyEmails"
+            users={people}
+            defaultSelected={settings.hostNotifyEmails}
+          />
+        </div>
       </section>
 
       <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
