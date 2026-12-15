@@ -14,6 +14,7 @@ import { ButtonLink } from '@/components/ui/button-link';
 import { adminRole } from '@/lib/admin-guard';
 import { isEventAdmin, isSuperAdmin } from '@/lib/admin';
 import { toAnalyticsItem } from '@/lib/analytics';
+import { formatDate } from '@/lib/dates';
 
 export async function generateMetadata({
   params,
@@ -219,8 +220,8 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
             {item.isEvent && item.registrationDeadline && (
               <p className="mt-3 border-t pt-3">
                 Ilmoittautuminen tapahtumiin on sitova. Ilmoittautumisen voi peruuttaa{' '}
-                {item.registrationDeadline.toLocaleDateString('fi-FI')} mennessä. Sen jälkeen maksun
-                saa takaisin vain terveydellisistä syistä.
+                {formatDate(item.registrationDeadline)} mennessä. Sen jälkeen maksun saa takaisin
+                vain terveydellisistä syistä.
               </p>
             )}
           </Card>

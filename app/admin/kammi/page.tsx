@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { CalendarDays } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
@@ -9,13 +10,11 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { FormButton } from '@/components/admin/form-button';
+import { formatDate } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Kammi' };
 
-function fi(d: Date): string {
-  const [y, m, day] = toISODate(d).split('-');
-  return `${Number(day)}.${Number(m)}.${y}`;
-}
+const fi = (d: Date) => formatDate(toISODate(d));
 
 export default async function AdminKammiPage() {
   await requireSuperAdmin();
@@ -47,7 +46,12 @@ export default async function AdminKammiPage() {
             >
               <div className="min-w-0 text-sm">
                 <p className="font-semibold">
-                  {fi(b.startDate)} – {fi(b.endDate)}
+                  <Link
+                    href={`/admin/kammi/${b.id}`}
+                    className="underline-offset-4 hover:underline"
+                  >
+                    {fi(b.startDate)} – {fi(b.endDate)}
+                  </Link>
                   <span className="ml-2 font-normal text-muted-foreground">
                     {b.nights} yötä · {kammiTierLabel(b.tier)}
                   </span>
@@ -67,6 +71,16 @@ export default async function AdminKammiPage() {
                 )}
                 {b.billingEmail && (
                   <p className="mt-1 text-xs text-muted-foreground">Laskutus: {b.billingEmail}</p>
+                )}
+                {b.invoiceNumber && (
+                  <a
+                    href={`/admin/invoices/kammi/${b.id}`}
+                    target="_blank"
+                    rel="noopener"
+                    className="mt-1 inline-block text-xs font-medium underline underline-offset-4"
+                  >
+                    Lasku {b.invoiceNumber}
+                  </a>
                 )}
               </div>
               <div className="flex items-center gap-3">

@@ -1,12 +1,11 @@
 import type { Prisma } from '@prisma/client';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import {
   questionsCanAddPrice,
   hasUnansweredPriceQuestion,
   type AnswerInput,
   type ItemQuestionLike,
 } from '@/lib/questions';
+import { formatDate } from '@/lib/dates';
 
 /** How long after an event ends before the admin marks it as over. */
 const EVENT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -78,7 +77,7 @@ export function formatEventDates(
   startsAt: Date | null | undefined,
   endsAt: Date | null | undefined,
 ): string {
-  const fmt = (d: Date) => format(d, 'd.M.yyyy', { locale: fi });
+  const fmt = (d: Date) => formatDate(d);
   if (startsAt && endsAt) {
     return startsAt.getTime() === endsAt.getTime()
       ? fmt(startsAt)

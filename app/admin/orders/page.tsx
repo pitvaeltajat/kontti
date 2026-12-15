@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { SearchX, ShoppingBag } from 'lucide-react';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -21,6 +19,7 @@ import {
   RefundOrderForm,
   MarkOrderPaidForm,
 } from '@/components/admin/order-actions';
+import { formatDate, formatDateTime } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Tilaukset' };
 
@@ -93,6 +92,7 @@ export default async function AdminOrdersPage({
       refundedAt: true,
       stripeSessionId: true,
       invoiceAccessToken: true,
+      invoiceNumber: true,
       lines: {
         select: {
           id: true,
@@ -116,9 +116,7 @@ export default async function AdminOrdersPage({
   const countBy = Object.fromEntries(counts.map((c) => [c.status, c._count._all]));
   const totalCount = counts.reduce((sum, c) => sum + c._count._all, 0);
   const countFor = (value: OrderStatusFilter) =>
-    value === 'PAID'
-      ? (countBy.PAID ?? 0) + (countBy.COMPLETED ?? 0)
-      : (countBy[value] ?? 0);
+    value === 'PAID' ? (countBy.PAID ?? 0) + (countBy.COMPLETED ?? 0) : (countBy[value] ?? 0);
   const hasFilters = Boolean(q || status);
 
   function hrefWith(overrides: Record<string, string | undefined>): string {
@@ -224,7 +222,7 @@ export default async function AdminOrdersPage({
                     <p className="font-semibold">
                       #{order.id.slice(-8).toUpperCase()}
                       <span className="ml-2 font-normal text-muted-foreground">
-                        {format(order.createdAt, 'd.M.yyyy HH:mm', { locale: fi })}
+                        {formatDateTime(order.createdAt)}
                       </span>
                     </p>
                     <p className="mt-0.5 text-muted-foreground">
@@ -234,9 +232,7 @@ export default async function AdminOrdersPage({
                   <div className="flex items-center gap-3">
                     <StatusBadge status={displayStatus} kind="order" />
                     {refundedAt && (
-                      <Badge variant="secondary">
-                        Hyvitetty {format(refundedAt, 'd.M.yyyy')}
-                      </Badge>
+                      <Badge variant="secondary">Hyvitetty {formatDate(refundedAt)}</Badge>
                     )}
                     <span className="font-bold">{formatCents(order.totalCents)}</span>
                   </div>
@@ -296,6 +292,18 @@ export default async function AdminOrdersPage({
                 </ul>
 
                 <div className="relative z-10 mt-3 flex flex-wrap gap-2">
+                  {order.invoiceNumber && (
+                    <ButtonLink
+                      href={`/admin/invoices/order/${order.id}`}
+                      prefetch={false}
+                      target="_blank"
+                      rel="noopener"
+                      variant="outline"
+                      size="sm"
+                    >
+                      Lasku {order.invoiceNumber}
+                    </ButtonLink>
+                  )}
                   {order.status === 'RECEIVED' && order.invoiceAccessToken != null && (
                     <MarkOrderPaidForm orderId={order.id} />
                   )}

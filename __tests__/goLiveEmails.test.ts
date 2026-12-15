@@ -36,7 +36,7 @@ describe('host cancellation email', () => {
 
   it('names the booker and flags a paid booking for refund', () => {
     const { subject, html } = renderKammiHostCancellationEmail(b);
-    expect(subject).toContain('26.1.2027–27.1.2027');
+    expect(subject).toContain('26.01.2027–27.01.2027');
     expect(html).toContain('Maija · Siniset · maija@example.fi');
     expect(html).toContain('Varaus oli maksettu');
     expect(renderKammiHostCancellationEmail({ ...b, paid: false }).html).not.toContain(

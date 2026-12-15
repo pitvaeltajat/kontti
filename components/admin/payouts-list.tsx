@@ -1,14 +1,13 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { FilterBar } from '@/components/ui/filter-bar';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { formatCents } from '@/lib/money';
+import { formatDate } from '@/lib/dates';
 
 export type PayoutRow = {
   id: string;
@@ -89,7 +88,7 @@ export function PayoutsList({ rows }: { rows: PayoutRow[] }) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm">
                   <p className="font-semibold">
-                    {format(new Date(payout.arrivalDate), 'd.M.yyyy', { locale: fi })}
+                    {formatDate(new Date(payout.arrivalDate))}
                     {payout.descriptor && (
                       <span className="ml-2 font-normal text-muted-foreground">
                         {payout.descriptor}

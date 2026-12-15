@@ -16,6 +16,7 @@ import {
   type SortState,
 } from '@/components/ui/data-table-base';
 import { buildXlsx, toCsv } from '@/lib/spreadsheet';
+import { formatDateTime } from '@/lib/dates';
 
 export type RegistrantColumnKind = 'name' | 'email' | 'answer' | 'date' | 'status' | 'actions';
 
@@ -74,11 +75,11 @@ function statusLabel(row: RegistrantRow): string {
 }
 
 function dateLabel(iso: string): string {
-  return format(new Date(iso), 'd.M.yyyy HH:mm', { locale: fi });
+  return formatDateTime(new Date(iso));
 }
 
 function exportDateLabel(iso: string): string {
-  return format(new Date(iso), 'd.M.yyyy HH:mm:ss', { locale: fi });
+  return format(new Date(iso), 'dd.MM.yyyy HH:mm:ss', { locale: fi });
 }
 
 function value(row: RegistrantRow, column: RegistrantColumn): string {
@@ -152,8 +153,7 @@ export function RegistrantsTable({
   }, [searchedRows]);
 
   const filteredRows = useMemo(
-    () =>
-      status ? searchedRows.filter((row) => registrantStatus(row) === status) : searchedRows,
+    () => (status ? searchedRows.filter((row) => registrantStatus(row) === status) : searchedRows),
     [searchedRows, status],
   );
 

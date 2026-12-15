@@ -2,6 +2,8 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import { formatCents } from '@/lib/money';
 import { formatIban } from '@/lib/iban';
 import { buildPaymentBarcode, code128cModules } from '@/lib/paymentBarcode';
+import { PITVA_LOGO_PNG_BASE64 } from '@/lib/assets/pitvaLogo';
+import { formatDate } from '@/lib/dates';
 
 export type InvoicePdfData = {
   seller: {
@@ -46,7 +48,11 @@ const MUTED = rgb(0.35, 0.34, 0.45);
 const BORDER = rgb(0.87, 0.85, 0.84);
 const WASH = rgb(0.945, 0.949, 0.996);
 
-const LEFT_COL_MAX = 285;
+// Troop emblem in the top-left corner; the seller block sits to its right.
+const LOGO_SIZE = 64;
+const LOGO_GAP = 14;
+const SELLER_X = LEFT + LOGO_SIZE + LOGO_GAP;
+const LEFT_COL_MAX = 285 - LOGO_SIZE - LOGO_GAP;
 const RIGHT_COL_MAX = 195;
 
 const NAME_MAX = 290;
@@ -68,14 +74,6 @@ const BARCODE_FOOTPRINT_W = BARCODE_BAR_W + 2 * BARCODE_QUIET;
 const BARCODE_X = LEFT + (CONTENT_W - BARCODE_FOOTPRINT_W) / 2;
 const BARCODE_BARS_X = BARCODE_X + BARCODE_QUIET;
 const BARCODE_Y_OFFSET = 170;
-
-function formatDate(date: Date): string {
-  return new Intl.DateTimeFormat('fi-FI', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(date);
-}
 
 /** Truncate with an ellipsis so a long line never runs off the page. */
 function fit(text: string, font: PDFFont, size: number, maxWidth: number): string {
@@ -138,6 +136,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const courier = await doc.embedFont(StandardFonts.Courier);
   const courierBold = await doc.embedFont(StandardFonts.CourierBold);
+  const logo = await doc.embedPng(Buffer.from(PITVA_LOGO_PNG_BASE64, 'base64'));
 
   const height = A4[1];
 
@@ -186,11 +185,15 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
     ) => {
       const lines = wrapText(value, usedFont, size, LEFT_COL_MAX);
       lines.forEach((ln, i) => {
-        draw(page, ln, { x: LEFT, y: ly - i * leading, size, font: usedFont, color });
+        draw(page, ln, { x: SELLER_X, y: ly - i * leading, size, font: usedFont, color });
         leftBottom = ly - i * leading;
       });
       ly -= lines.length * leading;
     };
+
+    // Top edge level with the cap height of the 13pt seller name.
+    const logoY = ly + 10 - LOGO_SIZE;
+    page.drawImage(logo, { x: LEFT, y: logoY, width: LOGO_SIZE, height: LOGO_SIZE });
 
     putLeft(data.seller.legalName || ' ', 13, PRIMARY, 17, bold);
     if (data.seller.businessId) putLeft(`Y-tunnus ${data.seller.businessId}`, 9, MUTED, 12);
@@ -232,7 +235,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
 
     // The divider sits below the TALLER column so the seller block can never
     // collide with the bill-to block.
-    const dividerY = Math.min(leftBottom, rightBottom) - 14;
+    const dividerY = Math.min(leftBottom, rightBottom, logoY) - 14;
     hLine(page, dividerY);
     return dividerY - 26;
   };

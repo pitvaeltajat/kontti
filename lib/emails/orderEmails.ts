@@ -3,13 +3,12 @@ import { formatCents } from '@/lib/money';
 import { formatIban } from '@/lib/iban';
 import { orderLineTotalCents } from '@/lib/checkout';
 import { formatEventDates } from '@/lib/catalog';
-import { renderInvoicePdf } from '@/lib/invoicePdf';
-import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
-import { formatReference, referenceForInvoice } from '@/lib/reference';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail } from './ses-client';
+import { formatDate } from '@/lib/dates';
+import { buildOrderInvoice } from '@/lib/invoiceDocuments';
 
 type Answer = { prompt?: string; answer?: AnswerValue };
 
@@ -282,13 +281,7 @@ export async function sendEventPaymentLinkEmail(orderId: string, recipient: stri
   await sendEmail(recipient, `Maksuohje: ${eventName}`, html);
 }
 
-function formatInvoiceDate(date: Date): string {
-  return new Intl.DateTimeFormat('fi-FI', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(date);
-}
+const formatInvoiceDate = formatDate;
 
 /**
  * Email a PDF invoice for an event registration, repeating the self-issued
@@ -296,96 +289,10 @@ function formatInvoiceDate(date: Date): string {
  * without a buyer email or configured invoice payment settings.
  */
 export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
-  const order = await prisma.order.findUnique({
-    where: { id: orderId },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      totalCents: true,
-      invoiceNumber: true,
-      invoiceDueAt: true,
-      lines: {
-        select: {
-          name: true,
-          quantity: true,
-          priceCents: true,
-          participants: {
-            select: { name: true, priceCents: true, cancelledAt: true },
-            orderBy: { createdAt: 'asc' },
-          },
-        },
-      },
-    },
-  });
-  if (!order?.email) return;
-
-  const settings = await prisma.invoiceSettings.findUnique({ where: { id: 'singleton' } });
-  if (!isInvoicePaymentConfigured(settings)) return;
-
-  const now = new Date();
-  const term = resolveInvoiceTerm(
-    { invoiceTermDays: null, invoiceDueDate: null },
-    settings ? { termDays: settings.termDays } : null,
-    now,
-  );
-  const dueDate =
-    order.invoiceDueAt ??
-    new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
-
-  const invoiceNumber = order.invoiceNumber ?? orderNumber(order.id);
-  const referenceBase = order.invoiceNumber?.trim() || order.id;
-  const seller = {
-    legalName: settings?.legalName ?? '',
-    businessId: settings?.businessId ?? '',
-    vatStatus: settings?.vatStatus ?? '',
-    address: settings?.address ?? '',
-    postal: settings?.postal ?? '',
-    email: settings?.email ?? '',
-    phone: settings?.phone ?? '',
-    website: settings?.website ?? '',
-    vatNote: settings?.vatNote ?? '',
-    footer: settings?.footer ?? '',
-  };
-  const lines = order.lines.flatMap((line) => {
-    const active = line.participants.filter((participant) => !participant.cancelledAt);
-    if (active.length > 0) {
-      return active.map((participant) => ({
-        name: `${line.name} — ${participant.name}`,
-        quantity: 1,
-        unitCents: participant.priceCents,
-        totalCents: participant.priceCents,
-      }));
-    }
-    if (line.participants.length > 0) return [];
-    return [
-      {
-        name: line.name,
-        quantity: line.quantity,
-        unitCents: line.priceCents,
-        totalCents: line.priceCents * line.quantity,
-      },
-    ];
-  });
-  const payment = {
-    accountHolder: settings?.accountHolder?.trim() || seller.legalName,
-    iban: settings?.iban ?? '',
-    bic: settings?.bic ?? '',
-    reference: formatReference(referenceForInvoice(referenceBase)),
-    amountCents: order.totalCents,
-    dueDate,
-  };
-
-  const pdf = await renderInvoicePdf({
-    seller,
-    invoiceNumber,
-    issuedAt: now,
-    dueDate,
-    billTo: { name: order.name, email: order.email },
-    lines,
-    totalCents: order.totalCents,
-    payment,
-  });
+  const built = await buildOrderInvoice({ id: orderId });
+  const to = built?.order.email;
+  if (!built || !to || !isInvoicePaymentConfigured(built.settings)) return;
+  const { order, invoiceNumber, payment, dueDate, pdf } = built;
 
   const greeting = order.name ? `Hei ${escapeHtml(order.name)},` : 'Hei,';
   const html = renderEmail(`
@@ -422,7 +329,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     ${renderButton(publicUrl(), 'Takaisin Konttiin')}
   `);
 
-  await sendEmail(order.email, `Lasku ${invoiceNumber}`, html, [
+  await sendEmail(to, `Lasku ${invoiceNumber}`, html, [
     {
       filename: `lasku-${invoiceNumber}.pdf`,
       content: Buffer.from(pdf),

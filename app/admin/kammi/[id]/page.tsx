@@ -8,13 +8,11 @@ import { cancelKammiBookingAction, confirmKammiBookingAction } from '@/lib/actio
 import { ButtonLink } from '@/components/ui/button-link';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { FormButton } from '@/components/admin/form-button';
+import { formatDate } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Kammin varaus' };
 
-function fi(d: Date): string {
-  const [y, m, day] = toISODate(d).split('-');
-  return `${Number(day)}.${Number(m)}.${y}`;
-}
+const fi = (d: Date) => formatDate(toISODate(d));
 
 export default async function AdminKammiBookingPage({
   params,
@@ -78,6 +76,22 @@ export default async function AdminKammiBookingPage({
             <dt className="text-muted-foreground">Luotu</dt>
             <dd>{fi(booking.createdAt)}</dd>
           </div>
+          {booking.invoiceNumber && (
+            <div>
+              <dt className="text-muted-foreground">Lasku</dt>
+              <dd>
+                <a
+                  href={`/admin/invoices/kammi/${booking.id}`}
+                  target="_blank"
+                  rel="noopener"
+                  className="font-medium underline underline-offset-4"
+                >
+                  {booking.invoiceNumber}
+                </a>
+                {booking.invoiceDueAt && ` · eräpäivä ${fi(booking.invoiceDueAt)}`}
+              </dd>
+            </div>
+          )}
         </dl>
 
         {booking.eventInfo && (

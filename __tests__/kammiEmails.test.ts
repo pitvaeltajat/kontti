@@ -30,7 +30,7 @@ describe('Kammi emails', () => {
   it('cancellation has no button, Finnish dates and the host contact', () => {
     const { subject, html } = renderKammiCancellationEmail({ ...data, paid: true });
     expect(html).not.toContain('class="button"');
-    expect(subject).toContain('26.1.2027–27.1.2027');
+    expect(subject).toContain('26.01.2027–27.01.2027');
     expect(html).toContain('044 9747446');
     expect(html).toContain('Maksun palautuksesta');
   });

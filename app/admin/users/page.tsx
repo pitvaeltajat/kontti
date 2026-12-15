@@ -1,6 +1,4 @@
 import type { Metadata } from 'next';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { SearchX, Users } from 'lucide-react';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -15,6 +13,7 @@ import { FilterBar } from '@/components/ui/filter-bar';
 import { Pagination } from '@/components/ui/pagination';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { FormButton } from '@/components/admin/form-button';
+import { formatDate } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Käyttäjät' };
 
@@ -144,11 +143,7 @@ export default async function AdminUsersPage({
       key: 'createdAt',
       header: 'Rekisteröitynyt',
       sortable: true,
-      cell: (user) => (
-        <span className="text-muted-foreground">
-          {format(user.createdAt, 'd.M.yyyy', { locale: fi })}
-        </span>
-      ),
+      cell: (user) => <span className="text-muted-foreground">{formatDate(user.createdAt)}</span>,
     },
     {
       key: 'actions',

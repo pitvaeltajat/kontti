@@ -2,8 +2,6 @@
 
 import { createContext, useContext, useState } from 'react';
 import Link from 'next/link';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { ChevronRight } from 'lucide-react';
 import { DataTableBase, type Column } from '@/components/ui/data-table-base';
 import { Badge } from '@/components/ui/badge';
@@ -18,6 +16,7 @@ import {
   formatAuditValue,
   type AuditEntityType,
 } from '@/lib/audit';
+import { formatDateTime } from '@/lib/dates';
 
 export type AuditRow = {
   id: string;
@@ -118,7 +117,7 @@ const COLUMNS: Column<AuditRow>[] = [
     sortable: true,
     cell: (row) => (
       <span className="whitespace-nowrap text-muted-foreground">
-        {format(new Date(row.createdAt), 'd.M.yyyy HH:mm', { locale: fi })}
+        {formatDateTime(new Date(row.createdAt))}
       </span>
     ),
   },

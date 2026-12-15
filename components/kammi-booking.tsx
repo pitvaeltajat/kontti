@@ -17,6 +17,7 @@ import { Field, FormError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { LoadingPill } from '@/components/ui/loading-pill';
+import { formatDate } from '@/lib/dates';
 
 type DayStatus = { m: boolean; n: boolean }; // morningBusy, nightBusy
 
@@ -53,10 +54,7 @@ function mondayIndex(iso: string): number {
   return (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7;
 }
 
-function fiDate(iso: string): string {
-  const [y, m, d] = iso.split('-');
-  return `${Number(d)}.${Number(m)}.${y}`;
-}
+const fiDate = formatDate;
 
 type MonthRef = { year: number; month: number };
 

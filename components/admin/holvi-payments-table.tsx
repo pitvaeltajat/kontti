@@ -2,8 +2,6 @@
 
 import { useActionState, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { Inbox } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -19,6 +17,7 @@ import { formatReference } from '@/lib/reference';
 import { shortOrderId } from '@/lib/audit';
 import { dismissHolviPaymentAction, matchHolviPaymentAction } from '@/lib/actions/holvi';
 import type { ActionResult } from '@/lib/actions/admin';
+import { formatDate } from '@/lib/dates';
 
 export type HolviPaymentRow = {
   id: string;
@@ -237,12 +236,8 @@ function MatchPickerDialog({
                       )}
                       <span className="text-muted-foreground">
                         {option.kind === 'order'
-                          ? format(option.createdAt, 'd.M.yyyy', { locale: fi })
-                          : `${format(option.startDate, 'd.M.yyyy', { locale: fi })} – ${format(
-                              option.endDate,
-                              'd.M.yyyy',
-                              { locale: fi },
-                            )}`}
+                          ? formatDate(option.createdAt)
+                          : `${formatDate(option.startDate)} – ${formatDate(option.endDate)}`}
                       </span>
                     </span>
                     <span className="mt-0.5 block text-muted-foreground">
@@ -300,7 +295,7 @@ function PaymentRow({
         <p className="font-semibold">
           {formatCents(payment.amountCents)}
           <span className="ml-2 font-normal text-muted-foreground">
-            {format(payment.bookingDate, 'd.M.yyyy', { locale: fi })}
+            {formatDate(payment.bookingDate)}
           </span>
         </p>
         <p className="mt-0.5 text-muted-foreground">
@@ -387,12 +382,7 @@ export function HolviPaymentsTable({
         ) : (
           <div className="space-y-3">
             {payments.map((payment) => (
-              <PaymentRow
-                key={payment.id}
-                payment={payment}
-                orders={orders}
-                bookings={bookings}
-              />
+              <PaymentRow key={payment.id} payment={payment} orders={orders} bookings={bookings} />
             ))}
           </div>
         )}
@@ -421,7 +411,7 @@ export function HolviPaymentsTable({
                     <p className="font-semibold">
                       {formatCents(payment.amountCents)}
                       <span className="ml-2 font-normal text-muted-foreground">
-                        {format(payment.bookingDate, 'd.M.yyyy', { locale: fi })}
+                        {formatDate(payment.bookingDate)}
                       </span>
                     </p>
                     <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
