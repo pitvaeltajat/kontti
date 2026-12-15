@@ -35,7 +35,7 @@ export function ConsentBanner({ autoFocus = false }: { autoFocus?: boolean }) {
             Käytämme analytiikkaevästeitä (Google Analytics, Google Tag Manager) vain
             suostumuksellasi. Voit hyväksyä tai hylätä ne.{' '}
             <Link
-              href="/tietosuoja"
+              href="/privacy"
               className="text-primary underline underline-offset-2 hover:decoration-2"
             >
               Lue lisää
@@ -44,7 +44,7 @@ export function ConsentBanner({ autoFocus = false }: { autoFocus?: boolean }) {
           <span className="sm:hidden">
             Käytämme analytiikkaevästeitä vain suostumuksellasi.{' '}
             <Link
-              href="/tietosuoja"
+              href="/privacy"
               className="text-primary underline underline-offset-2 hover:decoration-2"
             >
               Lue lisää

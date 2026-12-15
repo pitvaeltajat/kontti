@@ -38,7 +38,7 @@ type ConsentProviderProps = {
 /**
  * Owns the consent state for the whole app. The banner opens automatically on
  * the first visit (no cookie yet) and can be reopened from the footer or
- * /tietosuoja. The fixed StickySummaryBar registers itself so the banner can
+ * /privacy. The fixed StickySummaryBar registers itself so the banner can
  * sit above it on mobile.
  */
 export function ConsentProvider({

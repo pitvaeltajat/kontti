@@ -8,7 +8,7 @@ type ConsentSettingsButtonProps = {
   children?: ReactNode;
 };
 
-/** Button that reopens the consent banner, used on /tietosuoja. */
+/** Button that reopens the consent banner, used on /privacy. */
 export function ConsentSettingsButton({ children = 'Evästeasetukset' }: ConsentSettingsButtonProps) {
   const { openBanner } = useConsent();
 
