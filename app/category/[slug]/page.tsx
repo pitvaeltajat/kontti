@@ -4,8 +4,10 @@ import { notFound } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { ItemCard } from '@/components/item-card';
+import { ViewItemList } from '@/components/analytics/view-item-list';
 import { listedItemWhere } from '@/lib/catalog';
 import { lowestVariantPrice, priceFromQuestions } from '@/lib/catalog';
+import { toAnalyticsItem } from '@/lib/analytics';
 
 export async function generateMetadata({
   params,
@@ -69,8 +71,17 @@ export default async function CategoryPage({ params }: { params: Promise<{ slug:
 
   if (!category) notFound();
 
+  const analyticsItems = category.items.map((item) =>
+    toAnalyticsItem({
+      id: item.id,
+      name: item.name,
+      priceCents: lowestVariantPrice(item.variants),
+    }),
+  );
+
   return (
     <div className="container py-8">
+      <ViewItemList listName={category.name} items={analyticsItems} />
       <nav className="mb-4 flex items-center gap-1 text-sm text-muted-foreground">
         <Link href="/" className="hover:text-foreground hover:underline">
           Etusivu

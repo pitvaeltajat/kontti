@@ -1,7 +1,10 @@
 import type { Metadata } from 'next';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { getUserRole } from '@/lib/admin';
 import { getSession } from '@/lib/session';
+import { CONSENT_COOKIE, isConsentValue, isValidGtmId } from '@/lib/analytics';
+import { GoogleTagManager } from '@/components/analytics/google-tag-manager';
+import { ConsentProvider } from '@/components/analytics/consent-provider';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
 import { ToastProvider } from '@/components/ui/toast';
@@ -47,24 +50,37 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   const pathname = (await headers()).get('x-pathname') ?? '';
 
+  const gtmId = process.env.NEXT_PUBLIC_GTM_ID;
+  const isAdmin = pathname.startsWith('/admin');
+  const isProductionDeploy =
+    process.env.VERCEL_ENV != null
+      ? process.env.VERCEL_ENV === 'production'
+      : process.env.NODE_ENV === 'production';
+  const analyticsEnabled = !isAdmin && isProductionDeploy && isValidGtmId(gtmId);
+  const rawConsent = (await cookies()).get(CONSENT_COOKIE)?.value;
+  const consent = isConsentValue(rawConsent) ? rawConsent : null;
+
   return (
     <html lang="fi">
       <body>
-        <ToastProvider>
-          <div className="flex min-h-screen flex-col">
-            <a
-              href="#main-content"
-              className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-md focus:ring-2 focus:ring-ring"
-            >
-              Siirry sisältöön
-            </a>
-            <SiteHeader role={role ?? undefined} signedIn={email !== null} pathname={pathname} />
-            <main id="main-content" className="flex-1">
-              {children}
-            </main>
-            <SiteFooter />
-          </div>
-        </ToastProvider>
+        {analyticsEnabled && <GoogleTagManager gtmId={gtmId!} consent={consent} />}
+        <ConsentProvider initialConsent={consent} analyticsEnabled={analyticsEnabled}>
+          <ToastProvider>
+            <div className="flex min-h-screen flex-col">
+              <a
+                href="#main-content"
+                className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-md focus:ring-2 focus:ring-ring"
+              >
+                Siirry sisältöön
+              </a>
+              <SiteHeader role={role ?? undefined} signedIn={email !== null} pathname={pathname} />
+              <main id="main-content" className="flex-1">
+                {children}
+              </main>
+              <SiteFooter />
+            </div>
+          </ToastProvider>
+        </ConsentProvider>
       </body>
     </html>
   );

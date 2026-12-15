@@ -3,6 +3,15 @@
 // These functions are dependency-free so the test suite can run them without
 // touching Prisma.
 
+/**
+ * Convert integer cents to a euro amount (e.g. 1234 -> 12.34). Rounds to the
+ * nearest cent first, so a fractional input cannot leak sub-cent precision into
+ * an analytics payload.
+ */
+export function centsToEuros(cents: number): number {
+  return Math.round(cents) / 100;
+}
+
 /** Format cents as EUR the way a Finnish shop would: "16,00 €". */
 export function formatCents(cents: number): string {
   return new Intl.NumberFormat('fi-FI', { style: 'currency', currency: 'EUR' }).format(

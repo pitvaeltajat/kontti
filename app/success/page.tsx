@@ -8,9 +8,11 @@ import { formatAnswer, type AnswerValue } from '@/lib/questions';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ClearCartOnSuccess } from '@/components/clear-cart-on-success';
+import { PurchaseEvent } from '@/components/analytics/purchase-event';
 import { ReceiptEmailForm } from '@/components/receipt-email-form';
 import { CopyableOrderRef } from '@/components/copyable-order-ref';
 import { SuccessStatus } from '@/components/success-status';
+import { toAnalyticsItem } from '@/lib/analytics';
 
 export const metadata: Metadata = { title: 'Kiitos tilauksesta' };
 
@@ -91,6 +93,22 @@ export default async function SuccessPage({
         </CardHeader>
         <CardContent className="space-y-4">
           <ClearCartOnSuccess clear={state !== 'failed'} />
+          {state !== 'failed' &&
+            order &&
+            (order.status === 'PAID' || order.status === 'COMPLETED') && (
+              <PurchaseEvent
+                transactionId={order.id}
+                valueCents={order.totalCents}
+                items={order.lines.map((line) =>
+                  toAnalyticsItem({
+                    id: line.itemId,
+                    name: line.name,
+                    priceCents: line.priceCents,
+                    quantity: line.quantity,
+                  }),
+                )}
+              />
+            )}
           {state === 'failed' ? (
             <>
               <p className="text-sm text-muted-foreground">

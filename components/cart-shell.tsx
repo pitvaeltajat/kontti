@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, Minus, Plus, Trash2, ShoppingCart } from 'lucide-react';
 import { cartStore, requestCartClear, useCart } from '@/lib/cart';
 import { formatCents } from '@/lib/money';
+import { centsToEuros, toAnalyticsItem, trackEvent } from '@/lib/analytics';
 import { priceFromQuestions, priceUnknownFromQuestions } from '@/lib/catalog';
 import { resolveCartPaymentMethod } from '@/lib/cart-checkout';
 import {
@@ -604,6 +605,22 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       setError('Valitse hintaan vaikuttavat vaihtoehdot ennen ilmoittautumista.');
       return;
     }
+    trackEvent('begin_checkout', {
+      currency: 'EUR',
+      value: centsToEuros(totalCents),
+      items: lines.flatMap(({ cartItem, item, variant }) =>
+        item && variant
+          ? [
+              toAnalyticsItem({
+                id: item.id,
+                name: item.name,
+                priceCents: variant.priceCents,
+                quantity: cartItem.quantity,
+              }),
+            ]
+          : [],
+      ),
+    });
     setLoading(true);
     const requestKey = checkoutRequestKey.current ?? crypto.randomUUID();
     checkoutRequestKey.current = requestKey;

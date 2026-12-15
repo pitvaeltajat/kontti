@@ -6,6 +6,7 @@ import { ArrowRight, Minus, Plus } from 'lucide-react';
 import { cartStore } from '@/lib/cart';
 import { cn } from '@/lib/cn';
 import { formatCents } from '@/lib/money';
+import { centsToEuros, toAnalyticsItem, trackEvent } from '@/lib/analytics';
 import { Button } from '@/components/ui/button';
 import { ButtonLink } from '@/components/ui/button-link';
 import { useToast } from '@/components/ui/toast';
@@ -61,12 +62,18 @@ export function AddToCartForm({
     // Most buyers take a single item: send them straight to the cart on the first add.
     const firstItem = cartStore.getItems().length === 0;
     cartStore.add(itemId, quantity, variantId || undefined);
+    const variant = variants.find((candidate) => candidate.id === variantId);
+    const unitCents = variant?.priceCents ?? 0;
+    trackEvent('add_to_cart', {
+      currency: 'EUR',
+      value: centsToEuros(unitCents * quantity),
+      items: [toAnalyticsItem({ id: itemId, name, priceCents: unitCents, quantity })],
+    });
     if (firstItem) {
       router.push('/cart');
       return;
     }
     setHasAdded(true);
-    const variant = variants.find((candidate) => candidate.id === variantId);
     const variantSuffix = variant?.name ? ` (${variant.name})` : '';
     toast.success('Lisätty ostoskoriin', {
       description: `${quantity} × ${name}${variantSuffix}`,

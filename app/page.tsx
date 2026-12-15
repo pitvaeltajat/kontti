@@ -5,12 +5,14 @@ import { getSession } from '@/lib/session';
 import { ItemCard } from '@/components/item-card';
 import { SiteBanner } from '@/components/site-banner';
 import { ButtonLink } from '@/components/ui/button-link';
+import { ViewItemList } from '@/components/analytics/view-item-list';
 import {
   groupCatalog,
   listedItemWhere,
   lowestVariantPrice,
   priceFromQuestions,
 } from '@/lib/catalog';
+import { toAnalyticsItem } from '@/lib/analytics';
 import { getSiteSettings } from '@/lib/siteSettings';
 
 export default async function HomePage() {
@@ -71,8 +73,13 @@ export default async function HomePage() {
     (category) => category.items.length > 0,
   );
 
+  const analyticsItems = catalogItems.map((item) =>
+    toAnalyticsItem({ id: item.id, name: item.name, priceCents: item.priceCents }),
+  );
+
   return (
     <div>
+      <ViewItemList listName="Etusivu" items={analyticsItems} />
       <SiteBanner imageUrl={settings?.bannerImageUrl} imagePosition={settings?.bannerPosition} />
 
       <div className="container">
