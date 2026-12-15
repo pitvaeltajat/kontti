@@ -4,6 +4,7 @@ import {
   isConsentValue,
   isValidGtmId,
   toAnalyticsItem,
+  trackEcommerce,
   trackEvent,
   updateConsent,
   writeConsentCookie,
@@ -85,6 +86,37 @@ describe('trackEvent', () => {
   });
   it('is a no-op on the server', () => {
     expect(() => trackEvent('view_item', { value: 1 })).not.toThrow();
+  });
+});
+
+describe('trackEcommerce', () => {
+  it('wraps the e-commerce params in a nested ecommerce object', () => {
+    vi.stubGlobal('window', { dataLayer: [] });
+    trackEcommerce('add_to_cart', {
+      currency: 'EUR',
+      value: 1,
+      items: [{ item_id: 'x', item_name: 'X', price: 1, quantity: 1 }],
+    });
+    expect(window.dataLayer).toEqual([
+      { ecommerce: null },
+      {
+        event: 'add_to_cart',
+        ecommerce: {
+          currency: 'EUR',
+          value: 1,
+          items: [{ item_id: 'x', item_name: 'X', price: 1, quantity: 1 }],
+        },
+      },
+    ]);
+  });
+  it('is a no-op on the server', () => {
+    expect(() =>
+      trackEcommerce('add_to_cart', {
+        currency: 'EUR',
+        value: 1,
+        items: [{ item_id: 'x', item_name: 'X', price: 1, quantity: 1 }],
+      }),
+    ).not.toThrow();
   });
 });
 
