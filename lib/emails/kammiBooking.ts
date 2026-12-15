@@ -8,7 +8,14 @@ import {
   isInvoicePaymentConfigured,
   isInvoiceSettingsConfigured,
 } from '@/lib/invoiceSettings';
-import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
+import {
+  renderEmail,
+  renderButton,
+  escapeHtml,
+  linkifyText,
+  publicUrl,
+  type EmailContent,
+} from './layout';
 import { sendEmail, defaultReplyTo } from './ses-client';
 import { formatDate } from '@/lib/dates';
 import { buildKammiInvoice } from '@/lib/invoiceDocuments';
@@ -41,7 +48,7 @@ export function kammiHostNoticeSubject(
   return `Uusi Kammi-varaus ${dates}`;
 }
 
-const HOST_CONTACT = `Paavali Keppo<br>Kämppäisäntä<br>Pitkäjärven Vaeltajat ry<br>044 9747446<br>paavali.keppo@pitkajarvenvaeltajat.fi`;
+const HOST_CONTACT = `Paavali Keppo<br>Kämppäisäntä<br>Pitkäjärven Vaeltajat ry<br>044 9747446<br><a href="mailto:paavali.keppo@pitkajarvenvaeltajat.fi">paavali.keppo@pitkajarvenvaeltajat.fi</a>`;
 const HOST_SIGNATURE = `Terveisin,<br>${HOST_CONTACT}`;
 
 export type KammiEmailData = {
@@ -65,7 +72,7 @@ export function renderKammiConfirmationEmail(
     ? `<div class="info-box"><strong>Avainkaapin koodi:</strong> ${escapeHtml(data.keycode)}</div>`
     : '';
   const instructionsBlock = data.instructions
-    ? `<h2>Ohjeet</h2><p style="white-space:pre-line">${escapeHtml(data.instructions)}</p>`
+    ? `<h2>Ohjeet</h2><p style="white-space:pre-line">${linkifyText(data.instructions)}</p>`
     : '';
   // A free (zero-cent) booking had no payment, so don't claim one was received.
   const confirmationLine =

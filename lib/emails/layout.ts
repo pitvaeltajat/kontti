@@ -66,6 +66,24 @@ export function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+const LINK_STYLE = 'color:#221E5D;font-weight:600;text-decoration:underline';
+// [text](https://url) | https://url | name@domain.tld — matched on escaped text.
+const LINKIFY_RE =
+  /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+[^\s<.,;:!?)])|([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g;
+
+/**
+ * Escape admin-written plain text for an email and make it clickable:
+ * `[kämppäohje](https://…)` becomes a named link, a bare URL a link to itself
+ * and an email address a mailto link.
+ */
+export function linkifyText(text: string): string {
+  return escapeHtml(text).replace(LINKIFY_RE, (_m, label, labelUrl, url, email) => {
+    if (label) return `<a href="${labelUrl}" style="${LINK_STYLE}">${label}</a>`;
+    if (url) return `<a href="${url}" style="${LINK_STYLE}">${url}</a>`;
+    return `<a href="mailto:${email}" style="${LINK_STYLE}">${email}</a>`;
+  });
+}
+
 /** The public base URL of the shop, for links in emails. */
 export function publicUrl(): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL;

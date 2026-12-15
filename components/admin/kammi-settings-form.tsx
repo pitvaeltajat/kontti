@@ -304,7 +304,11 @@ export function KammiSettingsForm({
             </Button>
           )}
         </Field>
-        <Field label="Ohjeet vahvistusviestiin" htmlFor="instructions">
+        <Field
+          label="Ohjeet vahvistusviestiin"
+          htmlFor="instructions"
+          hint="Linkki nimellä: [kämppäohje](https://…). Pelkät osoitteet ja sähköpostiosoitteet muuttuvat viestissä klikattaviksi."
+        >
           <Textarea
             id="instructions"
             name="instructions"
