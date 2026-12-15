@@ -65,6 +65,19 @@ export async function saveKammiSettings(
   });
   if (!accountingClass) return { error: 'Valittu kirjanpitoluokka ei ole käytettävissä.' };
 
+  // Only addresses of live users (the Workspace-synced directory) are accepted.
+  const pickedEmails = formData
+    .getAll('hostNotifyEmails')
+    .map((v) => String(v).trim().toLowerCase());
+  const hostNotifyEmails = (
+    await prisma.user.findMany({
+      where: { email: { in: pickedEmails }, deletedAt: null },
+      select: { email: true },
+    })
+  )
+    .map((u) => u.email)
+    .sort();
+
   const actor = await currentActor();
   if (!actor) return { error: 'Sinulla ei ole tähän käyttöoikeutta.' };
 
@@ -83,6 +96,7 @@ export async function saveKammiSettings(
         accountingClassId: current.accountingClassId,
         instructions: current.instructions,
         keycode: current.keycode,
+        hostNotifyEmails: current.hostNotifyEmails,
       }
     : null;
   const after = {
@@ -98,6 +112,7 @@ export async function saveKammiSettings(
     accountingClassId,
     instructions,
     keycode,
+    hostNotifyEmails,
   };
 
   await prisma.$transaction(async (tx) => {
@@ -117,6 +132,7 @@ export async function saveKammiSettings(
         keycode,
         instructions,
         accountingClassId,
+        hostNotifyEmails,
       },
       update: {
         heroImageUrl,
@@ -131,6 +147,7 @@ export async function saveKammiSettings(
         keycode,
         instructions,
         accountingClassId,
+        hostNotifyEmails,
       },
     });
     await tx.kammiBooking.updateMany({ data: { accountingClassId } });
@@ -158,6 +175,7 @@ export async function saveKammiSettings(
             'accountingClassId',
             'instructions',
             'keycode',
+            'hostNotifyEmails',
           ],
           { secretFields: ['keycode'] },
         ),

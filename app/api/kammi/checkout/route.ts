@@ -198,6 +198,9 @@ export async function POST(req: Request) {
       where: { id: booking.id },
       data: { invoiceSentAt: new Date() },
     });
+    await trySendEmail(`kammi host notice ${booking.id}`, () =>
+      sendKammiHostNotificationEmail(booking.id),
+    );
     await auditBookingCreated();
     return NextResponse.json({ url: '/kammi/kiitos?status=invoice' });
   }

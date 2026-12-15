@@ -470,6 +470,8 @@ model KammiSettings {
   keycode           String   @default("")
   /// Free-text instructions appended to the confirmation email.
   instructions      String   @default("")
+  /// Who gets new-booking and cancellation notices. Empty = KAMMI_HOST_EMAIL.
+  hostNotifyEmails  String[] @default([])
 }
 
 /// Append-only audit trail. One row per sensitive action; never updated or

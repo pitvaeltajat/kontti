@@ -29,6 +29,7 @@ export type KammiSettingsValues = {
   keycode: string;
   instructions: string;
   accountingClassId: string;
+  hostNotifyEmails: string[];
 };
 
 function PriceField({ id, label, cents }: { id: string; label: string; cents: number }) {
@@ -48,15 +49,23 @@ function PriceField({ id, label, cents }: { id: string; label: string; cents: nu
 export function KammiSettingsForm({
   settings,
   accountingClasses,
+  people,
+  fallbackHostEmail,
 }: {
   settings: KammiSettingsValues;
   accountingClasses: { id: string; name: string }[];
+  /** Live users, synced from the Workspace directory. */
+  people: { email: string; name: string | null }[];
+  fallbackHostEmail: string;
 }) {
   const [state, action, pending] = useActionState(saveKammiSettings, undefined);
   const [heroImageUrl, setHeroImageUrl] = useState(settings.heroImageUrl ?? '');
   const [keycode, setKeycode] = useState(settings.keycode);
   const [showKeycode, setShowKeycode] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
+  const [notifyFilter, setNotifyFilter] = useState('');
+  const [notifyEmails, setNotifyEmails] = useState(new Set(settings.hostNotifyEmails));
+  const notifyQuery = notifyFilter.trim().toLowerCase();
   const { success } = useToast();
 
   useEffect(() => {
@@ -216,6 +225,58 @@ export function KammiSettingsForm({
             ))}
           </Select>
         </Field>
+      </section>
+
+      <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
+        <div>
+          <h2 className="text-base font-semibold">Ilmoitukset</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Kenelle lähetetään sähköposti uusista ja perutuista varauksista. Jos ketään ei ole
+            valittu, ilmoitus menee osoitteeseen {fallbackHostEmail}.
+          </p>
+        </div>
+        {[...notifyEmails].map((email) => (
+          <input key={email} type="hidden" name="hostNotifyEmails" value={email} />
+        ))}
+        <Input
+          type="search"
+          aria-label="Hae henkilöä"
+          placeholder="Hae nimellä tai sähköpostilla"
+          value={notifyFilter}
+          onChange={(e) => setNotifyFilter(e.target.value)}
+        />
+        <fieldset className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
+          <legend className="sr-only">Ilmoitusten vastaanottajat</legend>
+          {people
+            .filter(
+              (p) =>
+                !notifyQuery ||
+                notifyEmails.has(p.email) ||
+                p.email.includes(notifyQuery) ||
+                p.name?.toLowerCase().includes(notifyQuery),
+            )
+            .map((p) => (
+              <label key={p.email} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={notifyEmails.has(p.email)}
+                  onChange={(e) =>
+                    setNotifyEmails((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) next.add(p.email);
+                      else next.delete(p.email);
+                      return next;
+                    })
+                  }
+                />
+                <span>
+                  {p.name ?? p.email}
+                  {p.name && <span className="text-muted-foreground"> · {p.email}</span>}
+                </span>
+              </label>
+            ))}
+        </fieldset>
       </section>
 
       <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
