@@ -21,7 +21,7 @@ vi.mock('@/lib/stripe', () => ({ getStripe }));
 
 vi.mock('@/lib/invoiceSettings', () => ({ getInvoiceSettings }));
 
-import { createKammiInvoice } from '@/lib/kammiInvoice';
+import { createKammiInvoice, kammiInvoiceDueDate } from '@/lib/kammiInvoice';
 
 describe('createKammiInvoice', () => {
   afterEach(() => {
@@ -63,6 +63,7 @@ describe('createKammiInvoice', () => {
       email: 'a@b.fi',
       name: 'Testi',
       totalCents: 20000,
+      startDate: new Date('2027-06-01T00:00:00.000Z'),
       invoiceNumber: null,
       invoiceDueAt: null,
     });
@@ -96,5 +97,26 @@ describe('createKammiInvoice', () => {
 
     expect(result).toEqual({ ok: false, error: 'Varausta ei löydy.' });
     expect(getStripe).not.toHaveBeenCalled();
+  });
+});
+
+describe('kammiInvoiceDueDate', () => {
+  const now = new Date('2026-12-15T12:00:00.000Z');
+  const termDue = new Date('2026-12-29T12:00:00.000Z');
+
+  it('keeps the term due date when the stay is far enough away', () => {
+    expect(kammiInvoiceDueDate(termDue, new Date('2027-07-16T00:00:00.000Z'), now)).toEqual(
+      termDue,
+    );
+  });
+
+  it('moves the due date to the day before a stay that starts before the term ends', () => {
+    expect(kammiInvoiceDueDate(termDue, new Date('2026-12-20T00:00:00.000Z'), now)).toEqual(
+      new Date('2026-12-19T00:00:00.000Z'),
+    );
+  });
+
+  it('never puts the due date in the past for a stay starting tomorrow', () => {
+    expect(kammiInvoiceDueDate(termDue, new Date('2026-12-16T00:00:00.000Z'), now)).toEqual(now);
   });
 });

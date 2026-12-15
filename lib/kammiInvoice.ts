@@ -3,6 +3,18 @@ import { prisma } from '@/lib/prisma';
 import { getInvoiceSettings } from '@/lib/invoiceSettings';
 import { nextInvoiceNumber, resolveDueDate, resolveInvoiceTerm } from '@/lib/invoiceTerm';
 
+const DAY_MS = 86_400_000;
+
+/**
+ * The invoice term's due date, but never after the day before the stay starts
+ * (a late booking must be paid before arrival), and never before `now`.
+ */
+export function kammiInvoiceDueDate(termDue: Date, startDate: Date, now: Date): Date {
+  const dayBeforeStay = new Date(startDate.getTime() - DAY_MS);
+  const due = termDue < dayBeforeStay ? termDue : dayBeforeStay;
+  return due < now ? now : due;
+}
+
 export type CreateKammiInvoiceOptions = { now?: Date };
 
 export type CreateKammiInvoiceOutcome =
@@ -29,6 +41,7 @@ export async function createKammiInvoice(
         email: true,
         name: true,
         totalCents: true,
+        startDate: true,
         invoiceNumber: true,
         invoiceDueAt: true,
       },
@@ -46,12 +59,8 @@ export async function createKammiInvoice(
 
     const settings = await getInvoiceSettings();
     const now = options.now ?? new Date();
-    const term = resolveInvoiceTerm(
-      { invoiceTermDays: null, invoiceDueDate: null },
-      settings,
-      now,
-    );
-    const dueDate = resolveDueDate(term, now);
+    const term = resolveInvoiceTerm({ invoiceTermDays: null, invoiceDueDate: null }, settings, now);
+    const dueDate = kammiInvoiceDueDate(resolveDueDate(term, now), booking.startDate, now);
 
     const invoiceNumber = await nextInvoiceNumber(now);
 

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useActionState } from 'react';
 import Link from 'next/link';
-import { Plus, Trash2, Upload, X } from 'lucide-react';
+import { Plus, Trash2, Upload } from 'lucide-react';
+import { UserPicker } from '@/components/admin/user-picker';
 import type { Category } from '@prisma/client';
 import { saveItem } from '@/lib/actions/admin';
 import {
@@ -183,15 +184,6 @@ export function ItemForm({
       ? item.variants.map(draftFromVariant)
       : [{ key: 'new-price', name: '', price: '' }],
   );
-  const [selectedNotificationEmails, setSelectedNotificationEmails] = useState<string[]>([
-    ...new Set([
-      ...(item?.notificationEmails ?? []),
-      ...(!item && creatorEmail ? [creatorEmail] : []),
-    ]),
-  ]);
-  const [notificationSearch, setNotificationSearch] = useState('');
-  const [notificationSearchFocused, setNotificationSearchFocused] = useState(false);
-  const [highlightedNotificationIndex, setHighlightedNotificationIndex] = useState(0);
   const [name, setName] = useState(item?.name ?? '');
   const [slug, setSlug] = useState(item?.slug ?? '');
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(Boolean(item?.id));
@@ -255,22 +247,6 @@ export function ItemForm({
     if (!event.currentTarget.reportValidity()) {
       event.preventDefault();
     }
-  }
-
-  const filteredNotificationUsers = notificationUsers.filter((user) => {
-    const needle = notificationSearch.trim().toLowerCase();
-    return (
-      !selectedNotificationEmails.includes(user.email) &&
-      (!needle || `${user.name ?? ''} ${user.email}`.toLowerCase().includes(needle))
-    );
-  });
-
-  function addNotificationUser(email: string) {
-    setSelectedNotificationEmails((current) =>
-      current.includes(email) ? current : [...current, email],
-    );
-    setNotificationSearch('');
-    setHighlightedNotificationIndex(0);
   }
 
   async function onPickImage(event: React.ChangeEvent<HTMLInputElement>) {
@@ -717,110 +693,15 @@ export function ItemForm({
         {isEvent && (
           <div className="space-y-1.5">
             <Label htmlFor="notificationEmails">Sähköposti-ilmoitukset</Label>
-            <div className="flex min-h-10 flex-wrap gap-2 rounded-md border border-input bg-card p-2">
-              {selectedNotificationEmails.map((email) => {
-                const user = notificationUsers.find((candidate) => candidate.email === email);
-                return (
-                  <span
-                    key={email}
-                    className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-3 py-1 text-sm text-foreground"
-                  >
-                    <span>
-                      <span className="block font-medium">{user?.name ?? 'Nimetön käyttäjä'}</span>
-                      <span className="block text-xs text-muted-foreground">{email}</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="rounded-full p-0.5 text-muted-foreground hover:bg-primary/15 hover:text-foreground"
-                      onClick={() =>
-                        setSelectedNotificationEmails((current) =>
-                          current.filter((selected) => selected !== email),
-                        )
-                      }
-                      aria-label={`Poista ${user?.name ?? email}`}
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </span>
-                );
-              })}
-              {selectedNotificationEmails.length === 0 && (
-                <span className="px-1 py-1 text-sm text-muted-foreground">
-                  Ei valittuja vastaanottajia
-                </span>
-              )}
-            </div>
-            {selectedNotificationEmails.map((email) => (
-              <input key={email} type="hidden" name="notificationEmails" value={email} />
-            ))}
-            <input
-              className="flex h-10 w-full rounded-md border border-input bg-card px-3 py-2 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
-              type="search"
-              value={notificationSearch}
-              onFocus={() => setNotificationSearchFocused(true)}
-              onBlur={() => window.setTimeout(() => setNotificationSearchFocused(false), 150)}
-              onChange={(event) => {
-                setNotificationSearch(event.target.value);
-                setHighlightedNotificationIndex(0);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowDown' && filteredNotificationUsers.length > 0) {
-                  event.preventDefault();
-                  setHighlightedNotificationIndex((current) =>
-                    Math.min(current + 1, filteredNotificationUsers.length - 1),
-                  );
-                } else if (event.key === 'ArrowUp' && filteredNotificationUsers.length > 0) {
-                  event.preventDefault();
-                  setHighlightedNotificationIndex((current) => Math.max(current - 1, 0));
-                } else if (event.key === 'Enter' && filteredNotificationUsers.length > 0) {
-                  event.preventDefault();
-                  addNotificationUser(
-                    filteredNotificationUsers[highlightedNotificationIndex].email,
-                  );
-                } else if (event.key === 'Escape') {
-                  setNotificationSearch('');
-                  setHighlightedNotificationIndex(0);
-                }
-              }}
-              placeholder="Hae käyttäjää nimellä tai sähköpostilla"
-              aria-label="Hae ilmoitusvastaanottajaa"
-              aria-controls="notification-user-options"
-              aria-activedescendant={
-                filteredNotificationUsers[highlightedNotificationIndex]
-                  ? `notification-user-${filteredNotificationUsers[highlightedNotificationIndex].email}`
-                  : undefined
-              }
+            <UserPicker
+              id="notificationEmails"
+              name="notificationEmails"
+              users={notificationUsers}
+              defaultSelected={[
+                ...(item?.notificationEmails ?? []),
+                ...(!item && creatorEmail ? [creatorEmail] : []),
+              ]}
             />
-            {notificationSearchFocused && (
-              <div
-                id="notification-user-options"
-                role="listbox"
-                className="max-h-64 overflow-y-auto rounded-md border bg-card"
-              >
-                {filteredNotificationUsers.map((user, index) => (
-                  <button
-                    key={user.email}
-                    id={`notification-user-${user.email}`}
-                    type="button"
-                    role="option"
-                    aria-selected={index === highlightedNotificationIndex}
-                    className={`block w-full px-3 py-2 text-left ${index === highlightedNotificationIndex ? 'bg-primary/10' : 'hover:bg-muted/50'}`}
-                    onMouseEnter={() => setHighlightedNotificationIndex(index)}
-                    onClick={() => addNotificationUser(user.email)}
-                  >
-                    <span className="block font-medium">{user.name ?? 'Nimetön käyttäjä'}</span>
-                    <span className="block text-sm text-muted-foreground">{user.email}</span>
-                  </button>
-                ))}
-                {filteredNotificationUsers.length === 0 && (
-                  <p className="px-3 py-2 text-sm text-muted-foreground">
-                    {notificationUsers.length === 0
-                      ? 'Käyttäjiä ei ole vielä.'
-                      : 'Ei sopivia käyttäjiä.'}
-                  </p>
-                )}
-              </div>
-            )}
             <p className="text-xs text-muted-foreground">
               Valituille käyttäjille lähetetään viesti uudesta ilmoittautumisesta.
             </p>
