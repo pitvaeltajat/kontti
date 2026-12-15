@@ -7,11 +7,13 @@ import { formatCents } from '@/lib/money';
 import { formatEventDates, itemStockLabel, priceFromQuestions } from '@/lib/catalog';
 import { ItemImage } from '@/components/item-image';
 import { AddToCartForm } from '@/components/add-to-cart-form';
+import { ViewItem } from '@/components/analytics/view-item';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { ButtonLink } from '@/components/ui/button-link';
 import { adminRole } from '@/lib/admin-guard';
 import { isEventAdmin, isSuperAdmin } from '@/lib/admin';
+import { toAnalyticsItem } from '@/lib/analytics';
 
 export async function generateMetadata({
   params,
@@ -118,6 +120,13 @@ export default async function ItemPage({ params }: { params: Promise<{ slug: str
 
   return (
     <div className="container py-8">
+      <ViewItem
+        item={toAnalyticsItem({
+          id: item.id,
+          name: item.name,
+          priceCents: priceFromQuestionsItem ? 0 : priceCents,
+        })}
+      />
       <nav className="mb-6 flex items-center gap-1 text-sm text-muted-foreground">
         <Link href="/" className="hover:text-foreground hover:underline">
           Etusivu

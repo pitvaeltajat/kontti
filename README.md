@@ -124,6 +124,30 @@ project:
 DNS: `kontti.pitva.fi` CNAME to the Vercel deployment, in the same Route 53
 hosted zone that points `kompassi.pitva.fi` and `klapi.pitva.fi`.
 
+### Analytics (Google Tag Manager)
+
+Set `NEXT_PUBLIC_GTM_ID` (e.g. `GTM-XXXXXXX`) to load Google Tag Manager and
+Google Analytics (GA4). GTM loads in production only: it is skipped on `/admin`
+and on preview deployments. Before the container runs, Consent Mode v2 defaults
+are set to `denied`; `ad_storage`, `ad_user_data` and `ad_personalization` stay
+`denied` always, and `analytics_storage` becomes `granted` only after the
+visitor accepts the banner. The choice is stored in the first-party
+`kontti_consent` cookie for ~6 months. Leave the variable unset to disable
+analytics.
+
+In the GTM container, the operator needs:
+
+- a **GA4 Configuration** tag with **"Send a page view"** and a **History Change**
+  trigger, so SPA route changes are measured as page views;
+- the GA4 tag configured with the appropriate consent requirement so it only
+  measures after consent;
+- a trigger or blocking condition so `/admin` is **excluded** (analytics must
+  never run there, matching the server-side skip).
+
+The e-commerce funnel events (`view_item`, `add_to_cart`, `begin_checkout`,
+`purchase`, …) are pushed to `window.dataLayer` via `lib/analytics.ts` and are
+wired up separately.
+
 ### Google Workspace user sync (optional)
 
 `/api/cron/syncWorkspaceUsers` runs nightly (see `vercel.json`) and reconciles
