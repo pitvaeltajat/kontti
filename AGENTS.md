@@ -9,6 +9,10 @@ See `CLAUDE.md` for the full conventions. The short version:
   finishing. The site is live and can handle real money: never commit an
   unverified or untested change.
 - Money is integer cents; format with `lib/money.ts`.
+- Dates are shown as **dd.mm.yyyy** (with time `dd.mm.yyyy HH:mm`) everywhere:
+  UI, emails, invoice PDFs, audit summaries, Stripe labels. Format with
+  `formatDate` / `formatDateTime` / `formatDateRange` from `lib/dates.ts`; never
+  `d.M.yyyy`, `toLocaleDateString` or a raw ISO date in user-facing text.
 - Cart state lives in `lib/cart.ts` (ids + quantities only); DB is always the
   source of truth for prices/stock.
 - Server actions called from plain forms take one arg (`FormData`); server

@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
 import { Plus } from 'lucide-react';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { prisma } from '@/lib/prisma';
 import { deleteDiscount } from '@/lib/actions/admin';
 import { requireSuperAdmin } from '@/lib/admin-guard';
@@ -9,6 +7,7 @@ import { ButtonLink } from '@/components/ui/button-link';
 import { Badge } from '@/components/ui/badge';
 import { FormButton } from '@/components/admin/form-button';
 import { LEADER_DISCOUNT_CODE } from '@/lib/discount';
+import { formatDate } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Alennuskoodit' };
 
@@ -77,7 +76,7 @@ export default async function AdminDiscountsPage() {
                 )}
                 {code.validUntil && (
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Voimassa {format(code.validUntil, 'd.M.yyyy', { locale: fi })} asti
+                    Voimassa {formatDate(code.validUntil)} asti
                   </p>
                 )}
               </div>

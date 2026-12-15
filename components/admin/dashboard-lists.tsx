@@ -1,16 +1,9 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { cn } from '@/lib/cn';
 import { formatCents } from '@/lib/money';
 import { formatEventDates } from '@/lib/catalog';
-import {
-  ACTION_CATEGORY_LABEL,
-  actionCategory,
-  actionLabel,
-  shortOrderId,
-} from '@/lib/audit';
+import { ACTION_CATEGORY_LABEL, actionCategory, actionLabel, shortOrderId } from '@/lib/audit';
 import { Badge } from '@/components/ui/badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 import type {
@@ -19,6 +12,7 @@ import type {
   UnpaidInvoiceRow,
   UpcomingEventRow,
 } from '@/lib/dashboard-data';
+import { formatDate, formatDateTime } from '@/lib/dates';
 
 const ROW_CLASS =
   'flex items-center justify-between gap-3 border-b px-5 py-3 transition-colors last:border-b-0';
@@ -119,10 +113,7 @@ export function UnpaidInvoicesList({ invoices }: { invoices: UnpaidInvoiceRow[] 
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="font-mono text-sm font-medium">{shortOrderId(invoice.id)}</span>
                 <span className="text-xs text-muted-foreground">
-                  Eräpäivä{' '}
-                  {invoice.invoiceDueAt
-                    ? format(invoice.invoiceDueAt, 'd.M.yyyy', { locale: fi })
-                    : '—'}
+                  Eräpäivä {invoice.invoiceDueAt ? formatDate(invoice.invoiceDueAt) : '—'}
                 </span>
               </span>
               <span className="flex shrink-0 items-center gap-2">
@@ -157,7 +148,7 @@ export function RecentActivityList({ rows }: { rows: ActivityRow[] }) {
               className="grid grid-cols-1 gap-x-3 gap-y-0.5 border-b px-5 py-3 transition-colors last:border-b-0 hover:bg-muted/40 sm:grid-cols-[8.5rem_1fr]"
             >
               <span className="whitespace-nowrap text-xs text-muted-foreground">
-                {format(row.createdAt, 'd.M.yyyy HH:mm', { locale: fi })}
+                {formatDateTime(row.createdAt)}
               </span>
               <span className="min-w-0">
                 <span className="flex flex-wrap items-center gap-1.5">
@@ -205,7 +196,7 @@ export function RecentRegistrationsList({ rows }: { rows: RecentRegistrationRow[
               <span className="text-xs text-muted-foreground">{row.eventName}</span>
             </span>
             <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
-              {format(row.createdAt, 'd.M.yyyy HH:mm', { locale: fi })}
+              {formatDateTime(row.createdAt)}
             </span>
           </Link>
         ))

@@ -1,8 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { ChevronLeft } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatEventDates } from '@/lib/catalog';
@@ -21,10 +19,8 @@ import { isInvoicePending } from '@/lib/eventInvoice';
 import { RegistrantEmails } from '@/components/admin/registrant-emails';
 import { EventBatchInvoice } from '@/components/admin/event-batch-invoice';
 import { RegistrantsTableWithActions } from '@/components/admin/registrants-table-actions';
-import type {
-  RegistrantColumn,
-  RegistrantRow,
-} from '@/components/admin/registrants-table';
+import type { RegistrantColumn, RegistrantRow } from '@/components/admin/registrants-table';
+import { formatDate } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Ilmoittautuneet' };
 
@@ -105,15 +101,16 @@ export default async function EventRegistrationsPage({
               refundedAt: participant.refundedAt,
               priceCents: participant.priceCents,
             }))
-          : splitParticipantAnswers(line.quantity, (line.answers as AnswerSnapshot[] | null) ?? []).map(
-              (participant) => ({
-                participantId: null,
-                ...participant,
-                cancelledAt: null,
-                refundedAt: null,
-                priceCents: line.quantity > 0 ? line.priceCents / line.quantity : line.priceCents,
-              }),
-            );
+          : splitParticipantAnswers(
+              line.quantity,
+              (line.answers as AnswerSnapshot[] | null) ?? [],
+            ).map((participant) => ({
+              participantId: null,
+              ...participant,
+              cancelledAt: null,
+              refundedAt: null,
+              priceCents: line.quantity > 0 ? line.priceCents / line.quantity : line.priceCents,
+            }));
       return list.map((participant, participantIndex) => ({
         id: `${order.id}-${lineIndex}-${participantIndex}`,
         participantId: participant.participantId,
@@ -145,10 +142,7 @@ export default async function EventRegistrationsPage({
   const seenPrompts = new Set<string>();
   const knownColumns: { key: string; label: string }[] = [];
   for (const question of questions) {
-    if (
-      question.defaultKey === 'participantName' ||
-      question.id === PARTICIPANT_NAME_QUESTION.id
-    ) {
+    if (question.defaultKey === 'participantName' || question.id === PARTICIPANT_NAME_QUESTION.id) {
       continue;
     }
     if (seenIds.has(question.id) || seenPrompts.has(question.prompt)) continue;
@@ -209,9 +203,7 @@ export default async function EventRegistrationsPage({
         ? participant.cancelledAt.toISOString()
         : null,
       participantPriceCents: participant.participantPriceCents,
-      participantRefundedAt: participant.refundedAt
-        ? participant.refundedAt.toISOString()
-        : null,
+      participantRefundedAt: participant.refundedAt ? participant.refundedAt.toISOString() : null,
     };
   });
 
@@ -234,8 +226,7 @@ export default async function EventRegistrationsPage({
   const pendingCount = orders.filter(isInvoicePending).length;
 
   const showBatchPanel =
-    event.paymentMode === 'INVOICE' &&
-    (event.invoiceSendMode === 'BATCH' || pendingCount > 0);
+    event.paymentMode === 'INVOICE' && (event.invoiceSendMode === 'BATCH' || pendingCount > 0);
 
   let dueDateLabel: string | null = null;
   if (showBatchPanel) {
@@ -248,7 +239,7 @@ export default async function EventRegistrationsPage({
     const dueDate = term.dueDate
       ? term.dueDate
       : new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
-    dueDateLabel = format(dueDate, 'd.M.yyyy', { locale: fi });
+    dueDateLabel = formatDate(dueDate);
   }
 
   return (

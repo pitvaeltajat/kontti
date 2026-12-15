@@ -1,6 +1,4 @@
 import type { NextRequest } from 'next/server';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
@@ -17,6 +15,7 @@ import {
   type AuditEntityType,
 } from '@/lib/audit';
 import { buildXlsx, toCsv } from '@/lib/spreadsheet';
+import { formatDateTime } from '@/lib/dates';
 
 export const runtime = 'nodejs';
 
@@ -129,7 +128,7 @@ export async function GET(request: NextRequest) {
   for (const row of logs) {
     const category = actionCategory(row.action);
     matrix.push([
-      format(row.createdAt, 'd.M.yyyy HH:mm', { locale: fi }),
+      formatDateTime(row.createdAt),
       row.actorType === 'USER'
         ? (row.actorEmail ?? '')
         : (ACTOR_LABELS[row.actorType] ?? row.actorType),

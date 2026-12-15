@@ -1,9 +1,8 @@
 // Pure audit-log taxonomy and formatting helpers. No Prisma or session import
 // so this module stays client-safe; the write path lives in lib/audit-record.ts.
 
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { formatCents } from '@/lib/money';
+import { formatDate, formatDateTime } from '@/lib/dates';
 
 export type AuditActorType = 'USER' | 'SYSTEM' | 'STRIPE' | 'CUSTOMER';
 
@@ -257,9 +256,9 @@ export function formatAuditValue(field: string, value: unknown): string {
   if (typeof value === 'boolean') return value ? 'Kyllä' : 'Ei';
   if (typeof value === 'string') {
     if (DATE_ONLY_RE.test(value)) {
-      return format(new Date(`${value}T00:00:00`), 'd.M.yyyy', { locale: fi });
+      return formatDate(new Date(`${value}T00:00:00`));
     }
-    if (ISO_DATE_RE.test(value)) return format(new Date(value), 'd.M.yyyy HH:mm', { locale: fi });
+    if (ISO_DATE_RE.test(value)) return formatDateTime(new Date(value));
     if (ENUM_LABELS[value]) return ENUM_LABELS[value];
   }
   return String(value);

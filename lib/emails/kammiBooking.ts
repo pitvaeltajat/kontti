@@ -3,8 +3,6 @@ import { formatCents } from '@/lib/money';
 import { formatIban } from '@/lib/iban';
 import { toISODate, kammiTierLabel } from '@/lib/kammi';
 import { renderInvoicePdf } from '@/lib/invoicePdf';
-import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
-import { formatReference, referenceForInvoice } from '@/lib/reference';
 import {
   getInvoiceSettings,
   isInvoicePaymentConfigured,
@@ -12,6 +10,8 @@ import {
 } from '@/lib/invoiceSettings';
 import { renderEmail, renderButton, escapeHtml, publicUrl, type EmailContent } from './layout';
 import { sendEmail, defaultReplyTo } from './ses-client';
+import { formatDate } from '@/lib/dates';
+import { buildKammiInvoice } from '@/lib/invoiceDocuments';
 
 /** Where the post-stay feedback form lives (kept from the old automation). */
 const FEEDBACK_URL = () => process.env.KAMMI_FEEDBACK_URL || 'https://bit.ly/kamminpalautelomake';
@@ -54,11 +54,7 @@ export type KammiEmailData = {
   instructions: string;
 };
 
-/** 'YYYY-MM-DD' → 'D.M.YYYY' (Finnish date). */
-function fi(iso: string): string {
-  const [y, m, d] = iso.split('-');
-  return `${Number(d)}.${Number(m)}.${y}`;
-}
+const fi = formatDate;
 
 export function renderKammiConfirmationEmail(
   data: KammiEmailData,
@@ -118,7 +114,7 @@ export async function sendKammiConfirmationEmail(bookingId: string): Promise<voi
           method: booking.invoiceNumber ? 'Tilisiirto (lasku)' : 'Verkkomaksu',
           name: booking.name,
           email: booking.email,
-          line: `Kammi ${startISO}–${endISO} (${booking.nights} yötä)`,
+          line: `Kammi ${fi(startISO)}–${fi(endISO)} (${booking.nights} yötä)`,
           totalCents: booking.totalCents,
         })
       : null;
@@ -351,76 +347,9 @@ export async function sendKammiHostNotificationEmail(bookingId: string): Promise
  * recipient or configured invoice payment settings.
  */
 export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
-  const booking = await prisma.kammiBooking.findUnique({
-    where: { id: bookingId },
-    select: {
-      id: true,
-      email: true,
-      billingEmail: true,
-      name: true,
-      startDate: true,
-      endDate: true,
-      nights: true,
-      totalCents: true,
-      invoiceNumber: true,
-      invoiceDueAt: true,
-    },
-  });
-  const recipient = booking?.billingEmail ?? booking?.email;
-  if (!booking || !recipient) return;
-
-  const settings = await getInvoiceSettings();
-  if (!settings || !isInvoicePaymentConfigured(settings)) return;
-
-  const startISO = toISODate(booking.startDate);
-  const endISO = toISODate(booking.endDate);
-
-  const now = new Date();
-  const term = resolveInvoiceTerm({ invoiceTermDays: null, invoiceDueDate: null }, settings, now);
-  const dueDate =
-    booking.invoiceDueAt ??
-    new Date(now.getTime() + (term.daysUntilDue ?? 14) * 24 * 60 * 60 * 1000);
-
-  const invoiceNumber = booking.invoiceNumber ?? booking.id.slice(-8).toUpperCase();
-  const seller = {
-    legalName: settings.legalName,
-    businessId: settings.businessId,
-    vatStatus: settings.vatStatus,
-    address: settings.address,
-    postal: settings.postal,
-    email: settings.email,
-    phone: settings.phone,
-    website: settings.website,
-    vatNote: settings.vatNote,
-    footer: settings.footer,
-  };
-  const lines = [
-    {
-      name: `Kammi ${startISO}–${endISO} (${booking.nights} yötä)`,
-      quantity: 1,
-      unitCents: booking.totalCents,
-      totalCents: booking.totalCents,
-    },
-  ];
-  const payment = {
-    accountHolder: settings.accountHolder?.trim() || seller.legalName,
-    iban: settings.iban ?? '',
-    bic: settings.bic ?? '',
-    reference: formatReference(referenceForInvoice(invoiceNumber)),
-    amountCents: booking.totalCents,
-    dueDate,
-  };
-
-  const pdf = await renderInvoicePdf({
-    seller,
-    invoiceNumber,
-    issuedAt: now,
-    dueDate,
-    billTo: { name: booking.name, email: recipient },
-    lines,
-    totalCents: booking.totalCents,
-    payment,
-  });
+  const built = await buildKammiInvoice(bookingId);
+  if (!built?.recipient || !isInvoicePaymentConfigured(built.settings)) return;
+  const { booking, recipient, invoiceNumber, payment, dueDate, pdf } = built;
 
   const greeting = booking.name ? `Hei ${escapeHtml(booking.name)},` : 'Hei,';
   const html = renderEmail(`

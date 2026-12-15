@@ -13,6 +13,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { CopyableOrderRef } from '@/components/copyable-order-ref';
 import { CopyReferenceButton } from '@/components/copy-reference-button';
 import { ClearCartOnSuccess } from '@/components/clear-cart-on-success';
+import { formatDate } from '@/lib/dates';
 
 type BankDetails = { accountHolder: string; iban: string; bic: string };
 
@@ -207,7 +208,7 @@ export default async function InvoiceSuccessPage({
                       <div className="grid gap-0.5 sm:contents">
                         <dt className="text-muted-foreground">Eräpäivä</dt>
                         <dd className="break-words font-semibold [overflow-wrap:anywhere]">
-                          {order.invoiceDueAt?.toLocaleDateString('fi-FI') ?? '—'}
+                          {order.invoiceDueAt ? formatDate(order.invoiceDueAt) : '—'}
                         </dd>
                       </div>
                       <div className="grid gap-0.5 sm:contents">
@@ -223,7 +224,9 @@ export default async function InvoiceSuccessPage({
                 {!paid && !bankDetails && !batchPending && (
                   <div className="flex items-start gap-3 rounded-md border border-primary/25 bg-primary/5 p-4">
                     <Mail className="mt-0.5 size-5 shrink-0 text-primary" />
-                    <p className="text-sm text-muted-foreground">Maksutiedot toimitetaan erikseen.</p>
+                    <p className="text-sm text-muted-foreground">
+                      Maksutiedot toimitetaan erikseen.
+                    </p>
                   </div>
                 )}
 

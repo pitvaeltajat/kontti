@@ -2,8 +2,6 @@
 
 import { useActionState, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { format } from 'date-fns';
-import { fi } from 'date-fns/locale';
 import { Button } from '@/components/ui/button';
 import { ButtonLink } from '@/components/ui/button-link';
 import { Card } from '@/components/ui/card';
@@ -12,6 +10,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { disconnectHolviAction, syncHolviNowAction } from '@/lib/actions/holvi';
 import type { ActionResult } from '@/lib/actions/admin';
+import { formatDateTime } from '@/lib/dates';
 
 export type HolviConnectionView = {
   status: 'CONNECTED' | 'NEEDS_REAUTH' | 'DISCONNECTED';
@@ -30,9 +29,7 @@ function ConnectInstructions() {
           Painat <span className="font-medium text-foreground">Yhdistä Holvi</span>.
         </li>
         <li>Sinut ohjataan Holvin kirjautumissivulle.</li>
-        <li>
-          Kirjaudut Holvi-tunnuksellasi ja hyväksyt Kontille oikeuden lukea tilin tapahtumat.
-        </li>
+        <li>Kirjaudut Holvi-tunnuksellasi ja hyväksyt Kontille oikeuden lukea tilin tapahtumat.</li>
         <li>Sinut palautetaan automaattisesti takaisin tälle sivulle.</li>
       </ol>
       <p className="mt-2">
@@ -149,7 +146,7 @@ export function HolviConnectionCard({ connection }: { connection: HolviConnectio
                 <dt className="text-xs text-muted-foreground">Viimeisin onnistunut haku</dt>
                 <dd className="text-sm">
                   {connection.lastReconciledAt
-                    ? format(connection.lastReconciledAt, 'd.M.yyyy HH:mm', { locale: fi })
+                    ? formatDateTime(connection.lastReconciledAt)
                     : 'Ei vielä'}
                 </dd>
               </div>

@@ -15,6 +15,7 @@ import {
 } from '@/lib/emails';
 import { HOLD_MINUTES, toISODate, resolveKammiBookingStatus, type KammiTier } from '@/lib/kammi';
 import { recordAudit } from '@/lib/audit-record';
+import { formatDateRange } from '@/lib/dates';
 
 /**
  * Reserve a kammi hold for the chosen dates and open a Stripe Checkout Session.
@@ -134,8 +135,11 @@ export async function POST(req: Request) {
         action: 'kammi.booking_created',
         entityType: 'kammi_booking',
         entityId: result.booking.id,
-        entityLabel: `${toISODate(result.booking.startDate)}–${toISODate(result.booking.endDate)}`,
-        summary: `Kammi-varaus luotiin (${toISODate(result.booking.startDate)}–${toISODate(result.booking.endDate)}).`,
+        entityLabel: formatDateRange(
+          toISODate(result.booking.startDate),
+          toISODate(result.booking.endDate),
+        ),
+        summary: `Kammi-varaus luotiin (${formatDateRange(toISODate(result.booking.startDate), toISODate(result.booking.endDate))}).`,
         changes: [
           { field: 'status', before: null, after: status },
           { field: 'totalCents', before: null, after: result.booking.totalCents },
@@ -175,8 +179,8 @@ export async function POST(req: Request) {
         action: 'kammi.booking_created',
         entityType: 'kammi_booking',
         entityId: booking.id,
-        entityLabel: `${toISODate(booking.startDate)}–${toISODate(booking.endDate)}`,
-        summary: `Kammi-varaus luotiin (${toISODate(booking.startDate)}–${toISODate(booking.endDate)}).`,
+        entityLabel: formatDateRange(toISODate(booking.startDate), toISODate(booking.endDate)),
+        summary: `Kammi-varaus luotiin (${formatDateRange(toISODate(booking.startDate), toISODate(booking.endDate))}).`,
         changes: [
           { field: 'status', before: null, after: 'PENDING' },
           { field: 'totalCents', before: null, after: booking.totalCents },
@@ -213,7 +217,7 @@ export async function POST(req: Request) {
     ).replace(/\/$/, '');
     if (!appUrl) throw new Error('NEXT_PUBLIC_APP_URL puuttuu.');
 
-    const label = `Kammi ${toISODate(booking.startDate)} – ${toISODate(booking.endDate)} (${booking.nights} yötä)`;
+    const label = `Kammi ${formatDateRange(toISODate(booking.startDate), toISODate(booking.endDate))} (${booking.nights} yötä)`;
     const session = await stripe.checkout.sessions.create(
       {
         mode: 'payment',

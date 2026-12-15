@@ -7,6 +7,7 @@ import { canCancelEventRegistration } from '@/lib/event-registration';
 import { EventPayment } from '@/components/event-payment';
 import { PaymentLinkExpired } from '@/components/payment-link-expired';
 import { ClearCartOnSuccess } from '@/components/clear-cart-on-success';
+import { formatDate } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Tapahtumamaksu' };
 
@@ -58,7 +59,7 @@ export default async function EventPaymentPage({ params }: { params: Promise<{ t
         participants={participants}
         total={formatCents(order.totalCents)}
         status={order.status}
-        registrationDeadline={registrationDeadline?.toLocaleDateString('fi-FI') ?? null}
+        registrationDeadline={registrationDeadline ? formatDate(registrationDeadline) : null}
         canCancel={canCancelEventRegistration(registrationDeadline)}
       />
     </>
