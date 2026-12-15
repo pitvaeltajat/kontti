@@ -118,6 +118,7 @@ export async function loadSuperadminDashboard(
     upcomingEvents,
     unpaidInvoicesList,
     recentActivity,
+    kammiPaid,
   ] = await Promise.all([
     prisma.orderLine.findMany({
       where: {
@@ -197,9 +198,20 @@ export async function loadSuperadminDashboard(
         summary: true,
       },
     }),
+    // Kammi bookings are not orders: count paid ones by when they were paid.
+    // ponytail: a paid booking cancelled later drops out entirely (no Kammi refund field).
+    prisma.kammiBooking.aggregate({
+      where: {
+        status: 'CONFIRMED',
+        paidAt: window.gte || window.lt ? window : { not: null },
+      },
+      _sum: { totalCents: true },
+    }),
   ]);
 
-  const grossCents = grossLines.reduce((sum, line) => sum + orderLineTotalCents(line), 0);
+  const grossCents =
+    grossLines.reduce((sum, line) => sum + orderLineTotalCents(line), 0) +
+    (kammiPaid._sum.totalCents ?? 0);
   const refundsCents = refundOrders.reduce((sum, order) => sum + refundForOrder(order), 0);
 
   return {
