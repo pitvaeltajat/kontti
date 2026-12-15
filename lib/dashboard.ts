@@ -63,3 +63,39 @@ export function participantCount(line: {
 }): number {
   return line.participants.length || line.quantity;
 }
+
+export type UnpaidInvoiceRow = {
+  id: string;
+  /** Short order id, or "Kammi <invoice number>". */
+  label: string;
+  href: string;
+  totalCents: number;
+  invoiceDueAt: Date | null;
+};
+
+type OpenInvoice = { id: string; totalCents: number; invoiceDueAt: Date | null };
+
+/** Open order and Kammi invoices as one list, earliest due first (no due date last). */
+export function mergeOpenInvoiceRows(
+  orders: OpenInvoice[],
+  kammi: (OpenInvoice & { invoiceNumber: string | null })[],
+  limit: number,
+): UnpaidInvoiceRow[] {
+  const due = (row: UnpaidInvoiceRow) => row.invoiceDueAt?.getTime() ?? Infinity;
+  return [
+    ...orders.map((o) => ({
+      ...o,
+      label: `#${o.id.slice(-8).toUpperCase()}`,
+      href: '/admin/orders?status=RECEIVED',
+    })),
+    ...kammi.map((b) => ({
+      id: b.id,
+      label: `Kammi ${b.invoiceNumber}`,
+      href: `/admin/kammi/${b.id}`,
+      totalCents: b.totalCents,
+      invoiceDueAt: b.invoiceDueAt,
+    })),
+  ]
+    .sort((a, b) => due(a) - due(b))
+    .slice(0, limit);
+}

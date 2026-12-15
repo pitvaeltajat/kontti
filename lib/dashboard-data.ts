@@ -10,6 +10,8 @@ import {
   refundForOrder,
   type DashboardPeriod,
 } from '@/lib/dashboard';
+import { mergeOpenInvoiceRows } from '@/lib/dashboard';
+import { formatDatesInText } from '@/lib/dates';
 
 export type UpcomingEventRow = {
   id: string;
@@ -19,11 +21,8 @@ export type UpcomingEventRow = {
   registrations: number;
 };
 
-export type UnpaidInvoiceRow = {
-  id: string;
-  totalCents: number;
-  invoiceDueAt: Date | null;
-};
+import type { UnpaidInvoiceRow } from '@/lib/dashboard';
+export type { UnpaidInvoiceRow };
 
 export type ActivityRow = {
   id: string;
@@ -119,6 +118,7 @@ export async function loadSuperadminDashboard(
     unpaidInvoicesList,
     recentActivity,
     kammiPaid,
+    kammiOpenInvoices,
   ] = await Promise.all([
     prisma.orderLine.findMany({
       where: {
@@ -207,7 +207,18 @@ export async function loadSuperadminDashboard(
       },
       _sum: { totalCents: true },
     }),
+    // Issued, still-unpaid Kammi invoices count as open invoices too.
+    prisma.kammiBooking.findMany({
+      where: { status: 'PENDING', invoiceNumber: { not: null } },
+      orderBy: { invoiceDueAt: 'asc' },
+      select: { id: true, invoiceNumber: true, totalCents: true, invoiceDueAt: true },
+    }),
   ]);
+
+  const kammiOverdue = kammiOpenInvoices.filter(
+    (b) => b.invoiceDueAt != null && b.invoiceDueAt < now,
+  ).length;
+  const openInvoiceRows = mergeOpenInvoiceRows(unpaidInvoicesList, kammiOpenInvoices, 4);
 
   const grossCents =
     grossLines.reduce((sum, line) => sum + orderLineTotalCents(line), 0) +
@@ -218,18 +229,21 @@ export async function loadSuperadminDashboard(
     netRevenueCents: grossCents - refundsCents,
     refundsCents,
     openOrders,
-    unpaidInvoices: { count: unpaidInvoices, overdue: overdueInvoices },
+    unpaidInvoices: {
+      count: unpaidInvoices + kammiOpenInvoices.length,
+      overdue: overdueInvoices + kammiOverdue,
+    },
     upcomingEvents: { count: upcomingEventsCount, nextStartsAt: nextEvent?.startsAt ?? null },
     lowStock,
     upcomingEventsList: upcomingEvents.map(toUpcomingEventRow),
-    unpaidInvoicesList,
+    unpaidInvoicesList: openInvoiceRows,
     recentActivity: recentActivity.map((row) => ({
       id: row.id,
       createdAt: row.createdAt,
       actorType: row.actorType,
       actorEmail: row.actorEmail,
       action: row.action,
-      summary: row.summary,
+      summary: formatDatesInText(row.summary),
     })),
   };
 }

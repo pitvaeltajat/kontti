@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { cn } from '@/lib/cn';
 import { formatCents } from '@/lib/money';
 import { formatEventDates } from '@/lib/catalog';
-import { ACTION_CATEGORY_LABEL, actionCategory, actionLabel, shortOrderId } from '@/lib/audit';
+import { ACTION_CATEGORY_LABEL, actionCategory, actionLabel } from '@/lib/audit';
 import { Badge } from '@/components/ui/badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 import type {
@@ -104,14 +104,14 @@ export function UnpaidInvoicesList({ invoices }: { invoices: UnpaidInvoiceRow[] 
           return (
             <Link
               key={invoice.id}
-              href="/admin/orders?status=RECEIVED"
+              href={invoice.href}
               className={cn(
                 ROW_CLASS,
                 overdue ? 'bg-destructive/5 hover:bg-destructive/10' : 'hover:bg-muted/40',
               )}
             >
               <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="font-mono text-sm font-medium">{shortOrderId(invoice.id)}</span>
+                <span className="font-mono text-sm font-medium">{invoice.label}</span>
                 <span className="text-xs text-muted-foreground">
                   Eräpäivä {invoice.invoiceDueAt ? formatDate(invoice.invoiceDueAt) : '—'}
                 </span>
