@@ -30,6 +30,7 @@ const nextConfig: NextConfig = {
       },
       { source: '/admin/loki', destination: '/admin/audit', permanent: true },
       { source: '/admin/loki/:path*', destination: '/admin/audit/:path*', permanent: true },
+      { source: '/tietosuoja', destination: '/privacy', permanent: true },
     ];
   },
   async headers() {
