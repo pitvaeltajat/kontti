@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { trackEvent, type AnalyticsItem } from '@/lib/analytics';
+import { trackEcommerce, type AnalyticsItem } from '@/lib/analytics';
 
 /**
  * Fires a GA4 `view_item_list` event once per mount for a rendered list of
@@ -13,7 +13,7 @@ export function ViewItemList({ listName, items }: { listName: string; items: Ana
   useEffect(() => {
     if (fired.current || items.length === 0) return;
     fired.current = true;
-    trackEvent('view_item_list', { item_list_name: listName, items });
+    trackEcommerce('view_item_list', { item_list_name: listName, items });
   }, [listName, items]);
 
   return null;

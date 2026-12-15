@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { trackEvent, type AnalyticsItem } from '@/lib/analytics';
+import { trackEcommerce, type AnalyticsItem } from '@/lib/analytics';
 
 /**
  * Fires a GA4 `view_item` event once per mount for a single item detail page.
@@ -13,7 +13,7 @@ export function ViewItem({ item }: { item: AnalyticsItem }) {
   useEffect(() => {
     if (fired.current) return;
     fired.current = true;
-    trackEvent('view_item', {
+    trackEcommerce('view_item', {
       currency: 'EUR',
       value: item.price * item.quantity,
       items: [item],

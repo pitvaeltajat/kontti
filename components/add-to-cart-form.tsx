@@ -6,7 +6,7 @@ import { ArrowRight, Minus, Plus } from 'lucide-react';
 import { cartStore } from '@/lib/cart';
 import { cn } from '@/lib/cn';
 import { formatCents } from '@/lib/money';
-import { centsToEuros, toAnalyticsItem, trackEvent } from '@/lib/analytics';
+import { centsToEuros, toAnalyticsItem, trackEcommerce } from '@/lib/analytics';
 import { Button } from '@/components/ui/button';
 import { ButtonLink } from '@/components/ui/button-link';
 import { useToast } from '@/components/ui/toast';
@@ -64,7 +64,7 @@ export function AddToCartForm({
     cartStore.add(itemId, quantity, variantId || undefined);
     const variant = variants.find((candidate) => candidate.id === variantId);
     const unitCents = variant?.priceCents ?? 0;
-    trackEvent('add_to_cart', {
+    trackEcommerce('add_to_cart', {
       currency: 'EUR',
       value: centsToEuros(unitCents * quantity),
       items: [toAnalyticsItem({ id: itemId, name, priceCents: unitCents, quantity })],

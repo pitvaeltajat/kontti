@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { centsToEuros, trackEvent, type AnalyticsItem } from '@/lib/analytics';
+import { centsToEuros, trackEcommerce, type AnalyticsItem } from '@/lib/analytics';
 
 /**
  * Fires a GA4 `purchase` event once per order. Deduplicated across reloads via
@@ -32,7 +32,7 @@ export function PurchaseEvent({
       // through and fire once for this mount rather than dropping the event.
     }
 
-    trackEvent('purchase', {
+    trackEcommerce('purchase', {
       transaction_id: transactionId,
       currency: 'EUR',
       value: centsToEuros(valueCents),

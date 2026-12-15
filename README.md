@@ -145,8 +145,10 @@ In the GTM container, the operator needs:
   never run there, matching the server-side skip).
 
 The e-commerce funnel events (`view_item`, `add_to_cart`, `begin_checkout`,
-`purchase`, …) are pushed to `window.dataLayer` via `lib/analytics.ts` and are
-wired up separately.
+`purchase`, …) are pushed to `window.dataLayer` via `lib/analytics.ts`, each
+wrapped in the GA4 `ecommerce` object; the GTM GA4 Event tags must therefore use
+**Send Ecommerce data** with the **Data Layer** source. They are wired up
+separately.
 
 ### Google Workspace user sync (optional)
 

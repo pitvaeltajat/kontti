@@ -63,6 +63,19 @@ export function trackEvent(event: string, params?: Record<string, unknown>): voi
   window.dataLayer.push({ event, ...params });
 }
 
+/**
+ * Push a GA4 e-commerce event onto the dataLayer. GTM's GA4 Event tag (data
+ * source "Data Layer") reads the nested `ecommerce` object, so the e-commerce
+ * parameters must be wrapped in it. The previous ecommerce object is cleared
+ * first so a tag never reads stale item data. No-op on the server.
+ */
+export function trackEcommerce(event: string, ecommerce: Record<string, unknown>): void {
+  if (typeof window === 'undefined') return;
+  window.dataLayer = window.dataLayer || [];
+  window.dataLayer.push({ ecommerce: null });
+  window.dataLayer.push({ event, ecommerce });
+}
+
 /** Push a Consent Mode v2 update after the visitor changes their choice. */
 export function updateConsent(value: ConsentValue): void {
   if (typeof window === 'undefined') return;
