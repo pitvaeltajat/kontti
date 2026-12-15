@@ -61,7 +61,9 @@ const COL_UNIT = 465;
 const COL_TOTAL = RIGHT;
 
 const ROW_LINE_H = 12;
-const PAYMENT_H = 190;
+const PAYMENT_H_INVOICE = 190;
+/** A receipt has three rows and no barcode, so its box is shorter. */
+const PAYMENT_H_RECEIPT = 95;
 const TOTALS_H = 48;
 const FOOTER_LINE_H = 10;
 
@@ -136,6 +138,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const courier = await doc.embedFont(StandardFonts.Courier);
   const courierBold = await doc.embedFont(StandardFonts.CourierBold);
+  const PAYMENT_H = data.receipt ? PAYMENT_H_RECEIPT : PAYMENT_H_INVOICE;
   const logo = await doc.embedPng(Buffer.from(PITVA_LOGO_PNG_BASE64, 'base64'));
 
   const height = A4[1];
