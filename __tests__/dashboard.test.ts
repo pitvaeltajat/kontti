@@ -5,6 +5,7 @@ import {
   participantCount,
   periodWindow,
   refundForOrder,
+  mergeOpenInvoiceRows,
 } from '@/lib/dashboard';
 
 const NOW = new Date('2026-11-06T12:00:00Z');
@@ -93,5 +94,37 @@ describe('dashboard period metadata', () => {
     expect(DASHBOARD_PERIOD_LABEL.month).toBe('Kuluva kuukausi');
     expect(DASHBOARD_PERIOD_LABEL.year).toBe('Kuluva vuosi');
     expect(DASHBOARD_PERIOD_LABEL.all).toBe('Kaikki');
+  });
+});
+
+describe('mergeOpenInvoiceRows', () => {
+  it('lists order and Kammi invoices together, earliest due first, undated last', () => {
+    const rows = mergeOpenInvoiceRows(
+      [
+        { id: 'order00000001', totalCents: 100, invoiceDueAt: new Date('2026-12-30') },
+        { id: 'order00000002', totalCents: 200, invoiceDueAt: null },
+      ],
+      [
+        {
+          id: 'k1',
+          invoiceNumber: '2026-0005',
+          totalCents: 30000,
+          invoiceDueAt: new Date('2026-12-27'),
+        },
+      ],
+      4,
+    );
+    expect(rows.map((r) => r.label)).toEqual(['Kammi 2026-0005', '#00000001', '#00000002']);
+    expect(rows[0].href).toBe('/admin/kammi/k1');
+    expect(rows[1].href).toBe('/admin/orders?status=RECEIVED');
+  });
+
+  it('caps the list', () => {
+    const orders = Array.from({ length: 5 }, (_, i) => ({
+      id: `o${i}`,
+      totalCents: 1,
+      invoiceDueAt: new Date(2027, 0, i + 1),
+    }));
+    expect(mergeOpenInvoiceRows(orders, [], 4)).toHaveLength(4);
   });
 });

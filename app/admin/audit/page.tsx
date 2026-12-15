@@ -16,6 +16,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { FilterBar } from '@/components/ui/filter-bar';
 import { Pagination } from '@/components/ui/pagination';
 import { AuditLogTable, type AuditRow } from '@/components/admin/audit-log-table';
+import { formatDatesInText } from '@/lib/dates';
 
 export const metadata: Metadata = { title: 'Loki' };
 
@@ -113,8 +114,8 @@ export default async function AdminAuditLogPage({
     action: row.action,
     entityType: row.entityType,
     entityId: row.entityId,
-    entityLabel: row.entityLabel,
-    summary: row.summary,
+    entityLabel: row.entityLabel && formatDatesInText(row.entityLabel),
+    summary: formatDatesInText(row.summary),
     changes: (row.changes as AuditRow['changes']) ?? null,
   }));
 

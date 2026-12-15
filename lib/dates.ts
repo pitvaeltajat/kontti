@@ -27,3 +27,11 @@ export function formatDateTime(value: Date | string): string {
 export function formatDateRange(start: Date | string, end: Date | string): string {
   return `${formatDate(start)} – ${formatDate(end)}`;
 }
+
+/**
+ * Rewrites every 'YYYY-MM-DD' inside free text as dd.mm.yyyy. For stored text
+ * written before the format rule (append-only audit summaries keep it as-is).
+ */
+export function formatDatesInText(text: string): string {
+  return text.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3.$2.$1');
+}

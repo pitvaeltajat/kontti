@@ -15,7 +15,7 @@ import {
   type AuditEntityType,
 } from '@/lib/audit';
 import { buildXlsx, toCsv } from '@/lib/spreadsheet';
-import { formatDateTime } from '@/lib/dates';
+import { formatDatesInText, formatDateTime } from '@/lib/dates';
 
 export const runtime = 'nodejs';
 
@@ -134,8 +134,8 @@ export async function GET(request: NextRequest) {
         : (ACTOR_LABELS[row.actorType] ?? row.actorType),
       actionLabel(row.action),
       category ? ACTION_CATEGORY_LABEL[category] : '',
-      entityText(row.entityType, row.entityLabel),
-      row.summary,
+      entityText(row.entityType, row.entityLabel && formatDatesInText(row.entityLabel)),
+      formatDatesInText(row.summary),
       changesText(row.changes),
     ]);
   }
