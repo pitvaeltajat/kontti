@@ -123,6 +123,33 @@ describe('POST /api/kammi/checkout', () => {
     expect(createKammiInvoice).not.toHaveBeenCalled();
   });
 
+  it('emails the invoice and notifies the host when an invoice booking is made', async () => {
+    getInvoiceSettings.mockResolvedValue({
+      legalName: 'Pitkäjärven Vaeltajat ry',
+      businessId: '1234567-8',
+      iban: 'FI2112345600000785',
+    });
+    bookingFindUnique.mockResolvedValue(null);
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      booking: {
+        id: 'b1',
+        startDate: new Date('2027-01-29'),
+        endDate: new Date('2027-01-31'),
+        totalCents: 30000,
+      },
+    });
+    createKammiInvoice.mockResolvedValue({ ok: true });
+    trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
+
+    const res = await post({ ...baseBooking, acceptTerms: true, paymentMode: 'invoice' });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ url: '/kammi/kiitos?status=invoice' });
+    expect(sendKammiInvoiceEmail).toHaveBeenCalledWith('b1');
+    expect(sendKammiHostNotificationEmail).toHaveBeenCalledWith('b1');
+  });
+
   it('replays an existing invoice booking even when invoice settings are unconfigured', async () => {
     getInvoiceSettings.mockResolvedValue(null);
     bookingFindUnique.mockResolvedValue({

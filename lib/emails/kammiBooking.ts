@@ -18,6 +18,29 @@ const FEEDBACK_URL = () => process.env.KAMMI_FEEDBACK_URL || 'https://bit.ly/kam
 /** The cabin host who fields booking questions and signs the feedback mail. */
 const HOST_EMAIL = defaultReplyTo;
 
+/** Recipients of host notices: the addresses picked in Kammi settings, else HOST_EMAIL. */
+export async function kammiHostRecipients(): Promise<string[]> {
+  const settings = await prisma.kammiSettings.findUnique({
+    where: { id: 'singleton' },
+    select: { hostNotifyEmails: true },
+  });
+  return settings?.hostNotifyEmails.length ? settings.hostNotifyEmails : [HOST_EMAIL()];
+}
+
+/** Subject for a host notice; the same booking can notify twice (invoice sent, then paid). */
+export function kammiHostNoticeSubject(
+  booking: { status: string; invoiceNumber: string | null },
+  dates: string,
+): string {
+  if (booking.status === 'AWAITING_CONFIRMATION')
+    return `Uusi Kammi-varaus ${dates} – odottaa vahvistusta`;
+  if (booking.invoiceNumber)
+    return booking.status === 'CONFIRMED'
+      ? `Kammi-varaus ${dates} – lasku maksettu`
+      : `Uusi Kammi-varaus ${dates} – lasku lähetetty, odottaa maksua`;
+  return `Uusi Kammi-varaus ${dates}`;
+}
+
 const HOST_CONTACT = `Paavali Keppo<br>Kämppäisäntä<br>Pitkäjärven Vaeltajat ry<br>044 9747446<br>paavali.keppo@pitkajarvenvaeltajat.fi`;
 const HOST_SIGNATURE = `Terveisin,<br>${HOST_CONTACT}`;
 
@@ -198,9 +221,9 @@ export async function sendKammiCancellationEmail(bookingId: string): Promise<voi
 
 /** Tell the cabin host that a booking they were notified of was cancelled. */
 export async function sendKammiHostCancellationEmail(bookingId: string): Promise<void> {
-  const to = HOST_EMAIL();
+  const to = await kammiHostRecipients();
   const booking = await prisma.kammiBooking.findUnique({ where: { id: bookingId } });
-  if (!to || !booking) return;
+  if (!booking) return;
   const { subject, html } = renderKammiHostCancellationEmail({
     name: booking.name,
     organization: booking.organization,
@@ -285,10 +308,9 @@ export async function sendKammiFeedbackEmail(bookingId: string): Promise<void> {
   await sendEmail(booking.email, subject, html);
 }
 
-/** Notify the cabin host of a new confirmed booking, with all the details. */
+/** Notify the cabin host of a new booking (or a paid invoice), with all the details. */
 export async function sendKammiHostNotificationEmail(bookingId: string): Promise<void> {
-  const to = HOST_EMAIL();
-  if (!to) return;
+  const to = await kammiHostRecipients();
   const booking = await prisma.kammiBooking.findUnique({ where: { id: bookingId } });
   if (!booking) return;
   const rows: [string, string | null][] = [
@@ -309,7 +331,10 @@ export async function sendKammiHostNotificationEmail(bookingId: string): Promise
     )
     .join('');
   const { subject, html } = {
-    subject: `Uusi Kammi-varaus ${fi(toISODate(booking.startDate))}–${fi(toISODate(booking.endDate))}`,
+    subject: kammiHostNoticeSubject(
+      booking,
+      `${fi(toISODate(booking.startDate))}–${fi(toISODate(booking.endDate))}`,
+    ),
     html: renderEmail(`
       <h1>Uusi Kammin varaus</h1>
       <div class="info-box"><strong>${fi(toISODate(booking.startDate))} – ${fi(toISODate(booking.endDate))}</strong> (${booking.nights} yötä) · ${formatCents(booking.totalCents)}</div>
