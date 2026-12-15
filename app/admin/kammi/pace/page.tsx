@@ -83,7 +83,7 @@ export default async function KammiPacePage() {
           vuodelle, jolloin vierailu alkaa, siitä hetkestä kun se tehtiin. Ennakko = edellisen
           vuoden puolella tehdyt varaukset. Vuoden päätyttyä jälkikäteen kirjattuja varauksia ei
           lasketa. Tiedot tulevat Kammin varauskalenterista; PitVa = varauksen taho tai otsikko
-          mainitsee PitVan.
+          mainitsee PitVan. Koronavuodet 2021–2022 on jätetty pois vertailusta.
         </p>
       </div>
 
