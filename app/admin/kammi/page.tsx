@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { CalendarDays } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
-import { toISODate, kammiTierLabel } from '@/lib/kammi';
+import { toISODate, kammiTierLabel, kammiConfirmCopy } from '@/lib/kammi';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { cancelKammiBookingAction, confirmKammiBookingAction } from '@/lib/actions/kammi';
 import { Badge } from '@/components/ui/badge';
@@ -95,15 +95,9 @@ export default async function AdminKammiPage() {
                     <FormButton
                       size="sm"
                       variant="cta"
-                      confirm={{
-                        title: 'Vahvista varaus',
-                        description: `Vahvistetaanko varaus ${fi(b.startDate)}–${fi(b.endDate)}? Varaajalle lähetetään vahvistus ja ovikoodi.`,
-                        confirmLabel: 'Vahvista varaus',
-                        cancelLabel: 'Älä vahvista',
-                        tone: 'default',
-                      }}
+                      confirm={kammiConfirmCopy(b, `${fi(b.startDate)}–${fi(b.endDate)}`).confirm}
                     >
-                      Vahvista
+                      {kammiConfirmCopy(b, '').button}
                     </FormButton>
                   </form>
                 )}

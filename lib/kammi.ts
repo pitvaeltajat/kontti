@@ -240,3 +240,27 @@ export function validateBookingDates(input: {
 export function rangeIsFree(startISO: string, endISO: string, busy: DateRange[]): boolean {
   return !busy.some((b) => rangesOverlap(startISO, endISO, b.start, b.end));
 }
+
+/**
+ * Admin "Vahvista" button text and its confirm dialog. On an unpaid invoice
+ * booking the same action marks the invoice paid and the customer gets a
+ * receipt, so the copy has to say so.
+ */
+export function kammiConfirmCopy(
+  booking: { status: string; invoiceNumber: string | null },
+  dates: string,
+) {
+  const markPaid = booking.status === 'PENDING' && Boolean(booking.invoiceNumber);
+  return {
+    button: markPaid ? 'Merkitse maksetuksi' : 'Vahvista',
+    confirm: {
+      title: markPaid ? 'Merkitse lasku maksetuksi' : 'Vahvista varaus',
+      description: markPaid
+        ? `Onko lasku ${booking.invoiceNumber} (${dates}) varmasti maksettu tilille? Varaus vahvistetaan ja varaajalle lähetetään vahvistus, ovikoodi ja kuitti maksusta. Holvi-täsmäytys tekee tämän automaattisesti, kun maksu löytyy.`
+        : `Vahvistetaanko varaus ${dates}? Varaajalle lähetetään vahvistus ja ovikoodi.`,
+      confirmLabel: markPaid ? 'Merkitse maksetuksi' : 'Vahvista varaus',
+      cancelLabel: 'Peruuta',
+      tone: 'default' as const,
+    },
+  };
+}

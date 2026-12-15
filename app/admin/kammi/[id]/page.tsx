@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
-import { toISODate, kammiTierLabel } from '@/lib/kammi';
+import { toISODate, kammiTierLabel, kammiConfirmCopy } from '@/lib/kammi';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { cancelKammiBookingAction, confirmKammiBookingAction } from '@/lib/actions/kammi';
 import { ButtonLink } from '@/components/ui/button-link';
@@ -113,15 +113,12 @@ export default async function AdminKammiBookingPage({
                 <input type="hidden" name="id" value={booking.id} />
                 <FormButton
                   variant="cta"
-                  confirm={{
-                    title: 'Vahvista varaus',
-                    description: `Vahvistetaanko varaus ${fi(booking.startDate)}–${fi(booking.endDate)}? Varaajalle lähetetään vahvistus ja ovikoodi.`,
-                    confirmLabel: 'Vahvista varaus',
-                    cancelLabel: 'Älä vahvista',
-                    tone: 'default',
-                  }}
+                  confirm={
+                    kammiConfirmCopy(booking, `${fi(booking.startDate)}–${fi(booking.endDate)}`)
+                      .confirm
+                  }
                 >
-                  Vahvista
+                  {kammiConfirmCopy(booking, '').button}
                 </FormButton>
               </form>
             )}
