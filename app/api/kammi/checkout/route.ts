@@ -79,11 +79,16 @@ export async function POST(req: Request) {
       }
       if (existing.status === 'CONFIRMED') {
         return NextResponse.json({
-          url: existing.totalCents > 0 ? '/kammi/kiitos?status=paid' : '/kammi/kiitos?status=free',
+          url:
+            existing.totalCents > 0
+              ? `/kammi/kiitos?status=paid&booking=${encodeURIComponent(existing.id)}`
+              : `/kammi/kiitos?status=free&booking=${encodeURIComponent(existing.id)}`,
         });
       }
       if (existing.status === 'AWAITING_CONFIRMATION') {
-        return NextResponse.json({ url: '/kammi/kiitos?status=pending' });
+        return NextResponse.json({
+          url: `/kammi/kiitos?status=pending&booking=${encodeURIComponent(existing.id)}`,
+        });
       }
       if (existing.stripeSessionId) {
         const existingSession = await getStripe().checkout.sessions.retrieve(
@@ -92,7 +97,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ url: existingSession.url });
       }
       if (existing.invoiceNumber) {
-        return NextResponse.json({ url: '/kammi/kiitos?status=invoice' });
+        return NextResponse.json({
+          url: `/kammi/kiitos?status=invoice&booking=${encodeURIComponent(existing.id)}`,
+        });
       }
       return NextResponse.json(
         { error: 'Varaus on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
@@ -156,13 +163,17 @@ export async function POST(req: Request) {
       await trySendEmail(`kammi host notice ${result.booking.id}`, () =>
         sendKammiHostNotificationEmail(result.booking.id),
       );
-      return NextResponse.json({ url: '/kammi/kiitos?status=free' });
+      return NextResponse.json({
+        url: `/kammi/kiitos?status=free&booking=${encodeURIComponent(result.booking.id)}`,
+      });
     }
     // AWAITING_CONFIRMATION: the host must act, so only notify the host.
     await trySendEmail(`kammi host notice ${result.booking.id}`, () =>
       sendKammiHostNotificationEmail(result.booking.id),
     );
-    return NextResponse.json({ url: '/kammi/kiitos?status=pending' });
+    return NextResponse.json({
+      url: `/kammi/kiitos?status=pending&booking=${encodeURIComponent(result.booking.id)}`,
+    });
   }
 
   const hold = await createKammiHold(holdInput, {
@@ -206,7 +217,9 @@ export async function POST(req: Request) {
       sendKammiHostNotificationEmail(booking.id),
     );
     await auditBookingCreated();
-    return NextResponse.json({ url: '/kammi/kiitos?status=invoice' });
+    return NextResponse.json({
+      url: `/kammi/kiitos?status=invoice&booking=${encodeURIComponent(booking.id)}`,
+    });
   }
 
   try {
@@ -234,7 +247,7 @@ export async function POST(req: Request) {
         ],
         customer_email: email,
         metadata: { kammiBookingId: booking.id },
-        success_url: `${appUrl}/kammi/kiitos?status=paid`,
+        success_url: `${appUrl}/kammi/kiitos?status=paid&booking=${encodeURIComponent(booking.id)}`,
         cancel_url: `${appUrl}/kammi`,
         locale: 'fi',
         expires_at: Math.floor(Date.now() / 1000) + HOLD_MINUTES * 60,

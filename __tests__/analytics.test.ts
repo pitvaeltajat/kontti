@@ -121,10 +121,17 @@ describe('trackEcommerce', () => {
 });
 
 describe('updateConsent', () => {
-  it('pushes a Consent Mode v2 update onto window.dataLayer', () => {
+  it('pushes a gtag-style Arguments command onto window.dataLayer', () => {
     vi.stubGlobal('window', { dataLayer: [] });
     updateConsent('granted');
-    expect(window.dataLayer).toEqual([['consent', 'update', { analytics_storage: 'granted' }]]);
+    const pushed = window.dataLayer?.[0];
+    expect(Object.prototype.toString.call(pushed)).toBe('[object Arguments]');
+    expect(Array.isArray(pushed)).toBe(false);
+    expect(Array.from(pushed as ArrayLike<unknown>)).toEqual([
+      'consent',
+      'update',
+      { analytics_storage: 'granted' },
+    ]);
   });
   it('is a no-op on the server', () => {
     expect(() => updateConsent('granted')).not.toThrow();
