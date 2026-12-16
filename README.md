@@ -23,7 +23,9 @@ UI: **suomi**. Code, commits and comments: **englanti**.
 
 ```bash
 docker compose up -d postgres        # Postgres on localhost:5437
-cp .env.example .env.local           # then fill in what you have (see below)
+# .env.local with a fresh AUTH_SECRET (sign-in 500s without one), then fill in what you have (see below)
+sed "s|^AUTH_SECRET=\"\"|AUTH_SECRET=\"$(openssl rand -base64 32)\"|" .env.example > .env.local
+cp .env.local .env                   # the Prisma CLI and seed script read only .env
 
 pnpm install
 pnpm prisma migrate dev              # create schema + migrations
@@ -31,8 +33,7 @@ pnpm db:seed                         # seed the 3 categories + catalog
 pnpm dev                             # http://localhost:3000
 ```
 
-`.env` holds the same `DATABASE_URL` as `.env.local`. The Prisma CLI and the
-seed script read only `.env`.
+Keep `DATABASE_URL` the same in `.env` and `.env.local`.
 
 ### Signing in locally
 
