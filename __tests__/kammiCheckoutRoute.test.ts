@@ -72,8 +72,11 @@ const baseBooking = {
   name: 'Testi Varaaja',
 };
 
+const originalAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+
 describe('POST /api/kammi/checkout', () => {
   beforeEach(() => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://kontti.test';
     auth.mockResolvedValue(null);
     getUserRole.mockResolvedValue(null);
     isEventAdmin.mockReturnValue(false);
@@ -81,6 +84,8 @@ describe('POST /api/kammi/checkout', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    if (originalAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
   });
 
   it('rejects a booking without accepted terms', async () => {
@@ -145,7 +150,9 @@ describe('POST /api/kammi/checkout', () => {
     const res = await post({ ...baseBooking, acceptTerms: true, paymentMode: 'invoice' });
 
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ url: '/kammi/kiitos?status=invoice' });
+    await expect(res.json()).resolves.toEqual({
+      url: '/kammi/kiitos?status=invoice&booking=b1',
+    });
     expect(sendKammiInvoiceEmail).toHaveBeenCalledWith('b1');
     expect(sendKammiHostNotificationEmail).toHaveBeenCalledWith('b1');
   });
@@ -153,6 +160,7 @@ describe('POST /api/kammi/checkout', () => {
   it('replays an existing invoice booking even when invoice settings are unconfigured', async () => {
     getInvoiceSettings.mockResolvedValue(null);
     bookingFindUnique.mockResolvedValue({
+      id: 'b2',
       status: 'PENDING',
       stripeSessionId: null,
       invoiceNumber: '2026-0001',
@@ -167,8 +175,119 @@ describe('POST /api/kammi/checkout', () => {
     });
 
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ url: '/kammi/kiitos?status=invoice' });
+    await expect(res.json()).resolves.toEqual({
+      url: '/kammi/kiitos?status=invoice&booking=b2',
+    });
     expect(createKammiHold).not.toHaveBeenCalled();
     expect(createKammiInvoice).not.toHaveBeenCalled();
+  });
+
+  it('replays a confirmed paid booking to the paid confirmation URL', async () => {
+    bookingFindUnique.mockResolvedValue({
+      id: 'b6',
+      status: 'CONFIRMED',
+      totalCents: 30000,
+    });
+
+    const res = await post({
+      ...baseBooking,
+      acceptTerms: true,
+      requestKey: 'test-request-key-1234',
+    });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      url: '/kammi/kiitos?status=paid&booking=b6',
+    });
+    expect(createKammiHold).not.toHaveBeenCalled();
+  });
+
+  it('replays a confirmed free booking to the free confirmation URL', async () => {
+    bookingFindUnique.mockResolvedValue({
+      id: 'b7',
+      status: 'CONFIRMED',
+      totalCents: 0,
+    });
+
+    const res = await post({
+      ...baseBooking,
+      acceptTerms: true,
+      requestKey: 'test-request-key-1234',
+    });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      url: '/kammi/kiitos?status=free&booking=b7',
+    });
+    expect(createKammiHold).not.toHaveBeenCalled();
+  });
+
+  it('returns the free confirmation URL carrying the booking id', async () => {
+    isEventAdmin.mockReturnValue(true);
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      booking: {
+        id: 'b3',
+        startDate: new Date('2027-01-29'),
+        endDate: new Date('2027-01-31'),
+        totalCents: 0,
+      },
+    });
+    trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
+
+    const res = await post({ ...baseBooking, tier: 'PITVA', acceptTerms: true });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      url: '/kammi/kiitos?status=free&booking=b3',
+    });
+  });
+
+  it('returns the pending confirmation URL carrying the booking id', async () => {
+    isEventAdmin.mockReturnValue(false);
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      booking: {
+        id: 'b4',
+        startDate: new Date('2027-01-29'),
+        endDate: new Date('2027-01-31'),
+        totalCents: 0,
+      },
+    });
+    trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
+
+    const res = await post({ ...baseBooking, tier: 'PITVA', acceptTerms: true });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      url: '/kammi/kiitos?status=pending&booking=b4',
+    });
+  });
+
+  it('puts the booking id in the Stripe success_url for a paid booking', async () => {
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      booking: {
+        id: 'b5',
+        startDate: new Date('2027-01-29'),
+        endDate: new Date('2027-01-31'),
+        totalCents: 30000,
+        nights: 2,
+      },
+    });
+    const createSession = vi.fn().mockResolvedValue({
+      id: 'cs_1',
+      url: 'https://stripe.test/cs_1',
+    });
+    getStripe.mockReturnValueOnce({ checkout: { sessions: { create: createSession } } });
+
+    const res = await post({ ...baseBooking, acceptTerms: true });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ url: 'https://stripe.test/cs_1' });
+    const sessionArgs = createSession.mock.calls[0][0] as { success_url: string };
+    expect(sessionArgs.success_url).toBe(
+      'https://kontti.test/kammi/kiitos?status=paid&booking=b5',
+    );
   });
 });

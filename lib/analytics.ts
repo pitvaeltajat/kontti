@@ -5,6 +5,7 @@
 // guarded and only runs client-side.
 
 import { centsToEuros } from '@/lib/money';
+import type { KammiTier } from '@/lib/kammi';
 
 // Re-exported so callers can pull the whole analytics surface from one module.
 export { centsToEuros };
@@ -50,11 +51,60 @@ export function toAnalyticsItem(input: {
   };
 }
 
+/** The GA4 `reservation` event payload for a non-cancelled Kammi booking. */
+export type ReservationParams = {
+  transaction_id: string;
+  currency: 'EUR';
+  value: number;
+  nights: number;
+  check_in: string;
+  check_out: string;
+  tier: KammiTier;
+};
+
+/** Build the GA4 `reservation` params from a non-cancelled Kammi booking. */
+export function buildReservationParams(input: {
+  transactionId: string;
+  valueCents: number;
+  nights: number;
+  checkIn: string;
+  checkOut: string;
+  tier: KammiTier;
+}): ReservationParams {
+  return {
+    transaction_id: input.transactionId,
+    currency: 'EUR',
+    value: centsToEuros(input.valueCents),
+    nights: input.nights,
+    check_in: input.checkIn,
+    check_out: input.checkOut,
+    tier: input.tier,
+  };
+}
+
+/** Whether a Kammi booking should fire the GA4 `reservation` event. */
+export function shouldTrackReservation(status: string): boolean {
+  return status !== 'CANCELLED';
+}
+
 declare global {
   interface Window {
     dataLayer?: unknown[];
+    gtag?: (...args: unknown[]) => void;
   }
 }
+
+/**
+ * The standard gtag shim: push the call's `arguments` object onto the
+ * dataLayer. GTM only processes this Arguments form, not a plain array, so
+ * consent updates must go through it.
+ */
+const gtag: (...args: unknown[]) => void = function () {
+  if (typeof window === 'undefined') return;
+  window.dataLayer = window.dataLayer || [];
+  // eslint-disable-next-line prefer-rest-params
+  window.dataLayer.push(arguments);
+};
 
 /** Push a GA4 event onto the dataLayer. No-op on the server. */
 export function trackEvent(event: string, params?: Record<string, unknown>): void {
@@ -80,7 +130,7 @@ export function trackEcommerce(event: string, ecommerce: Record<string, unknown>
 export function updateConsent(value: ConsentValue): void {
   if (typeof window === 'undefined') return;
   window.dataLayer = window.dataLayer || [];
-  window.dataLayer.push(['consent', 'update', { analytics_storage: value }]);
+  gtag('consent', 'update', { analytics_storage: value });
 }
 
 /** Persist the choice in the first-party consent cookie. No-op on the server. */

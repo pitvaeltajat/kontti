@@ -22,6 +22,7 @@ export function GoogleTagManager({ gtmId, consent }: GoogleTagManagerProps) {
   const consentDefault = [
     'window.dataLayer = window.dataLayer || [];',
     'function gtag(){dataLayer.push(arguments);}',
+    'window.gtag = gtag;',
     "gtag('consent', 'default', {",
     "  ad_storage: 'denied',",
     "  ad_user_data: 'denied',",
