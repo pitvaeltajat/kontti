@@ -1,4 +1,4 @@
-# kontti: Pitkäjärven Vaeltajien verkkokauppa
+# kontti: Pitkäjärven Vaeltajien verkkokauppa joel
 
 Own web store for partiolippukunta Pitkäjärven Vaeltajat, replacing
 holvi.pitva.fi. Product catalog, events and Kammi bookings live in Postgres,
