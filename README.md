@@ -21,18 +21,21 @@ UI: **suomi**. Code, commits and comments: **englanti**.
 
 ## Local development
 
-```bash
-docker compose up -d postgres        # Postgres on localhost:5437
-cp .env.example .env.local           # then fill in what you have (see below)
+Needs Node.js 22 or newer, Docker and pnpm (`npm install -g pnpm`; it switches
+to the version pinned in `package.json` by itself).
 
+```bash
 pnpm install
-pnpm prisma migrate dev              # create schema + migrations
+cp .env.example .env                 # works as is; fill in integrations as needed
+docker compose up -d --wait          # Postgres on localhost:5437
+pnpm prisma migrate dev              # create the schema
 pnpm db:seed                         # seed the 3 categories + catalog
-pnpm dev                             # http://localhost:3000
+pnpm dev                             # http://localhost:3000, mail at :8005
 ```
 
-`.env` holds the same `DATABASE_URL` as `.env.local`. The Prisma CLI and the
-seed script read only `.env`.
+Then sign in on `/login` as `admin@example.com`, which the seed makes a
+superadmin. Keep the settings in `.env`, not `.env.local`: the Prisma CLI and
+the seed script read only `.env`. Paying needs real Stripe test keys (below).
 
 ### Signing in locally
 
@@ -40,7 +43,7 @@ Two options:
 
 1. **Google OAuth**: set `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET`
    (`AUTH_GOOGLE_*` or the Klapi-compatible `GOOGLE_CLIENT_*` names).
-2. **Dev login**: with `KAUPPA_DEV_LOGIN=1` (`.env.local` ships with it) the
+2. **Dev login**: with `KAUPPA_DEV_LOGIN=1` (on in `.env.example`) the
    `/login` page additionally offers a password-less sign-in with any
    `@example.com` address. It is ignored whenever `NODE_ENV` is `production`.
 
