@@ -264,3 +264,27 @@ export function kammiConfirmCopy(
     },
   };
 }
+
+/** 'YYYY-MM' + n months. */
+export function shiftMonth(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const total = y * 12 + (m - 1) + n;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
+}
+
+/**
+ * The admin calendar grid for 'YYYY-MM': whole Monday-first weeks of
+ * 'YYYY-MM-DD', padded with the neighbouring months' days.
+ */
+export function monthWeeks(month: string): string[][] {
+  const first = `${month}-01`;
+  const mondayOffset = (parseISODate(first).getUTCDay() + 6) % 7;
+  const last = addDays(`${shiftMonth(month, 1)}-01`, -1);
+  const weeks: string[][] = [];
+  for (let d = addDays(first, -mondayOffset); d <= last; ) {
+    const week: string[] = [];
+    for (let i = 0; i < 7; i++, d = addDays(d, 1)) week.push(d);
+    weeks.push(week);
+  }
+  return weeks;
+}
