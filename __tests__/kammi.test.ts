@@ -11,6 +11,8 @@ import {
   dayStatuses,
   validateBookingDates,
   rangeIsFree,
+  monthWeeks,
+  shiftMonth,
   type KammiPrices,
 } from '@/lib/kammi';
 import { eventToRange } from '@/lib/googleCalendar';
@@ -150,5 +152,26 @@ describe('validateBookingDates', () => {
     expect(validateBookingDates({ ...base, startISO: '2026-11-01', endISO: '2026-11-03' }).ok).toBe(false);
     expect(validateBookingDates({ ...base, startISO: '2026-12-20', endISO: '2026-12-20' }).ok).toBe(false);
     expect(validateBookingDates({ ...base, startISO: '2026-12-01', endISO: '2026-12-20' }).ok).toBe(false);
+  });
+});
+
+describe('monthWeeks / shiftMonth (admin calendar)', () => {
+  it('shifts across year boundaries', () => {
+    expect(shiftMonth('2026-12', 1)).toBe('2027-01');
+    expect(shiftMonth('2026-01', -1)).toBe('2025-12');
+  });
+
+  it('builds whole Monday-first weeks covering the month', () => {
+    // December 2026 starts on a Tuesday and ends on a Thursday.
+    const weeks = monthWeeks('2026-12');
+    expect(weeks).toHaveLength(5);
+    expect(weeks[0][0]).toBe('2026-11-30');
+    expect(weeks[0][1]).toBe('2026-12-01');
+    expect(weeks.at(-1)!.at(-1)).toBe('2027-01-03');
+    expect(weeks.every((w) => w.length === 7)).toBe(true);
+  });
+
+  it('starts on the 1st when the month begins on a Monday', () => {
+    expect(monthWeeks('2026-06')[0][0]).toBe('2026-06-01');
   });
 });
