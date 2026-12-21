@@ -48,6 +48,7 @@ import { NextRequest } from 'next/server';
 import { GET as start } from '@/app/api/holvi/oauth/start/route';
 import { GET as callback } from '@/app/api/holvi/oauth/callback/route';
 import { GET as clientJson } from '@/app/api/holvi/oauth/client.json/route';
+import { GET as rahisClientJson } from '@/app/api/holvi/oauth/rahis-client.json/route';
 
 const APP_URL = 'http://localhost:3000';
 const CLIENT_ID = `${APP_URL}/api/holvi/oauth/client.json`;
@@ -232,6 +233,17 @@ describe('GET /api/holvi/oauth/client.json', () => {
     expect(body.token_endpoint_auth_method).toBe('none');
     expect(body.scope).toBe('banking:read');
     expect(body).not.toHaveProperty('client_secret');
+    expect(JSON.stringify(body)).not.toContain('secret');
+  });
+});
+
+describe('GET /api/holvi/oauth/rahis-client.json', () => {
+  it('serves a separate loopback-only client with no secrets', async () => {
+    const body = await rahisClientJson().json();
+    expect(body.client_id).toBe(`${APP_URL}/api/holvi/oauth/rahis-client.json`);
+    expect(body.client_id).not.toBe(CLIENT_ID);
+    expect(body.redirect_uris).toEqual(['http://localhost:8976/callback']);
+    expect(body.scope).toBe('banking:read');
     expect(JSON.stringify(body)).not.toContain('secret');
   });
 });
