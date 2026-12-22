@@ -13,6 +13,7 @@ export function adminNavSections(superadmin: boolean): AdminNavSection[] {
       links: [
         { href: '/admin/events', label: 'Tapahtumat' },
         { href: '/admin/storefront', label: 'Etusivun järjestys' },
+        { href: '/admin/joining-fees', label: 'Liittymismaksut' },
         ...(superadmin
           ? [
               { href: '/admin/items', label: 'Tuotteet' },
