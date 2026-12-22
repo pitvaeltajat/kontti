@@ -4,12 +4,16 @@ import { resolveInvoiceTerm } from '@/lib/invoiceTerm';
 import { formatReference, referenceForInvoice } from '@/lib/reference';
 import { toISODate } from '@/lib/kammi';
 import { formatDateRange } from '@/lib/dates';
+import { invoiceInterestTerm, reminderInterestTerm } from '@/lib/lateInterest';
+import { REMINDER_TERM_DAYS } from '@/lib/paymentReminders';
 
 /**
  * Builds the invoice PDF for an event order or a Kammi booking from what is
  * stored, so the emailed attachment, the customer's download link and the admin
  * view are the same document. The invoice is dated by `invoiceSentAt` once it
  * has gone out, otherwise by `now` (the moment it is being sent).
+ * With `reminder` it is a payment reminder dated `now`: same sum and reference,
+ * a new last payment day.
  */
 
 type InvoiceSettingsRow = NonNullable<
@@ -56,6 +60,8 @@ async function build(args: {
   billTo: InvoicePdfData['billTo'];
   lines: InvoicePdfData['lines'];
   totalCents: number;
+  /** Set when this is a payment reminder sent at this moment. */
+  remindedAt?: Date;
 }): Promise<BuiltInvoice> {
   const seller = sellerFrom(args.settings);
   const payment = {
@@ -64,12 +70,18 @@ async function build(args: {
     bic: args.settings?.bic ?? '',
     reference: formatReference(referenceForInvoice(args.referenceBase)),
     amountCents: args.totalCents,
-    dueDate: args.dueDate,
+    dueDate: args.remindedAt
+      ? new Date(args.remindedAt.getTime() + REMINDER_TERM_DAYS * 86_400_000)
+      : args.dueDate,
+    lateInterest: args.remindedAt
+      ? reminderInterestTerm(args.issuedAt, args.dueDate, args.remindedAt)
+      : invoiceInterestTerm(args.issuedAt, args.dueDate),
   };
   const pdf = await renderInvoicePdf({
     seller,
     invoiceNumber: args.invoiceNumber,
-    issuedAt: args.issuedAt,
+    issuedAt: args.remindedAt ?? args.issuedAt,
+    reminder: Boolean(args.remindedAt),
     dueDate: args.dueDate,
     billTo: args.billTo,
     lines: args.lines,
@@ -85,6 +97,7 @@ const getSettings = () => prisma.invoiceSettings.findUnique({ where: { id: 'sing
 export async function buildOrderInvoice(
   where: { id: string } | { invoiceAccessToken: string },
   now = new Date(),
+  options: { reminder?: boolean } = {},
 ) {
   const order = await prisma.order.findFirst({
     where:
@@ -149,12 +162,17 @@ export async function buildOrderInvoice(
     billTo: { name: order.name, email: order.email },
     lines,
     totalCents: order.totalCents,
+    remindedAt: options.reminder ? now : undefined,
   });
   return { ...invoice, order, settings };
 }
 
 /** Invoice for a Kammi booking, addressed to the billing email when one was given. */
-export async function buildKammiInvoice(bookingId: string, now = new Date()) {
+export async function buildKammiInvoice(
+  bookingId: string,
+  now = new Date(),
+  options: { reminder?: boolean } = {},
+) {
   const booking = await prisma.kammiBooking.findUnique({
     where: { id: bookingId },
     select: {
@@ -192,6 +210,7 @@ export async function buildKammiInvoice(bookingId: string, now = new Date()) {
       },
     ],
     totalCents: booking.totalCents,
+    remindedAt: options.reminder ? now : undefined,
   });
   return { ...invoice, booking, recipient, settings };
 }

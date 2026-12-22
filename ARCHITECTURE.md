@@ -27,6 +27,22 @@ accounting class under `/admin/items`), so numbering, PDF, `/admin/orders` and
 the daily Holvi reconciliation are the shared ones. `Order.checkoutKey` blocks a
 second live invoice for the same member and address.
 
+## Payment reminders
+
+`/admin/reminders` (superadmin) lists every emailed, unpaid invoice (events,
+joining fees, Kammi) from 3 days past its due date. The list is a live query
+(`lib/paymentReminders.ts`), not stored. Nothing is sent until an admin approves
+the ticked rows: the action first runs the Holvi reconciliation and sends nothing
+if that fails, then claims each reminder atomically (`reminderCount`,
+`reminderSentAt`) before emailing. At most two reminders, the second 14 days after
+the first. A reminder keeps the original sum and reference, gives 7 more days and
+adds no fee. Part-paid invoices are listed but must be handled by hand.
+
+Late interest (`lib/lateInterest.ts`) is stated on invoices and reminders but
+never added to the sum. The percentage changes every half-year: **add the new
+Bank of Finland rate to `RATES` each June and December.** Without it the text
+refers to korkolaki with no percentage.
+
 ## Checkout flow
 
 1. The cart lives in the browser (`lib/cart.ts`): ids + quantities in

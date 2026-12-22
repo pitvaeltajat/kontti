@@ -19,9 +19,11 @@ import {
 export function SuperadminDashboard({
   data,
   period,
+  remindersDue,
 }: {
   data: SuperadminDashboardData;
   period: DashboardPeriod;
+  remindersDue: number;
 }) {
   const overdue = data.unpaidInvoices.overdue;
 
@@ -31,6 +33,17 @@ export function SuperadminDashboard({
       <p className="mb-6 mt-1 text-sm text-muted-foreground">
         Kaupan ja tapahtumien tilanne yhdellä silmäyksellä.
       </p>
+
+      {remindersDue > 0 && (
+        <Link
+          href="/admin/reminders"
+          className="mb-6 block rounded-lg border bg-warning px-4 py-3 text-sm font-medium text-warning-foreground hover:underline"
+        >
+          {remindersDue === 1
+            ? '1 maksumuistutus odottaa hyväksyntääsi'
+            : `${remindersDue} maksumuistutusta odottaa hyväksyntääsi`}
+        </Link>
+      )}
 
       <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <KpiTile

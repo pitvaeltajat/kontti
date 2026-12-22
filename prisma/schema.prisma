@@ -291,6 +291,9 @@ model Order {
   invoiceNumber       String?     @unique
   /// Set once a batch invoice has been emailed, so a retry skips it.
   invoiceSentAt       DateTime?
+  /// Payment reminders an admin has sent (0-2) and when the latest one went out.
+  reminderCount       Int         @default(0)
+  reminderSentAt      DateTime?
   paidAt              DateTime?
   refundedAt          DateTime?
   lines               OrderLine[]
@@ -391,6 +394,9 @@ model KammiBooking {
   invoiceNumber       String?   @unique
   invoiceDueAt        DateTime?
   invoiceSentAt       DateTime?
+  /// Payment reminders an admin has sent (0-2) and when the latest one went out.
+  reminderCount       Int         @default(0)
+  reminderSentAt      DateTime?
   termsAcceptedAt     DateTime?
   holviPayments       HolviPayment[]
 

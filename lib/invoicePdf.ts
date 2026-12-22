@@ -32,7 +32,11 @@ export type InvoicePdfData = {
     reference: string;
     amountCents: number;
     dueDate: Date;
+    /** Late-interest term, e.g. "9,5 % vuodessa 21.01.2027 alkaen (korkolaki)". */
+    lateInterest?: string | null;
   } | null;
+  /** Render a payment reminder: `dueDate` stays the original, `payment.dueDate` is the new one. */
+  reminder?: boolean;
   /** Render a paid receipt (KUITTI) instead of an invoice: no due date, no bank details. */
   receipt?: { paidAt: Date; method: string };
 };
@@ -61,7 +65,7 @@ const COL_UNIT = 465;
 const COL_TOTAL = RIGHT;
 
 const ROW_LINE_H = 12;
-const PAYMENT_H_INVOICE = 190;
+const PAYMENT_H_INVOICE = 204;
 /** A receipt has three rows and no barcode, so its box is shorter. */
 const PAYMENT_H_RECEIPT = 95;
 const TOTALS_H = 48;
@@ -75,7 +79,7 @@ const BARCODE_QUIET = 56.69;
 const BARCODE_FOOTPRINT_W = BARCODE_BAR_W + 2 * BARCODE_QUIET;
 const BARCODE_X = LEFT + (CONTENT_W - BARCODE_FOOTPRINT_W) / 2;
 const BARCODE_BARS_X = BARCODE_X + BARCODE_QUIET;
-const BARCODE_Y_OFFSET = 170;
+const BARCODE_Y_OFFSET = 184;
 
 /** Truncate with an ellipsis so a long line never runs off the page. */
 function fit(text: string, font: PDFFont, size: number, maxWidth: number): string {
@@ -230,11 +234,11 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
       ry -= leading;
     };
 
-    putRight(data.receipt ? 'KUITTI' : 'LASKU', 20, bold, PRIMARY, 20);
-    putRight(`Nro ${data.invoiceNumber}`, 9, courier, MUTED, 12);
+    putRight(data.receipt ? 'KUITTI' : data.reminder ? 'MUISTUTUS' : 'LASKU', 20, bold, PRIMARY, 20);
+    putRight(`${data.reminder ? 'Lasku' : 'Nro'} ${data.invoiceNumber}`, 9, courier, MUTED, 12);
     putRight(`Päiväys ${formatDate(data.issuedAt)}`, 9, font, MUTED, 12);
     if (data.receipt) putRight(`Maksettu ${formatDate(data.receipt.paidAt)}`, 9, font, MUTED, 12);
-    else putRight(`Eräpäivä ${formatDate(data.dueDate)}`, 9, font, MUTED, 12);
+    else putRight(`${data.reminder ? 'Erääntyi' : 'Eräpäivä'} ${formatDate(data.dueDate)}`, 9, font, MUTED, 12);
 
     // The divider sits below the TALLER column so the seller block can never
     // collide with the bill-to block.
@@ -247,7 +251,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
   const drawRunningHeader = (page: PDFPage) => {
     let y = height - MARGIN;
     draw(page, data.seller.legalName, { x: LEFT, y, size: 10, font: bold, maxWidth: 280 });
-    draw(page, `${data.receipt ? 'Kuitti' : 'Lasku'} ${data.invoiceNumber}`, {
+    draw(page, `${data.receipt ? 'Kuitti' : data.reminder ? 'Muistutus, lasku' : 'Lasku'} ${data.invoiceNumber}`, {
       x: RIGHT,
       y,
       size: 9,
@@ -422,8 +426,13 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
             ['IBAN', formatIban(data.payment.iban), courierBold],
             ['BIC', data.payment.bic, courierBold],
             ['Viitenumero', data.payment.reference, courierBold],
-            ['Eräpäivä', formatDate(data.payment.dueDate), bold],
+            [
+              data.reminder ? 'Maksettava viimeistään' : 'Eräpäivä',
+              formatDate(data.payment.dueDate),
+              bold,
+            ],
             ['Summa', formatCents(data.payment.amountCents), bold],
+            ['Viivästyskorko', data.payment.lateInterest ?? '', font],
           ];
     let py = startY - 38;
     for (const [label, value, valueFont] of rows) {
@@ -514,9 +523,17 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
     });
   };
 
+  // Paint the paper white: a PDF page is transparent, and a viewer in dark mode
+  // would otherwise show our dark text on its own dark background.
+  const addPage = () => {
+    const p = doc.addPage(A4);
+    p.drawRectangle({ x: 0, y: 0, width: A4[0], height: A4[1], color: rgb(1, 1, 1) });
+    return p;
+  };
+
   // ── Paginated layout ───────────────────────────────────────────────────────
   const pages: PDFPage[] = [];
-  let page = doc.addPage(A4);
+  let page = addPage();
   let y = height - MARGIN;
 
   y = drawHeader(page);
@@ -525,7 +542,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
 
   const startNewPage = () => {
     pages.push(page);
-    page = doc.addPage(A4);
+    page = addPage();
     y = drawRunningHeader(page);
     y = drawTableHeader(page, y);
   };
@@ -541,7 +558,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
   // Totals + payment are one atomic unit: never orphan the totals row.
   if (y - TOTALS_H - PAYMENT_H < contentBottom) {
     pages.push(page);
-    page = doc.addPage(A4);
+    page = addPage();
     y = drawRunningHeader(page);
   }
   y = drawTotals(page, y);
