@@ -523,9 +523,17 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
     });
   };
 
+  // Paint the paper white: a PDF page is transparent, and a viewer in dark mode
+  // would otherwise show our dark text on its own dark background.
+  const addPage = () => {
+    const p = doc.addPage(A4);
+    p.drawRectangle({ x: 0, y: 0, width: A4[0], height: A4[1], color: rgb(1, 1, 1) });
+    return p;
+  };
+
   // ── Paginated layout ───────────────────────────────────────────────────────
   const pages: PDFPage[] = [];
-  let page = doc.addPage(A4);
+  let page = addPage();
   let y = height - MARGIN;
 
   y = drawHeader(page);
@@ -534,7 +542,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
 
   const startNewPage = () => {
     pages.push(page);
-    page = doc.addPage(A4);
+    page = addPage();
     y = drawRunningHeader(page);
     y = drawTableHeader(page, y);
   };
@@ -550,7 +558,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Uint8Array
   // Totals + payment are one atomic unit: never orphan the totals row.
   if (y - TOTALS_H - PAYMENT_H < contentBottom) {
     pages.push(page);
-    page = doc.addPage(A4);
+    page = addPage();
     y = drawRunningHeader(page);
   }
   y = drawTotals(page, y);

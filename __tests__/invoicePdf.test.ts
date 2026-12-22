@@ -218,6 +218,13 @@ describe('renderInvoicePdf', () => {
     expect(doc.getPageCount()).toBe(1);
   });
 
+  it('paints a white page background so dark-mode viewers stay readable', async () => {
+    const doc = await PDFDocument.load(await renderInvoicePdf(fixture));
+    const firstFill = readPageContent(doc, 0).split(/^f$/m)[0];
+    expect(firstFill).toContain('1 1 1 rg');
+    expect(firstFill).toContain('595.28 841.89 l');
+  });
+
   it('renders a reminder with the original and the new date and the interest term', async () => {
     const lateInterest = '10 % vuodessa 22.01.2027 alkaen (korkolaki)';
     const bytes = await renderInvoicePdf({
