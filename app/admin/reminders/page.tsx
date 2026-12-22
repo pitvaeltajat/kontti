@@ -8,8 +8,10 @@ import { lateInterestPercent } from '@/lib/lateInterest';
 import {
   FIRST_REMINDER_DAYS,
   MAX_REMINDERS,
+  REMINDER_FEE_CENTS,
   SECOND_REMINDER_DAYS,
   listOverdueInvoices,
+  nextReminderFeeCents,
   type OverdueInvoice,
 } from '@/lib/paymentReminders';
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +32,12 @@ function StateBadge({ row }: { row: OverdueInvoice }) {
   return <Badge variant="secondary">Muistutettu {formatDate(row.reminderSentAt!)}</Badge>;
 }
 
+/** The fee the customer has been, or is about to be, asked for. */
+function feeCents(row: OverdueInvoice): number {
+  const asked = row.reminderCount >= MAX_REMINDERS || row.sendable;
+  return asked ? nextReminderFeeCents(row.reminderCount) : 0;
+}
+
 export default async function RemindersPage() {
   await requireSuperAdmin();
   const now = new Date();
@@ -44,8 +52,9 @@ export default async function RemindersPage() {
         <h1 className="text-2xl font-bold">Maksumuistutukset</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
           Lasku tulee listalle {FIRST_REMINDER_DAYS} päivää eräpäivän jälkeen. Toisen muistutuksen
-          voi lähettää {SECOND_REMINDER_DAYS} päivää ensimmäisen jälkeen. Mitään ei lähde ennen kuin
-          lähetät valitut.
+          voi lähettää {SECOND_REMINDER_DAYS} päivää ensimmäisen jälkeen, ja siihen lisätään{' '}
+          {formatCents(REMINDER_FEE_CENTS)} muistutusmaksu. Mitään ei lähde ennen kuin lähetät
+          valitut.
         </p>
       </div>
       {unmatched > 0 && (
@@ -105,7 +114,10 @@ export default async function RemindersPage() {
                       Lasku {row.invoiceNumber}
                     </a>
                     <StateBadge row={row} />
-                    <span className="font-medium">{formatCents(row.totalCents)}</span>
+                    <span className="font-medium">
+                      {formatCents(row.totalCents)}
+                      {feeCents(row) > 0 && ` + ${formatCents(feeCents(row))}`}
+                    </span>
                   </div>
                 </li>
               );

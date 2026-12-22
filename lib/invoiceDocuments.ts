@@ -12,8 +12,8 @@ import { REMINDER_TERM_DAYS } from '@/lib/paymentReminders';
  * stored, so the emailed attachment, the customer's download link and the admin
  * view are the same document. The invoice is dated by `invoiceSentAt` once it
  * has gone out, otherwise by `now` (the moment it is being sent).
- * With `reminder` it is a payment reminder dated `now`: same sum and reference,
- * a new last payment day.
+ * With `reminder` it is a payment reminder dated `now`: same reference, a new last
+ * payment day and possibly a reminder fee (`feeCents`).
  */
 
 type InvoiceSettingsRow = NonNullable<
@@ -62,14 +62,24 @@ async function build(args: {
   totalCents: number;
   /** Set when this is a payment reminder sent at this moment. */
   remindedAt?: Date;
+  /** Reminder fee added as its own row and to the sum. */
+  feeCents?: number;
 }): Promise<BuiltInvoice> {
   const seller = sellerFrom(args.settings);
+  const feeCents = args.feeCents ?? 0;
+  const totalCents = args.totalCents + feeCents;
+  const lines = feeCents
+    ? [
+        ...args.lines,
+        { name: 'Muistutusmaksu', quantity: 1, unitCents: feeCents, totalCents: feeCents },
+      ]
+    : args.lines;
   const payment = {
     accountHolder: args.settings?.accountHolder?.trim() || seller.legalName,
     iban: args.settings?.iban ?? '',
     bic: args.settings?.bic ?? '',
     reference: formatReference(referenceForInvoice(args.referenceBase)),
-    amountCents: args.totalCents,
+    amountCents: totalCents,
     dueDate: args.remindedAt
       ? new Date(args.remindedAt.getTime() + REMINDER_TERM_DAYS * 86_400_000)
       : args.dueDate,
@@ -84,8 +94,8 @@ async function build(args: {
     reminder: Boolean(args.remindedAt),
     dueDate: args.dueDate,
     billTo: args.billTo,
-    lines: args.lines,
-    totalCents: args.totalCents,
+    lines,
+    totalCents,
     payment,
   });
   return { pdf, invoiceNumber: args.invoiceNumber, dueDate: args.dueDate, payment };
@@ -97,7 +107,7 @@ const getSettings = () => prisma.invoiceSettings.findUnique({ where: { id: 'sing
 export async function buildOrderInvoice(
   where: { id: string } | { invoiceAccessToken: string },
   now = new Date(),
-  options: { reminder?: boolean } = {},
+  options: { reminder?: boolean; feeCents?: number } = {},
 ) {
   const order = await prisma.order.findFirst({
     where:
@@ -163,6 +173,7 @@ export async function buildOrderInvoice(
     lines,
     totalCents: order.totalCents,
     remindedAt: options.reminder ? now : undefined,
+    feeCents: options.feeCents,
   });
   return { ...invoice, order, settings };
 }
@@ -171,7 +182,7 @@ export async function buildOrderInvoice(
 export async function buildKammiInvoice(
   bookingId: string,
   now = new Date(),
-  options: { reminder?: boolean } = {},
+  options: { reminder?: boolean; feeCents?: number } = {},
 ) {
   const booking = await prisma.kammiBooking.findUnique({
     where: { id: bookingId },
@@ -211,6 +222,7 @@ export async function buildKammiInvoice(
     ],
     totalCents: booking.totalCents,
     remindedAt: options.reminder ? now : undefined,
+    feeCents: options.feeCents,
   });
   return { ...invoice, booking, recipient, settings };
 }

@@ -6,7 +6,13 @@ import { getUserRole, isSuperAdmin } from '@/lib/admin';
 import { currentActor, recordAudit } from '@/lib/audit-record';
 import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 import { reconcileHolviPayments } from '@/lib/holviReconcile';
-import { claimReminder, listOverdueInvoices, releaseReminder } from '@/lib/paymentReminders';
+import { formatCents } from '@/lib/money';
+import {
+  claimReminder,
+  listOverdueInvoices,
+  nextReminderFeeCents,
+  releaseReminder,
+} from '@/lib/paymentReminders';
 import { sendPaymentReminderEmail } from '@/lib/emails';
 import { reportError } from '@/lib/reportError';
 import type { ActionResult } from '@/lib/actions/admin';
@@ -57,6 +63,7 @@ export async function sendPaymentReminders(
       continue;
     }
     sent += 1;
+    const fee = nextReminderFeeCents(row.reminderCount);
     try {
       await recordAudit({
         actor,
@@ -64,7 +71,9 @@ export async function sendPaymentReminders(
         entityType: row.kind === 'order' ? 'order' : 'kammi_booking',
         entityId: row.id,
         entityLabel: row.invoiceNumber,
-        summary: `${row.reminderCount + 1}. maksumuistutus laskusta ${row.invoiceNumber} lähetettiin.`,
+        summary: `${row.reminderCount + 1}. maksumuistutus laskusta ${row.invoiceNumber} lähetettiin${
+          fee ? ` (muistutusmaksu ${formatCents(fee)})` : ''
+        }.`,
       });
     } catch (err) {
       await reportError('Audit payment_reminder epäonnistui:', err);
