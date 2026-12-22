@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { isSuperAdmin } from '@/lib/admin';
 import { requireEventAdmin } from '@/lib/admin-guard';
 import { DASHBOARD_PERIODS, type DashboardPeriod } from '@/lib/dashboard';
+import { listOverdueInvoices } from '@/lib/paymentReminders';
 import { loadEventAdminDashboard, loadSuperadminDashboard } from '@/lib/dashboard-data';
 import { SuperadminDashboard } from '@/components/admin/superadmin-dashboard';
 import { EventAdminDashboard } from '@/components/admin/event-admin-dashboard';
@@ -25,8 +26,12 @@ export default async function AdminDashboardPage({
     : 'month';
 
   if (isSuperAdmin(role)) {
-    const data = await loadSuperadminDashboard(period);
-    return <SuperadminDashboard data={data} period={period} />;
+    const [data, overdue] = await Promise.all([
+      loadSuperadminDashboard(period),
+      listOverdueInvoices(),
+    ]);
+    const remindersDue = overdue.filter((row) => row.sendable).length;
+    return <SuperadminDashboard data={data} period={period} remindersDue={remindersDue} />;
   }
 
   const data = await loadEventAdminDashboard();

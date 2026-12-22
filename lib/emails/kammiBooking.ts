@@ -371,6 +371,7 @@ export async function sendKammiInvoiceEmail(bookingId: string): Promise<void> {
       ${payment.reference ? `Viitenumero: ${escapeHtml(payment.reference)}<br>` : ''}
       Eräpäivä: ${fi(toISODate(dueDate))}<br>
       Summa: ${formatCents(booking.totalCents)}
+      ${payment.lateInterest ? `<br>Viivästyskorko: ${escapeHtml(payment.lateInterest)}` : ''}
     </div>
   `);
 

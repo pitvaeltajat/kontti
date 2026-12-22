@@ -46,6 +46,7 @@ export const AUDIT_ACTIONS: Record<string, { label: string; category: AuditCateg
   'order.payment_cancelled': { label: 'Tapahtumamaksu peruttu', category: 'orders' },
   'order.receipt_email_set': { label: 'Kuittisähköposti asetettu', category: 'orders' },
   'order.joining_fee_invoice': { label: 'Liittymismaksu laskutettu', category: 'orders' },
+  'order.payment_reminder': { label: 'Maksumuistutus lähetetty', category: 'orders' },
 
   'event.create': { label: 'Tapahtuma luotu', category: 'events' },
   'event.update': { label: 'Tapahtuma muokattu', category: 'events' },
@@ -78,6 +79,7 @@ export const AUDIT_ACTIONS: Record<string, { label: string; category: AuditCateg
   'kammi.booking_created': { label: 'Varaus luotu', category: 'kammi' },
   'kammi.booking_confirmed': { label: 'Varaus vahvistettu', category: 'kammi' },
   'kammi.booking_cancelled': { label: 'Varaus peruttu', category: 'kammi' },
+  'kammi.payment_reminder': { label: 'Maksumuistutus lähetetty', category: 'kammi' },
   'kammi.settings_update': { label: 'Kammi-asetukset muutettu', category: 'kammi' },
 
   'settings.site_update': { label: 'Etusivun banneri muutettu', category: 'settings' },

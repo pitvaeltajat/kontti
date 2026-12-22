@@ -31,6 +31,7 @@ export {
   sendKammiInvoiceEmail,
   type KammiEmailData,
 } from './kammiBooking';
+export { sendPaymentReminderEmail } from './paymentReminder';
 export { SUBJECT_PREFIX } from './ses-client';
 export type { EmailAttachment } from './ses-client';
 export type { EmailContent } from './layout';

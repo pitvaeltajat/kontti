@@ -35,7 +35,10 @@ export function adminNavSections(superadmin: boolean): AdminNavSection[] {
           },
           {
             label: 'Maksut',
-            links: [{ href: '/admin/holvi', label: 'Holvi' }],
+            links: [
+              { href: '/admin/holvi', label: 'Holvi' },
+              { href: '/admin/reminders', label: 'Maksumuistutukset' },
+            ],
           },
           {
             label: 'Kammi',

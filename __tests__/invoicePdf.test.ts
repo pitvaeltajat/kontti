@@ -218,6 +218,20 @@ describe('renderInvoicePdf', () => {
     expect(doc.getPageCount()).toBe(1);
   });
 
+  it('renders a reminder with the original and the new date and the interest term', async () => {
+    const lateInterest = '10 % vuodessa 22.01.2027 alkaen (korkolaki)';
+    const bytes = await renderInvoicePdf({
+      ...fixture,
+      reminder: true,
+      payment: { ...fixture.payment!, dueDate: new Date('2027-01-17T10:00:00Z'), lateInterest },
+    });
+    const doc = await PDFDocument.load(bytes);
+    const texts = extractPlacements(readPageContent(doc, 0)).map((p) => p.text);
+    expect(texts).toEqual(
+      expect.arrayContaining(['MUISTUTUS', 'Erääntyi 14.12.2026', '17.01.2027', lateInterest]),
+    );
+  });
+
   it('renders a receipt with KUITTI and no bank details', async () => {
     const bytes = await renderInvoicePdf({
       ...fixture,

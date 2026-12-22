@@ -328,6 +328,7 @@ export async function sendEventInvoiceEmail(
       ${payment.reference ? `Viitenumero: ${escapeHtml(payment.reference)}<br>` : ''}
       Eräpäivä: ${formatInvoiceDate(dueDate)}<br>
       Summa: ${formatCents(order.totalCents)}
+      ${payment.lateInterest ? `<br>Viivästyskorko: ${escapeHtml(payment.lateInterest)}` : ''}
     </div>
     ${renderButton(publicUrl(), 'Takaisin Konttiin')}
   `);
