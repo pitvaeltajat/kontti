@@ -288,7 +288,10 @@ const formatInvoiceDate = formatDate;
  * invoice (troop's own IBAN + domestic reference) details inline in the body. No-op
  * without a buyer email or configured invoice payment settings.
  */
-export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
+export async function sendEventInvoiceEmail(
+  orderId: string,
+  options: { intro?: string; replyToSeller?: boolean } = {},
+): Promise<void> {
   const built = await buildOrderInvoice({ id: orderId });
   const to = built?.order.email;
   if (!built || !to || !isInvoicePaymentConfigured(built.settings)) return;
@@ -298,7 +301,7 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
   const html = renderEmail(`
     <h1>Lasku ${escapeHtml(invoiceNumber)}</h1>
     <p>${greeting}</p>
-    <p>kiitos ilmoittautumisesta. Lasku on liitteenä (PDF). Voit maksaa sen tilisiirtona:</p>
+    <p>${escapeHtml(options.intro ?? 'kiitos ilmoittautumisesta.')} Lasku on liitteenä (PDF). Voit maksaa sen tilisiirtona:</p>
     ${renderLinesTable({
       id: order.id,
       name: order.name,
@@ -329,11 +332,17 @@ export async function sendEventInvoiceEmail(orderId: string): Promise<void> {
     ${renderButton(publicUrl(), 'Takaisin Konttiin')}
   `);
 
-  await sendEmail(to, `Lasku ${invoiceNumber}`, html, [
-    {
-      filename: `lasku-${invoiceNumber}.pdf`,
-      content: Buffer.from(pdf),
-      contentType: 'application/pdf',
-    },
-  ]);
+  await sendEmail(
+    to,
+    `Lasku ${invoiceNumber}`,
+    html,
+    [
+      {
+        filename: `lasku-${invoiceNumber}.pdf`,
+        content: Buffer.from(pdf),
+        contentType: 'application/pdf',
+      },
+    ],
+    options.replyToSeller ? { replyTo: built.settings?.email || undefined } : {},
+  );
 }

@@ -18,6 +18,15 @@ Category 1──n Item 1──n OrderLine n──1 Order
 - **OrderLine**: a snapshot of what was bought (`name`, `priceCents`,
   `quantity`). Renaming or deleting an item later never rewrites history.
 
+## Joining fees
+
+`/admin/joining-fees` (event admins and up) takes a new member's name and billing
+email and emails a joining-fee invoice at once. It is an ordinary `Order` on the
+hidden, inactive `liittymismaksu` item (created on first use; edit its price and
+accounting class under `/admin/items`), so numbering, PDF, `/admin/orders` and
+the daily Holvi reconciliation are the shared ones. `Order.checkoutKey` blocks a
+second live invoice for the same member and address.
+
 ## Checkout flow
 
 1. The cart lives in the browser (`lib/cart.ts`): ids + quantities in
