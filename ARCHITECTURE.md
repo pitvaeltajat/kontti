@@ -35,8 +35,10 @@ joining fees, Kammi) from 3 days past its due date. The list is a live query
 the ticked rows: the action first runs the Holvi reconciliation and sends nothing
 if that fails, then claims each reminder atomically (`reminderCount`,
 `reminderSentAt`) before emailing. At most two reminders, the second 14 days after
-the first. A reminder keeps the original sum and reference, gives 7 more days and
-adds no fee. Part-paid invoices are listed but must be handled by hand.
+the first. A reminder keeps the original reference and gives 7 more days. The
+second one adds a 5 € fee (`REMINDER_FEE_CENTS`, the legal maximum for consumers).
+The fee is not stored on the order: Holvi still settles the invoice when the original
+sum arrives, and Kontti's reports do not include the fee. Part-paid invoices are listed but must be handled by hand.
 
 Late interest (`lib/lateInterest.ts`) is stated on invoices and reminders but
 never added to the sum. The percentage changes every half-year: **add the new

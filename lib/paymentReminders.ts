@@ -8,6 +8,17 @@ export const SECOND_REMINDER_DAYS = 14;
 export const MAX_REMINDERS = 2;
 /** How long the customer gets to pay after a reminder. */
 export const REMINDER_TERM_DAYS = 7;
+/**
+ * Added to the second reminder only. This is the legal maximum for a consumer, and
+ * a fee is allowed only 14 days after the due date and after the previous reminder;
+ * the second reminder always meets both.
+ */
+export const REMINDER_FEE_CENTS = 500;
+
+/** The fee on the next reminder of an invoice that has had `reminderCount` so far. */
+export function nextReminderFeeCents(reminderCount: number): number {
+  return reminderCount >= 1 ? REMINDER_FEE_CENTS : 0;
+}
 
 export type ReminderKind = 'order' | 'kammi';
 

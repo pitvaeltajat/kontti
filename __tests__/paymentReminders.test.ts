@@ -36,7 +36,7 @@ vi.mock('@/lib/emails', () => ({ sendPaymentReminderEmail: m.sendEmail }));
 vi.mock('@/lib/reportError', () => ({ reportError: vi.fn() }));
 
 import { sendPaymentReminders } from '@/lib/actions/paymentReminders';
-import { isReminderDue } from '@/lib/paymentReminders';
+import { isReminderDue, nextReminderFeeCents } from '@/lib/paymentReminders';
 import { invoiceInterestTerm, reminderInterestTerm } from '@/lib/lateInterest';
 
 const DAY = 86_400_000;
@@ -135,6 +135,15 @@ describe('sendPaymentReminders', () => {
     m.orderUpdateMany.mockResolvedValue({ count: 0 });
     await sendPaymentReminders({}, form('order:o1'));
     expect(m.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('adds the 5 € fee to the second reminder only', async () => {
+    expect(nextReminderFeeCents(0)).toBe(0);
+    expect(nextReminderFeeCents(1)).toBe(500);
+    m.orderFindMany.mockResolvedValue([order({ reminderCount: 1, reminderSentAt: ago(14) })]);
+    await sendPaymentReminders({}, form('order:o1', 'kammi:k1'));
+    const summaries = m.recordAudit.mock.calls.map(([row]) => row.summary);
+    expect(summaries.filter((text) => text.includes('muistutusmaksu 5,00'))).toHaveLength(1);
   });
 
   it('gives the claim back when the email fails', async () => {
