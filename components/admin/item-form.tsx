@@ -267,6 +267,7 @@ export function ItemForm({
     apply: applyItemDraft,
     recordUpdatedAt,
   });
+  const { touch } = draft;
 
   const nameInvalid = !name.trim();
   const stockInvalid = !isEvent && stock.trim() !== '' && !/^\d+$/.test(stock.trim());
@@ -290,9 +291,9 @@ export function ItemForm({
 
   useEffect(() => {
     if (state?.error || isStaleDeploy(state)) {
-      draft.touch();
+      touch();
     }
-  }, [state, draft.touch]);
+  }, [state, touch]);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     setTouched({ name: true, stock: true });
