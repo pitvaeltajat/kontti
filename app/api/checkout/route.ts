@@ -1,3 +1,4 @@
+import type { Order } from '@prisma/client';
 import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
@@ -32,6 +33,115 @@ import { recordAudit } from '@/lib/audit-record';
 import { shortOrderId } from '@/lib/audit';
 import { formatCents } from '@/lib/money';
 
+type ReplayableOrder = {
+  id: string;
+  status: string;
+  paymentToken: string | null;
+  stripeSessionId: string | null;
+  totalCents: number;
+  invoiceUrl: string | null;
+  invoiceAccessToken: string | null;
+  invoicePdfUrl: string | null;
+  lines: { item: { isEvent: boolean } }[];
+};
+
+/**
+ * Replays the response for an order that already exists for a checkout key.
+ * Returns the response to send, or null when the caller should continue and
+ * create a fresh order (a deliberate payment-method switch cancelled the old
+ * one and released the key).
+ */
+async function replayExistingOrder(
+  existing: ReplayableOrder,
+  payload: { paymentMethod?: unknown },
+  checkoutKey: string | null,
+): Promise<NextResponse | null> {
+  if (payload.paymentMethod === 'deferred_event' && existing.paymentToken) {
+    return NextResponse.json({
+      paymentMethod: 'deferred_event',
+      orderId: existing.id,
+      paymentToken: existing.paymentToken,
+    });
+  }
+
+  const isEventOrder =
+    existing.lines.length > 0 && existing.lines.every((line) => line.item.isEvent);
+  const switchingToDeferred =
+    payload.paymentMethod === 'deferred_event' &&
+    isEventOrder &&
+    existing.status === 'RECEIVED' &&
+    !existing.paymentToken &&
+    Boolean(existing.stripeSessionId);
+  const switchingToCard =
+    payload.paymentMethod !== 'deferred_event' &&
+    isEventOrder &&
+    existing.status === 'RECEIVED' &&
+    Boolean(existing.paymentToken) &&
+    !existing.stripeSessionId;
+
+  if (switchingToDeferred || switchingToCard) {
+    if (existing.stripeSessionId) {
+      const session = await getStripe().checkout.sessions.retrieve(existing.stripeSessionId);
+      if (session.status === 'complete') {
+        return NextResponse.json({
+          paymentMethod: 'elements',
+          clientSecret: session.client_secret,
+          checkoutSessionId: session.id,
+        });
+      }
+      if (session.status === 'open') await getStripe().checkout.sessions.expire(session.id);
+    }
+
+    const cancelled = await prisma.order.updateMany({
+      where: {
+        id: existing.id,
+        status: 'RECEIVED',
+        checkoutKey,
+        stripeSessionId: existing.stripeSessionId,
+      },
+      data: {
+        status: 'CANCELLED',
+        stripeSessionId: null,
+        paymentToken: null,
+        checkoutKey: null,
+        paymentLinkEmailSentAt: null,
+      },
+    });
+    if (cancelled.count !== 1) {
+      return NextResponse.json(
+        { error: 'Maksutavan vaihto epäonnistui. Yritä uudelleen.' },
+        { status: 409 },
+      );
+    }
+    return null;
+  }
+
+  if (existing.stripeSessionId) {
+    const session = await getStripe().checkout.sessions.retrieve(existing.stripeSessionId);
+    return NextResponse.json({
+      paymentMethod: 'elements',
+      orderId: existing.id,
+      clientSecret: session.client_secret,
+      checkoutSessionId: session.id,
+    });
+  } else if (existing.status === 'PAID' && existing.totalCents === 0) {
+    return NextResponse.json({ paymentMethod: 'free', orderId: existing.id });
+  } else if (existing.invoiceUrl || existing.invoiceAccessToken) {
+    return NextResponse.json({
+      paymentMethod: 'invoice',
+      orderId: existing.id,
+      invoiceAccessToken: existing.invoiceAccessToken,
+      invoiceUrl: existing.invoiceUrl,
+      invoicePdfUrl: existing.invoicePdfUrl,
+    });
+  } else {
+    return NextResponse.json(
+      { error: 'Maksu on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
+      { status: 409 },
+    );
+  }
+}
+
 /**
  * Creates an Order row and a Stripe Checkout Session for the cart. Prices,
  * stock and any item question answers are re-validated against the database.
@@ -59,98 +169,13 @@ export async function POST(req: Request) {
       ? payload.requestKey
       : null;
   if (checkoutKey) {
-    let existing = await prisma.order.findUnique({
+    const existing = await prisma.order.findUnique({
       where: { checkoutKey },
       include: { lines: { select: { item: { select: { isEvent: true } } } } },
     });
     if (existing) {
-      if (payload.paymentMethod === 'deferred_event' && existing.paymentToken) {
-        return NextResponse.json({
-          paymentMethod: 'deferred_event',
-          orderId: existing.id,
-          paymentToken: existing.paymentToken,
-        });
-      }
-
-      const isEventOrder =
-        existing.lines.length > 0 && existing.lines.every((line) => line.item.isEvent);
-      const switchingToDeferred =
-        payload.paymentMethod === 'deferred_event' &&
-        isEventOrder &&
-        existing.status === 'RECEIVED' &&
-        !existing.paymentToken &&
-        Boolean(existing.stripeSessionId);
-      const switchingToCard =
-        payload.paymentMethod !== 'deferred_event' &&
-        isEventOrder &&
-        existing.status === 'RECEIVED' &&
-        Boolean(existing.paymentToken) &&
-        !existing.stripeSessionId;
-
-      if (switchingToDeferred || switchingToCard) {
-        if (existing.stripeSessionId) {
-          const session = await getStripe().checkout.sessions.retrieve(existing.stripeSessionId);
-          if (session.status === 'complete') {
-            return NextResponse.json({
-              paymentMethod: 'elements',
-              clientSecret: session.client_secret,
-              checkoutSessionId: session.id,
-            });
-          }
-          if (session.status === 'open') await getStripe().checkout.sessions.expire(session.id);
-        }
-
-        const cancelled = await prisma.order.updateMany({
-          where: {
-            id: existing.id,
-            status: 'RECEIVED',
-            checkoutKey,
-            stripeSessionId: existing.stripeSessionId,
-          },
-          data: {
-            status: 'CANCELLED',
-            stripeSessionId: null,
-            paymentToken: null,
-            checkoutKey: null,
-            paymentLinkEmailSentAt: null,
-          },
-        });
-        if (cancelled.count !== 1) {
-          return NextResponse.json(
-            { error: 'Maksutavan vaihto epäonnistui. Yritä uudelleen.' },
-            { status: 409 },
-          );
-        }
-        existing = null;
-      }
-
-      if (!existing) {
-        // The cancelled order has released the idempotency key. Continue by
-        // creating a fresh order for the newly selected payment method.
-      } else if (existing.stripeSessionId) {
-        const session = await getStripe().checkout.sessions.retrieve(existing.stripeSessionId);
-        return NextResponse.json({
-          paymentMethod: 'elements',
-          orderId: existing.id,
-          clientSecret: session.client_secret,
-          checkoutSessionId: session.id,
-        });
-      } else if (existing.status === 'PAID' && existing.totalCents === 0) {
-        return NextResponse.json({ paymentMethod: 'free', orderId: existing.id });
-      } else if (existing.invoiceUrl || existing.invoiceAccessToken) {
-        return NextResponse.json({
-          paymentMethod: 'invoice',
-          orderId: existing.id,
-          invoiceAccessToken: existing.invoiceAccessToken,
-          invoiceUrl: existing.invoiceUrl,
-          invoicePdfUrl: existing.invoicePdfUrl,
-        });
-      } else {
-        return NextResponse.json(
-          { error: 'Maksu on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
-          { status: 409 },
-        );
-      }
+      const replay = await replayExistingOrder(existing, payload, checkoutKey);
+      if (replay) return replay;
     }
   }
 
@@ -389,44 +414,65 @@ export async function POST(req: Request) {
     );
   }
 
-  const order = await prisma.order.create({
-    data: {
-      status: 'RECEIVED',
-      email,
-      name,
-      totalCents,
-      checkoutKey: checkoutKey ?? undefined,
-      invoiceAccessToken: invoiceRequested ? randomUUID() : undefined,
-      paymentToken: deferredEventPayment ? randomUUID() : undefined,
-      lines: {
-        create: result.lines.map((line, index) => {
-          const snapshots = answerResult.snapshotsByItem[line.itemId] ?? [];
-          const isEvent = line.isEvent;
-          const priced = eventLinePricing[index];
-          return {
-            itemId: line.itemId,
-            variantId: line.variantId,
-            variantName: line.variantName,
-            name: line.name,
-            priceCents: line.priceCents,
-            quantity: line.quantity,
-            answers: isEvent ? [] : snapshots,
-            ...(isEvent && priced
-              ? {
-                  participants: {
-                    create: priced.participants.map((participant) => ({
-                      name: participant.name,
-                      answers: participant.snapshots,
-                      priceCents: participant.priceCents,
-                    })),
-                  },
-                }
-              : {}),
-          };
-        }),
+  let order: Order;
+  try {
+    order = await prisma.order.create({
+      data: {
+        status: 'RECEIVED',
+        email,
+        name,
+        totalCents,
+        checkoutKey: checkoutKey ?? undefined,
+        invoiceAccessToken: invoiceRequested ? randomUUID() : undefined,
+        paymentToken: deferredEventPayment ? randomUUID() : undefined,
+        lines: {
+          create: result.lines.map((line, index) => {
+            const snapshots = answerResult.snapshotsByItem[line.itemId] ?? [];
+            const isEvent = line.isEvent;
+            const priced = eventLinePricing[index];
+            return {
+              itemId: line.itemId,
+              variantId: line.variantId,
+              variantName: line.variantName,
+              name: line.name,
+              priceCents: line.priceCents,
+              quantity: line.quantity,
+              answers: isEvent ? [] : snapshots,
+              ...(isEvent && priced
+                ? {
+                    participants: {
+                      create: priced.participants.map((participant) => ({
+                        name: participant.name,
+                        answers: participant.snapshots,
+                        priceCents: participant.priceCents,
+                      })),
+                    },
+                  }
+                : {}),
+            };
+          }),
+        },
       },
-    },
-  });
+    });
+  } catch (err) {
+    // A concurrent request with the same checkout key won the insert race.
+    // Replay its order instead of surfacing the unique-constraint error.
+    if (checkoutKey && (err as { code?: string }).code === 'P2002') {
+      const existing = await prisma.order.findUnique({
+        where: { checkoutKey },
+        include: { lines: { select: { item: { select: { isEvent: true } } } } },
+      });
+      if (existing) {
+        const replay = await replayExistingOrder(existing, payload, checkoutKey);
+        if (replay) return replay;
+      }
+      return NextResponse.json(
+        { error: 'Maksu on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   const auditOrderCreated = async () => {
     try {
@@ -597,6 +643,24 @@ export async function POST(req: Request) {
       checkoutSessionId: session.id,
     });
   } catch (err) {
+    // A concurrent request is already creating this order's Stripe session.
+    // Keep the order and replay the stored session if it has landed.
+    if ((err as { code?: string }).code === 'idempotency_key_in_use') {
+      const current = await prisma.order.findUnique({ where: { id: order.id } });
+      if (current?.stripeSessionId) {
+        const session = await getStripe().checkout.sessions.retrieve(current.stripeSessionId);
+        return NextResponse.json({
+          paymentMethod: 'elements',
+          orderId: order.id,
+          clientSecret: session.client_secret,
+          checkoutSessionId: session.id,
+        });
+      }
+      return NextResponse.json(
+        { error: 'Maksu on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
+        { status: 409 },
+      );
+    }
     // Roll the order back so an unconfigured/errored Stripe does not litter
     // the admin with abandoned orders.
     await prisma.order.delete({ where: { id: order.id } }).catch(() => {});

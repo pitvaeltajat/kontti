@@ -1,3 +1,4 @@
+import type Stripe from 'stripe';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getStripe, CHECKOUT_PAYMENT_METHOD_TYPES } from '@/lib/stripe';
@@ -45,26 +46,49 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         checkoutSessionId: session.id,
       });
   }
-  const session = await stripe.checkout.sessions.create(
-    {
-      mode: 'payment',
-      ui_mode: 'elements',
-      allowed_payment_method_types: [...CHECKOUT_PAYMENT_METHOD_TYPES],
-      line_items: order.lines.map((line) => ({
-        quantity: line.quantity,
-        price_data: {
-          currency: 'eur',
-          unit_amount: line.priceCents,
-          product_data: { name: line.name },
-        },
-      })),
-      customer_email: email ?? order.email ?? undefined,
-      metadata: { orderId: order.id },
-      return_url: `${appUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
-      locale: 'fi',
-    },
-    { idempotencyKey: `event-payment:${order.id}` },
-  );
+  let session: Stripe.Checkout.Session;
+  try {
+    session = await stripe.checkout.sessions.create(
+      {
+        mode: 'payment',
+        ui_mode: 'elements',
+        allowed_payment_method_types: [...CHECKOUT_PAYMENT_METHOD_TYPES],
+        line_items: order.lines.map((line) => ({
+          quantity: line.quantity,
+          price_data: {
+            currency: 'eur',
+            unit_amount: line.priceCents,
+            product_data: { name: line.name },
+          },
+        })),
+        customer_email: email ?? order.email ?? undefined,
+        metadata: { orderId: order.id },
+        return_url: `${appUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
+        locale: 'fi',
+      },
+      { idempotencyKey: `event-payment:${order.id}` },
+    );
+  } catch (err) {
+    // A concurrent request is already creating this order's Stripe session.
+    // Replay the stored session if it has landed instead of failing.
+    if ((err as { code?: string }).code === 'idempotency_key_in_use') {
+      const current = await prisma.order.findUnique({ where: { id: order.id } });
+      if (current?.stripeSessionId) {
+        const existing = await stripe.checkout.sessions.retrieve(current.stripeSessionId);
+        if (existing.client_secret) {
+          return NextResponse.json({
+            clientSecret: existing.client_secret,
+            checkoutSessionId: existing.id,
+          });
+        }
+      }
+      return NextResponse.json(
+        { error: 'Maksu on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
   if (!session.client_secret) throw new Error('Stripe ei palauttanut checkout-avainta.');
   await prisma.order.update({
     where: { id: order.id },
