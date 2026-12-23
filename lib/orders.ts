@@ -26,27 +26,10 @@ export async function markOrderPaid(
       where: { id: orderId },
       include: { lines: true },
     });
-    if (!order || ['PAID', 'COMPLETED', 'CANCELLED'].includes(order.status)) return false;
+    if (!order) return false;
 
-    const itemRows = await tx.item.findMany({
-      where: { id: { in: order.lines.map((line) => line.itemId) } },
-      select: { id: true, stock: true },
-    });
-    const stockById = new Map(itemRows.map((item) => [item.id, item.stock]));
-
-    for (const line of order.lines) {
-      if (stockById.get(line.itemId) === null) continue;
-      const updated = await tx.item.updateMany({
-        where: { id: line.itemId, stock: { gte: line.quantity } },
-        data: { stock: { decrement: line.quantity } },
-      });
-      if (updated.count !== 1) {
-        throw new Error(`Varasto muuttui maksun aikana tuotteelle ${line.itemId}`);
-      }
-    }
-
-    await tx.order.update({
-      where: { id: order.id },
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: 'RECEIVED' },
       data: {
         status: 'PAID',
         paidAt: new Date(),
@@ -71,6 +54,25 @@ export async function markOrderPaid(
           null,
       },
     });
+    if (claimed.count !== 1) return false;
+
+    const itemRows = await tx.item.findMany({
+      where: { id: { in: order.lines.map((line) => line.itemId) } },
+      select: { id: true, stock: true },
+    });
+    const stockById = new Map(itemRows.map((item) => [item.id, item.stock]));
+
+    for (const line of order.lines) {
+      if (stockById.get(line.itemId) === null) continue;
+      const updated = await tx.item.updateMany({
+        where: { id: line.itemId, stock: { gte: line.quantity } },
+        data: { stock: { decrement: line.quantity } },
+      });
+      if (updated.count !== 1) {
+        throw new Error(`Varasto muuttui maksun aikana tuotteelle ${line.itemId}`);
+      }
+    }
+
     return true;
   });
 }
