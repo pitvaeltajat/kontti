@@ -1,9 +1,17 @@
 'use client';
 
-import { useEffect, useState, useActionState } from 'react';
+import { useEffect, useRef, useState, useActionState } from 'react';
 import Link from 'next/link';
 import { saveInvoiceSettings } from '@/lib/actions/invoice';
 import { formatIban } from '@/lib/iban';
+import { type DraftValues } from '@/lib/formDraft';
+import { useFormDraft } from '@/lib/useFormDraft';
+import { guardAction, isStaleDeploy } from '@/lib/staleDeploy';
+import {
+  DraftRestoreBanner,
+  DraftStatusLine,
+  StaleDeployAlert,
+} from '@/components/admin/form-draft-ui';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Field, FormError, describedBy } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -33,18 +41,56 @@ type FormState = Omit<InvoiceSettingsValues, 'termDays'> & { termDays: string };
 
 const VAT_STATUSES = ['Ei ALV-rekisterissä', 'ALV-rekisterissä'];
 
-export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsValues }) {
-  const [state, action, pending] = useActionState(saveInvoiceSettings, undefined);
+const guardedSaveInvoiceSettings = guardAction(saveInvoiceSettings);
+
+export function InvoiceSettingsForm({
+  settings,
+  currentUserEmail,
+  recordUpdatedAt,
+}: {
+  settings: InvoiceSettingsValues;
+  /** Signed-in admin's email; scopes the local draft to this person. */
+  currentUserEmail: string;
+  /** ISO timestamp of the loaded record, for draft-vs-record skew detection. */
+  recordUpdatedAt?: string | null;
+}) {
+  const [state, action, pending] = useActionState(guardedSaveInvoiceSettings, undefined);
   const [values, setValues] = useState<FormState>({
     ...settings,
     vatStatus: settings.vatStatus || VAT_STATUSES[0],
     termDays: String(settings.termDays),
   });
   const { success } = useToast();
+  const formRef = useRef<HTMLFormElement | null>(null);
+
+  const draft = useFormDraft({
+    form: 'invoice-settings',
+    recordId: 'singleton',
+    user: currentUserEmail,
+    formRef,
+    apply: applyInvoiceDraft,
+    recordUpdatedAt,
+  });
+  const { clear } = draft;
 
   useEffect(() => {
-    if (state?.ok) success('Laskutusasetukset tallennettu');
-  }, [state, success]);
+    if (state?.ok) {
+      clear();
+      success('Laskutusasetukset tallennettu');
+    }
+  }, [state, success, clear]);
+
+  function applyInvoiceDraft(draftValues: DraftValues) {
+    setValues((current) => {
+      const next = { ...current };
+      for (const key of Object.keys(next) as (keyof FormState)[]) {
+        const value = draftValues[key];
+        if (value === undefined) continue;
+        next[key] = Array.isArray(value) ? (value[0] ?? '') : value;
+      }
+      return next;
+    });
+  }
 
   const set =
     (key: keyof FormState) =>
@@ -52,7 +98,17 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
       setValues((current) => ({ ...current, [key]: event.target.value }));
 
   return (
-    <form action={action}>
+    <form ref={formRef} action={action} className="space-y-5">
+      {isStaleDeploy(state) && <StaleDeployAlert />}
+      {draft.pending && (
+        <DraftRestoreBanner
+          mode="edit"
+          savedAt={draft.pending.savedAt}
+          recordChanged={draft.recordChanged}
+          onRestore={draft.restore}
+          onDiscard={draft.discard}
+        />
+      )}
       <div className="grid gap-5 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:items-start">
         <div className="space-y-5">
           <section className="space-y-4 rounded-lg border bg-card p-5 shadow-sm">
@@ -263,6 +319,7 @@ export function InvoiceSettingsForm({ settings }: { settings: InvoiceSettingsVal
             <Link href="/admin/settings" className={buttonVariants({ variant: 'outline' })}>
               Peruuta
             </Link>
+            <DraftStatusLine status={draft.status} savedAt={draft.savedAt} />
           </div>
         </div>
 

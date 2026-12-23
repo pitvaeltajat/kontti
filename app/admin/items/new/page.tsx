@@ -4,6 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { isSuperAdmin } from '@/lib/admin';
+import { getSession } from '@/lib/session';
 import { loadQuestionTemplates } from '@/lib/questionTemplates';
 import { ItemForm } from '@/components/admin/item-form';
 
@@ -11,6 +12,7 @@ export const metadata: Metadata = { title: 'Uusi tuote' };
 
 export default async function NewItemPage() {
   const role = await requireSuperAdmin();
+  const session = await getSession();
   const [categories, accountingClasses, templates] = await Promise.all([
     prisma.category.findMany({ where: { slug: { not: 'tapahtumat' } }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
     prisma.accountingClass.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
@@ -31,6 +33,7 @@ export default async function NewItemPage() {
         accountingClasses={accountingClasses}
         templates={templates}
         canManageTemplates={isSuperAdmin(role)}
+        currentUserEmail={session?.user?.email ?? ''}
       />
     </div>
   );

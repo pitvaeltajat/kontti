@@ -9,10 +9,19 @@ import type { Category } from '@prisma/client';
 import { saveItem } from '@/lib/actions/admin';
 import {
   buildInitialQuestionSchema,
+  parseQuestionSchema,
   validateQuestionSchema,
   type QuestionSchemaDraft,
   type StoredCondition,
 } from '@/lib/questions';
+import { setFormCheckbox, setFormField, type DraftValues } from '@/lib/formDraft';
+import { useFormDraft } from '@/lib/useFormDraft';
+import { guardAction, isStaleDeploy } from '@/lib/staleDeploy';
+import {
+  DraftRestoreBanner,
+  DraftStatusLine,
+  StaleDeployAlert,
+} from '@/components/admin/form-draft-ui';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FormError, describedBy } from '@/components/ui/field';
@@ -139,6 +148,32 @@ function draftFromVariant(variant: ItemFormValues['variants'][number]): VariantD
   };
 }
 
+const guardedSaveItem = guardAction(saveItem);
+
+function parseVariantsDraft(raw: string | undefined): VariantDraft[] | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return parsed.map((row) => {
+      const candidate = row as { name?: unknown; price?: unknown };
+      return {
+        key: crypto.randomUUID(),
+        name: typeof candidate.name === 'string' ? candidate.name : '',
+        price: typeof candidate.price === 'string' ? candidate.price : '',
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+function parseSchemaDraft(raw: string | undefined): QuestionSchemaDraft | null {
+  if (!raw) return null;
+  const parsed = parseQuestionSchema(raw);
+  return parsed.ok ? parsed.schema : null;
+}
+
 export function ItemForm({
   categories,
   accountingClasses,
@@ -150,6 +185,8 @@ export function ItemForm({
   returnHref = eventMode ? '/admin/events' : '/admin/items',
   templates = [],
   canManageTemplates = false,
+  currentUserEmail,
+  recordUpdatedAt,
 }: {
   categories: Category[];
   accountingClasses: { id: string; name: string }[];
@@ -167,8 +204,12 @@ export function ItemForm({
   templates?: QuestionTemplateOption[];
   /** Superadmins may save the current questions as a reusable set. */
   canManageTemplates?: boolean;
+  /** Signed-in admin's email; scopes the local draft to this person. */
+  currentUserEmail: string;
+  /** ISO timestamp of the loaded record, for draft-vs-record skew detection. */
+  recordUpdatedAt?: string | null;
 }) {
-  const [state, action, pending] = useActionState(saveItem, undefined);
+  const [state, action, pending] = useActionState(guardedSaveItem, undefined);
   const toast = useToast();
   const [schema, setSchema] = useState<QuestionSchemaDraft>(() =>
     buildInitialQuestionSchema({
@@ -206,6 +247,27 @@ export function ItemForm({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [selectedNotificationEmails, setSelectedNotificationEmails] = useState<string[]>(() => [
+    ...(item?.notificationEmails ?? []),
+    ...(!item && creatorEmail ? [creatorEmail] : []),
+  ]);
+  const [dateDraft, setDateDraft] = useState<{
+    startsAt: string | null;
+    endsAt: string | null;
+    registrationDeadline: string | null;
+  } | null>(null);
+  const [dateNonce, setDateNonce] = useState(0);
+
+  const draft = useFormDraft({
+    form: 'item',
+    recordId: item?.id ?? 'new',
+    user: currentUserEmail,
+    formRef,
+    apply: applyItemDraft,
+    recordUpdatedAt,
+  });
+  const { touch } = draft;
 
   const nameInvalid = !name.trim();
   const stockInvalid = !isEvent && stock.trim() !== '' && !/^\d+$/.test(stock.trim());
@@ -227,6 +289,12 @@ export function ItemForm({
     }
   }, [state, toast]);
 
+  useEffect(() => {
+    if (state?.error || isStaleDeploy(state)) {
+      touch();
+    }
+  }, [state, touch]);
+
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     setTouched({ name: true, stock: true });
     setSubmitAttempted(true);
@@ -246,6 +314,72 @@ export function ItemForm({
     }
     if (!event.currentTarget.reportValidity()) {
       event.preventDefault();
+      return;
+    }
+    draft.clear();
+  }
+
+  function applyItemDraft(values: DraftValues, form: HTMLFormElement) {
+    const has = (key: string) => Object.prototype.hasOwnProperty.call(values, key);
+    const str = (key: string): string | undefined => {
+      const value = values[key];
+      return typeof value === 'string' ? value : Array.isArray(value) ? value[0] : undefined;
+    };
+
+    if (has('name')) setName(str('name') ?? '');
+    if (has('slug')) {
+      setSlug(str('slug') ?? '');
+      setSlugManuallyEdited(true);
+    }
+    if (has('stock')) setStock(str('stock') ?? '');
+    if (has('paymentMode')) {
+      const mode = str('paymentMode');
+      if (mode === 'INSTANT' || mode === 'FREE' || mode === 'INVOICE') setPaymentMode(mode);
+    }
+    if (has('invoiceSendMode')) {
+      const mode = str('invoiceSendMode');
+      if (mode === 'IMMEDIATE' || mode === 'BATCH') setInvoiceSendMode(mode);
+    }
+    if (has('invoiceTermMode')) {
+      const mode = str('invoiceTermMode');
+      if (mode === 'default' || mode === 'days' || mode === 'date') setInvoiceTermMode(mode);
+    }
+    if (has('invoiceTermDays')) setInvoiceTermDays(str('invoiceTermDays') ?? '');
+    if (has('invoiceDueDate')) setInvoiceDueDate(str('invoiceDueDate') ?? '');
+    if (has('imageUrl')) setImageUrl(str('imageUrl') ?? '');
+    if (has('notificationEmails')) {
+      const raw = values.notificationEmails;
+      setSelectedNotificationEmails(Array.isArray(raw) ? raw : raw ? [raw] : []);
+    }
+    if (has('variants')) {
+      const parsed = parseVariantsDraft(str('variants'));
+      if (parsed) setVariants(parsed);
+    }
+    if (has('questionSchema')) {
+      const parsed = parseSchemaDraft(str('questionSchema'));
+      if (parsed) setSchema(parsed);
+    }
+
+    if (has('categoryId')) setFormField(form, 'categoryId', str('categoryId') ?? '');
+    if (has('accountingClassId')) {
+      setFormField(form, 'accountingClassId', str('accountingClassId') ?? '');
+    }
+    if (has('sortOrder')) setFormField(form, 'sortOrder', str('sortOrder') ?? '');
+    if (has('description')) setFormField(form, 'description', str('description') ?? '');
+    if (has('leaderDiscount')) {
+      setFormCheckbox(form, 'leaderDiscount', str('leaderDiscount') === 'on');
+    }
+    if (has('active')) setFormCheckbox(form, 'active', str('active') === 'on');
+    if (has('featured')) setFormCheckbox(form, 'featured', str('featured') === 'on');
+    if (has('hidden')) setFormCheckbox(form, 'hidden', str('hidden') === 'on');
+
+    if (has('startsAt') || has('endsAt') || has('registrationDeadline')) {
+      setDateDraft({
+        startsAt: str('startsAt') ?? null,
+        endsAt: str('endsAt') ?? null,
+        registrationDeadline: str('registrationDeadline') ?? null,
+      });
+      setDateNonce((current) => current + 1);
     }
   }
 
@@ -287,7 +421,23 @@ export function ItemForm({
   }
 
   return (
-    <form action={action} onSubmit={handleSubmit} noValidate className="max-w-3xl space-y-6">
+    <form
+      ref={formRef}
+      action={action}
+      onSubmit={handleSubmit}
+      noValidate
+      className="max-w-3xl space-y-6"
+    >
+      {isStaleDeploy(state) && <StaleDeployAlert />}
+      {draft.pending && (
+        <DraftRestoreBanner
+          mode={item?.id ? 'edit' : 'new'}
+          savedAt={draft.pending.savedAt}
+          recordChanged={draft.recordChanged}
+          onRestore={draft.restore}
+          onDiscard={draft.discard}
+        />
+      )}
       {state?.error ? (
         <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm">
           {state.error}
@@ -373,9 +523,10 @@ export function ItemForm({
             </p>
           </div>
           <EventDateFields
-            startsAt={item?.startsAt ?? null}
-            endsAt={item?.endsAt ?? null}
-            registrationDeadline={item?.registrationDeadline ?? null}
+            key={dateNonce}
+            startsAt={dateDraft?.startsAt ?? item?.startsAt ?? null}
+            endsAt={dateDraft?.endsAt ?? item?.endsAt ?? null}
+            registrationDeadline={dateDraft?.registrationDeadline ?? item?.registrationDeadline ?? null}
           />
         </section>
       )}
@@ -697,10 +848,8 @@ export function ItemForm({
               id="notificationEmails"
               name="notificationEmails"
               users={notificationUsers}
-              defaultSelected={[
-                ...(item?.notificationEmails ?? []),
-                ...(!item && creatorEmail ? [creatorEmail] : []),
-              ]}
+              selected={selectedNotificationEmails}
+              onSelectedChange={setSelectedNotificationEmails}
             />
             <p className="text-xs text-muted-foreground">
               Valituille käyttäjille lähetetään viesti uudesta ilmoittautumisesta.
@@ -967,6 +1116,7 @@ export function ItemForm({
             'Luo tuote'
           )}
         </Button>
+        <DraftStatusLine status={draft.status} savedAt={draft.savedAt} />
       </div>
     </form>
   );

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { requireSuperAdmin } from '@/lib/admin-guard';
+import { getSession } from '@/lib/session';
 import { getInvoiceSettings } from '@/lib/invoiceSettings';
 import { InvoiceSettingsForm } from '@/components/admin/invoice-settings-form';
 
@@ -7,6 +8,7 @@ export const metadata: Metadata = { title: 'Laskutus' };
 
 export default async function AdminInvoiceSettingsPage() {
   await requireSuperAdmin();
+  const session = await getSession();
   const settings = await getInvoiceSettings();
 
   return (
@@ -35,6 +37,8 @@ export default async function AdminInvoiceSettingsPage() {
           bic: settings?.bic ?? '',
           accountHolder: settings?.accountHolder ?? '',
         }}
+        currentUserEmail={session?.user?.email ?? ''}
+        recordUpdatedAt={settings?.updatedAt.toISOString() ?? null}
       />
     </div>
   );

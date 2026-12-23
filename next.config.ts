@@ -6,6 +6,10 @@ const photosUrl = process.env.NEXT_PUBLIC_KAUPPA_ITEM_PHOTOS_URL;
 const photosHost = photosUrl ? new URL(photosUrl).hostname : undefined;
 
 const nextConfig: NextConfig = {
+  // The build must set NEXT_DEPLOYMENT_ID so Next can detect version skew
+  // between a stale client and a newer server. Next reads the env var itself;
+  // this explicit line documents the intent. Unset = undefined (no change).
+  deploymentId: process.env.NEXT_DEPLOYMENT_ID,
   // Item photos can point anywhere, but in the seeded catalog some point at
   // Holvi's CDN because that is where the current shop keeps them.
   images: {
