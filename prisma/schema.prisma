@@ -168,9 +168,13 @@ model ItemSlug {
 /// 0), multiplied by the parsed value. `required` applies to every type.
 /// `minSelections`/`maxSelections` are generic bounds: for CHECKBOX they bound
 /// the selection count, for NUMBER they bound the value. `showIf` hides a
-/// question until an earlier answer matches, `sectionId` groups it under a
-/// QuestionSection, and `defaultKey` marks a seeded default ("participantName",
-/// "dietary") so the admin can restore it.
+/// question until an earlier answer matches (or, with `source: "variant"`, until
+/// the chosen variant matches); it stores `{ questionId, op, value?, values?,
+/// match?, source?, variantName? }`, where `values`/`match` combine several
+/// option values and `matches`/`notMatches` test a string answer against a
+/// regular expression. `sectionId` groups it under a QuestionSection, and
+/// `defaultKey` marks a seeded default ("participantName", "dietary") so the
+/// admin can restore it.
 model ItemQuestion {
   id             String           @id @default(cuid())
   itemId         String

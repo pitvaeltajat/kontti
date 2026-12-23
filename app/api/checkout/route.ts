@@ -306,7 +306,18 @@ export async function POST(req: Request) {
   const quantityByItem = Object.fromEntries(
     result.lines.map((line) => [line.itemId, line.quantity]),
   );
-  const answerResult = validateAndBuildAnswers(questionsByItem, answers, quantityByItem);
+  // Keyed by itemId like quantityByItem, so several lines of the same item
+  // collapse to the last one. A cart holding the same item in two variants is a
+  // pre-existing limitation; the last line's variant wins.
+  const variantNameByItem = Object.fromEntries(
+    result.lines.map((line) => [line.itemId, line.variantName]),
+  );
+  const answerResult = validateAndBuildAnswers(
+    questionsByItem,
+    answers,
+    quantityByItem,
+    variantNameByItem,
+  );
   if (!answerResult.ok) {
     return NextResponse.json({ error: answerResult.error }, { status: 400 });
   }

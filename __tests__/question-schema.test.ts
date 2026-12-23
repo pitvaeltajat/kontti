@@ -46,6 +46,7 @@ describe('parseQuestionSchema', () => {
       questionKey: 'q2',
       op: 'equals',
       value: 'Kyllä',
+      match: 'any',
     });
   });
 
@@ -315,6 +316,153 @@ describe('parseQuestionSchema', () => {
     if (!result.ok) expect(result.error).toContain('osiota');
   });
 
+  it('parses multiple values, match and a variant source', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Lisät',
+            type: 'CHECKBOX',
+            required: false,
+            sectionKey: 's1',
+            options: [{ label: 'Pipo' }, { label: 'Kassi' }],
+          },
+          {
+            key: 'q2',
+            prompt: 'Lisätietoja',
+            type: 'TEXT',
+            required: false,
+            sectionKey: 's1',
+            showIf: {
+              questionKey: 'q1',
+              op: 'equals',
+              values: ['Pipo', 'Kassi'],
+              match: 'all',
+            },
+          },
+          {
+            key: 'q3',
+            prompt: 'Varianttikysymys',
+            type: 'TEXT',
+            required: false,
+            sectionKey: 's1',
+            showIf: {
+              questionKey: '',
+              op: 'equals',
+              source: 'variant',
+              variantName: 'Pitkä leiri',
+            },
+          },
+        ],
+      }),
+      [{ name: 'Pitkä leiri' }, { name: 'Lyhyt leiri' }],
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.schema.questions[1].showIf).toEqual({
+      questionKey: 'q1',
+      op: 'equals',
+      values: ['Pipo', 'Kassi'],
+      match: 'all',
+    });
+    expect(result.schema.questions[2].showIf).toEqual({
+      questionKey: '',
+      op: 'equals',
+      match: 'any',
+      source: 'variant',
+      variantName: 'Pitkä leiri',
+    });
+  });
+
+  it('keeps the legacy single value shape', () => {
+    const result = parseQuestionSchema(JSON.stringify(validSchema));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.schema.questions[2].showIf).toMatchObject({
+      questionKey: 'q2',
+      op: 'equals',
+      value: 'Kyllä',
+    });
+    expect(result.schema.questions[2].showIf?.values).toBeUndefined();
+  });
+
+  it('rejects a variant reference not in the provided variants', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'A',
+            type: 'TEXT',
+            required: false,
+            sectionKey: 's1',
+            showIf: {
+              questionKey: '',
+              op: 'equals',
+              source: 'variant',
+              variantName: 'Tuntematon',
+            },
+          },
+        ],
+      }),
+      [{ name: 'Pitkä leiri' }],
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('variaatioon');
+  });
+
+  it('rejects matches on a non-TEXT/NUMBER reference', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Koko',
+            type: 'RADIO',
+            required: false,
+            sectionKey: 's1',
+            options: [{ label: 'S' }],
+          },
+          {
+            key: 'q2',
+            prompt: 'A',
+            type: 'TEXT',
+            required: false,
+            sectionKey: 's1',
+            showIf: { questionKey: 'q1', op: 'matches', value: '^S' },
+          },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('teksti- tai numerokysymyksen');
+  });
+
+  it('rejects an invalid regular expression', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, sectionKey: 's1' },
+          {
+            key: 'q2',
+            prompt: 'A',
+            type: 'TEXT',
+            required: false,
+            sectionKey: 's1',
+            showIf: { questionKey: 'q1', op: 'matches', value: '(' },
+          },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('virheellinen');
+  });
+
   it('rejects malformed JSON', () => {
     expect(parseQuestionSchema('not json').ok).toBe(false);
   });
@@ -472,6 +620,64 @@ describe('buildInitialQuestionSchema', () => {
     expect(number?.minSelections).toBe(1);
     expect(number?.maxSelections).toBe(10);
   });
+
+  it('reconstructs multi-value and variant conditions', () => {
+    const schema = buildInitialQuestionSchema({
+      isEvent: false,
+      questionsInitialized: true,
+      sections: [{ id: 's1', title: 'Koko', description: '', sortOrder: 0 }],
+      questions: [
+        {
+          id: 'q1',
+          prompt: 'Lisät',
+          type: 'CHECKBOX',
+          required: false,
+          options: ['Pipo', 'Kassi'],
+          sectionId: 's1',
+        },
+        {
+          id: 'q2',
+          prompt: 'Lisätietoja',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionId: 's1',
+          showIf: {
+            questionId: 'q1',
+            op: 'equals',
+            values: ['Pipo', 'Kassi'],
+            match: 'all',
+          },
+        },
+        {
+          id: 'q3',
+          prompt: 'Varianttikysymys',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionId: 's1',
+          showIf: {
+            questionId: '',
+            op: 'equals',
+            source: 'variant',
+            variantName: 'Pitkä leiri',
+          },
+        },
+      ],
+    });
+    expect(schema.questions.find((question) => question.key === 'q-q2')?.showIf).toEqual({
+      questionKey: 'q-q1',
+      op: 'equals',
+      values: ['Pipo', 'Kassi'],
+      match: 'all',
+    });
+    expect(schema.questions.find((question) => question.key === 'q-q3')?.showIf).toEqual({
+      questionKey: '',
+      op: 'equals',
+      source: 'variant',
+      variantName: 'Pitkä leiri',
+    });
+  });
 });
 
 describe('validateQuestionSchema', () => {
@@ -493,6 +699,179 @@ describe('validateQuestionSchema', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.problems.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('flags an explicitly empty values list', () => {
+    const result = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A' }],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Lisät',
+          type: 'CHECKBOX',
+          required: false,
+          options: [{ label: 'Pipo' }],
+          sectionKey: 's1',
+        },
+        {
+          key: 'q2',
+          prompt: 'A',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionKey: 's1',
+          showIf: { questionKey: 'q1', op: 'equals', values: [] },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problems.some((problem) => problem.includes('vähintään yksi arvo'))).toBe(true);
+  });
+
+  it('flags a variant condition with an unknown variant', () => {
+    const result = validateQuestionSchema(
+      {
+        sections: [{ key: 's1', title: 'A' }],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'A',
+            type: 'TEXT',
+            required: false,
+            options: [],
+            sectionKey: 's1',
+            showIf: {
+              questionKey: '',
+              op: 'equals',
+              source: 'variant',
+              variantName: 'Tuntematon',
+            },
+          },
+        ],
+      },
+      [{ name: 'Pitkä leiri' }],
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problems.some((problem) => problem.includes('variaatioon'))).toBe(true);
+  });
+
+  it('flags a regex condition on a non-text question and an invalid pattern', () => {
+    const nonText = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A' }],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Koko',
+          type: 'RADIO',
+          required: false,
+          options: [{ label: 'S' }],
+          sectionKey: 's1',
+        },
+        {
+          key: 'q2',
+          prompt: 'A',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionKey: 's1',
+          showIf: { questionKey: 'q1', op: 'matches', value: '^S' },
+        },
+      ],
+    });
+    expect(nonText.ok).toBe(false);
+    if (!nonText.ok) {
+      expect(
+        nonText.problems.some((problem) => problem.includes('teksti- tai numerokysymyksen')),
+      ).toBe(true);
+    }
+
+    const invalid = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A' }],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+        {
+          key: 'q2',
+          prompt: 'A',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionKey: 's1',
+          showIf: { questionKey: 'q1', op: 'matches', value: '(' },
+        },
+      ],
+    });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) {
+      expect(invalid.problems.some((problem) => problem.includes('virheellinen'))).toBe(true);
+    }
+  });
+
+  it('rejects an empty regex pattern', () => {
+    const result = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A' }],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+        {
+          key: 'q2',
+          prompt: 'A',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionKey: 's1',
+          showIf: { questionKey: 'q1', op: 'matches', value: '' },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.some((problem) => problem.includes('ei voi olla tyhjä'))).toBe(true);
+    }
+  });
+
+  it('rejects an overlong regex pattern', () => {
+    const result = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A' }],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+        {
+          key: 'q2',
+          prompt: 'A',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionKey: 's1',
+          showIf: { questionKey: 'q1', op: 'matches', value: 'a'.repeat(201) },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.some((problem) => problem.includes('liian pitkä'))).toBe(true);
+    }
+  });
+
+  it('rejects an unsafe regex pattern', () => {
+    const result = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A' }],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+        {
+          key: 'q2',
+          prompt: 'A',
+          type: 'TEXT',
+          required: false,
+          options: [],
+          sectionKey: 's1',
+          showIf: { questionKey: 'q1', op: 'matches', value: '(a+)+' },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.some((problem) => problem.includes('liian raskas'))).toBe(true);
+    }
   });
 });
 
@@ -534,6 +913,7 @@ describe('remapTemplatePayload', () => {
       questionKey: 'new-4',
       op: 'equals',
       value: 'Kyllä',
+      match: 'any',
     });
     // The original payload is untouched.
     expect(parsed.schema.questions[2].showIf?.questionKey).toBe('q2');

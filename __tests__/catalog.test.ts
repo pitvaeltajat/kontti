@@ -230,4 +230,20 @@ describe('priceUnknownFromQuestions', () => {
   it('is false for a non-event', () => {
     expect(priceUnknownFromQuestions({ ...baseItem, isEvent: false }, {}, 1)).toBe(false);
   });
+
+  it('ignores a price question gated on another variant', () => {
+    const conditional = {
+      ...pricedQuestion,
+      id: 'cond',
+      showIf: {
+        questionId: '',
+        op: 'equals' as const,
+        source: 'variant' as const,
+        variantName: 'Pitkä leiri',
+      },
+    };
+    const item = { ...baseItem, questions: [conditional] };
+    expect(priceUnknownFromQuestions(item, {}, 1, 'Lyhyt leiri')).toBe(false);
+    expect(priceUnknownFromQuestions(item, {}, 1, 'Pitkä leiri')).toBe(true);
+  });
 });
