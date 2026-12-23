@@ -7,6 +7,7 @@ const {
   getUserRole,
   isEventAdmin,
   createKammiHold,
+  cancelKammiBooking,
   createKammiInvoice,
   getInvoiceSettings,
   getStripe,
@@ -22,6 +23,7 @@ const {
   getUserRole: vi.fn(),
   isEventAdmin: vi.fn(),
   createKammiHold: vi.fn(),
+  cancelKammiBooking: vi.fn(),
   createKammiInvoice: vi.fn(),
   getInvoiceSettings: vi.fn(),
   getStripe: vi.fn(),
@@ -37,7 +39,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 vi.mock('@/lib/auth', () => ({ auth }));
 vi.mock('@/lib/admin', () => ({ getUserRole, isEventAdmin }));
-vi.mock('@/lib/kammiBookings', () => ({ createKammiHold, cancelKammiBooking: vi.fn() }));
+vi.mock('@/lib/kammiBookings', () => ({ createKammiHold, cancelKammiBooking }));
 vi.mock('@/lib/kammiInvoice', () => ({ createKammiInvoice }));
 vi.mock('@/lib/invoiceSettings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/invoiceSettings')>();
@@ -289,5 +291,128 @@ describe('POST /api/kammi/checkout', () => {
     expect(sessionArgs.success_url).toBe(
       'https://kontti.test/kammi/kiitos?status=paid&booking=b5',
     );
+  });
+
+  it('keeps the hold and returns a conflict when Stripe reports the idempotency key is in use', async () => {
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      booking: {
+        id: 'b8',
+        startDate: new Date('2027-01-29'),
+        endDate: new Date('2027-01-31'),
+        totalCents: 30000,
+        nights: 2,
+      },
+    });
+    bookingFindUnique.mockResolvedValue(null);
+    const createSession = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error('idempotency'), { code: 'idempotency_key_in_use' }),
+      );
+    getStripe.mockReturnValue({ checkout: { sessions: { create: createSession } } });
+
+    const res = await post({ ...baseBooking, acceptTerms: true });
+
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({
+      error: 'Varaus on jo käynnistymässä. Yritä hetken kuluttua uudelleen.',
+    });
+    expect(cancelKammiBooking).not.toHaveBeenCalled();
+  });
+
+  it('replays the stored session when Stripe reports the idempotency key is in use', async () => {
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      booking: {
+        id: 'b9',
+        startDate: new Date('2027-01-29'),
+        endDate: new Date('2027-01-31'),
+        totalCents: 30000,
+        nights: 2,
+      },
+    });
+    bookingFindUnique.mockResolvedValue({
+      id: 'b9',
+      status: 'PENDING',
+      stripeSessionId: 'cs_9',
+      totalCents: 30000,
+      invoiceNumber: null,
+    });
+    const createSession = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error('idempotency'), { code: 'idempotency_key_in_use' }),
+      );
+    const retrieveSession = vi
+      .fn()
+      .mockResolvedValue({ id: 'cs_9', url: 'https://stripe.test/cs_9' });
+    getStripe.mockReturnValue({
+      checkout: { sessions: { create: createSession, retrieve: retrieveSession } },
+    });
+
+    const res = await post({ ...baseBooking, acceptTerms: true });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ url: 'https://stripe.test/cs_9' });
+    expect(retrieveSession).toHaveBeenCalledWith('cs_9');
+    expect(cancelKammiBooking).not.toHaveBeenCalled();
+  });
+
+  it('replays an existing booking when createKammiHold reports a replay', async () => {
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      replayed: true,
+      booking: {
+        id: 'b10',
+        status: 'PENDING',
+        stripeSessionId: 'cs_10',
+        totalCents: 30000,
+        invoiceNumber: null,
+      },
+    });
+    const createSession = vi.fn();
+    const retrieveSession = vi
+      .fn()
+      .mockResolvedValue({ id: 'cs_10', url: 'https://stripe.test/cs_10' });
+    getStripe.mockReturnValue({
+      checkout: { sessions: { create: createSession, retrieve: retrieveSession } },
+    });
+
+    const res = await post({ ...baseBooking, acceptTerms: true });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ url: 'https://stripe.test/cs_10' });
+    expect(createSession).not.toHaveBeenCalled();
+    expect(retrieveSession).toHaveBeenCalledWith('cs_10');
+  });
+
+  it('replays a booking when createKammiHold reports a replay on the confirmed path', async () => {
+    isEventAdmin.mockReturnValue(true);
+    createKammiHold.mockResolvedValue({
+      ok: true,
+      replayed: true,
+      booking: {
+        id: 'b11',
+        status: 'CONFIRMED',
+        stripeSessionId: null,
+        totalCents: 30000,
+        invoiceNumber: null,
+      },
+    });
+    const createSession = vi.fn();
+    getStripe.mockReturnValue({ checkout: { sessions: { create: createSession } } });
+
+    const res = await post({ ...baseBooking, tier: 'PITVA', acceptTerms: true });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      url: '/kammi/kiitos?status=paid&booking=b11',
+    });
+    expect(createKammiHold).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'PITVA' }),
+      { status: 'CONFIRMED' },
+    );
+    expect(createSession).not.toHaveBeenCalled();
   });
 });

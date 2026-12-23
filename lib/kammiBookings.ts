@@ -104,7 +104,9 @@ export type CreateHoldInput = {
   termsAccepted?: boolean;
 };
 
-export type CreateHoldResult = { ok: true; booking: KammiBooking } | { ok: false; error: string };
+export type CreateHoldResult =
+  | { ok: true; booking: KammiBooking; replayed?: boolean }
+  | { ok: false; error: string };
 
 /**
  * Validate and reserve a stay. The database exclusion constraint is the
@@ -206,6 +208,14 @@ export async function createKammiHold(
     // between the pre-check and the insert.
     if (error instanceof Error && error.message.includes('KammiBooking_no_overlap')) {
       return { ok: false, error: 'Joku ehti varata valitut päivät. Valitse toiset päivät.' };
+    }
+    // A concurrent request with the same requestKey already created the
+    // booking; replay it instead of surfacing the unique-constraint error.
+    if (input.requestKey && (error as { code?: string }).code === 'P2002') {
+      const existing = await prisma.kammiBooking.findUnique({
+        where: { requestKey: input.requestKey },
+      });
+      if (existing) return { ok: true, booking: existing, replayed: true };
     }
     throw error;
   }

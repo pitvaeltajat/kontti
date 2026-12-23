@@ -1,3 +1,4 @@
+import type { KammiBooking } from '@prisma/client';
 import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -16,6 +17,43 @@ import {
 import { HOLD_MINUTES, toISODate, resolveKammiBookingStatus, type KammiTier } from '@/lib/kammi';
 import { recordAudit } from '@/lib/audit-record';
 import { formatDateRange } from '@/lib/dates';
+
+/**
+ * Replays the landing response for a booking that already exists for a
+ * requestKey, so a retry or a concurrent double-submit resolves to the same
+ * URL instead of creating a second booking or session.
+ */
+async function replayKammiBooking(existing: KammiBooking): Promise<NextResponse> {
+  if (existing.status === 'CANCELLED') {
+    return NextResponse.json({ error: 'Varaus on jo peruttu.' }, { status: 409 });
+  }
+  if (existing.status === 'CONFIRMED') {
+    return NextResponse.json({
+      url:
+        existing.totalCents > 0
+          ? `/kammi/kiitos?status=paid&booking=${encodeURIComponent(existing.id)}`
+          : `/kammi/kiitos?status=free&booking=${encodeURIComponent(existing.id)}`,
+    });
+  }
+  if (existing.status === 'AWAITING_CONFIRMATION') {
+    return NextResponse.json({
+      url: `/kammi/kiitos?status=pending&booking=${encodeURIComponent(existing.id)}`,
+    });
+  }
+  if (existing.stripeSessionId) {
+    const existingSession = await getStripe().checkout.sessions.retrieve(existing.stripeSessionId);
+    return NextResponse.json({ url: existingSession.url });
+  }
+  if (existing.invoiceNumber) {
+    return NextResponse.json({
+      url: `/kammi/kiitos?status=invoice&booking=${encodeURIComponent(existing.id)}`,
+    });
+  }
+  return NextResponse.json(
+    { error: 'Varaus on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
+    { status: 409 },
+  );
+}
 
 /**
  * Reserve a kammi hold for the chosen dates and open a Stripe Checkout Session.
@@ -73,39 +111,7 @@ export async function POST(req: Request) {
 
   if (requestKey) {
     const existing = await prisma.kammiBooking.findUnique({ where: { requestKey } });
-    if (existing) {
-      if (existing.status === 'CANCELLED') {
-        return NextResponse.json({ error: 'Varaus on jo peruttu.' }, { status: 409 });
-      }
-      if (existing.status === 'CONFIRMED') {
-        return NextResponse.json({
-          url:
-            existing.totalCents > 0
-              ? `/kammi/kiitos?status=paid&booking=${encodeURIComponent(existing.id)}`
-              : `/kammi/kiitos?status=free&booking=${encodeURIComponent(existing.id)}`,
-        });
-      }
-      if (existing.status === 'AWAITING_CONFIRMATION') {
-        return NextResponse.json({
-          url: `/kammi/kiitos?status=pending&booking=${encodeURIComponent(existing.id)}`,
-        });
-      }
-      if (existing.stripeSessionId) {
-        const existingSession = await getStripe().checkout.sessions.retrieve(
-          existing.stripeSessionId,
-        );
-        return NextResponse.json({ url: existingSession.url });
-      }
-      if (existing.invoiceNumber) {
-        return NextResponse.json({
-          url: `/kammi/kiitos?status=invoice&booking=${encodeURIComponent(existing.id)}`,
-        });
-      }
-      return NextResponse.json(
-        { error: 'Varaus on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
-        { status: 409 },
-      );
-    }
+    if (existing) return replayKammiBooking(existing);
   }
 
   // Invoicing needs seller details; refuse before creating a hold so a
@@ -136,6 +142,7 @@ export async function POST(req: Request) {
   if (status !== 'PENDING') {
     const result = await createKammiHold(holdInput, { status });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (result.replayed) return replayKammiBooking(result.booking);
     try {
       await recordAudit({
         actor: { type: 'CUSTOMER' },
@@ -181,6 +188,7 @@ export async function POST(req: Request) {
     holdMinutes: paymentMode === 'invoice' ? null : undefined,
   });
   if (!hold.ok) return NextResponse.json({ error: hold.error }, { status: 400 });
+  if (hold.replayed) return replayKammiBooking(hold.booking);
   const booking = hold.booking;
 
   const auditBookingCreated = async () => {
@@ -262,6 +270,16 @@ export async function POST(req: Request) {
     await auditBookingCreated();
     return NextResponse.json({ url: session.url });
   } catch (err) {
+    // A concurrent request is already creating this booking's Stripe session.
+    // Keep the hold and replay the stored session if it has landed.
+    if ((err as { code?: string }).code === 'idempotency_key_in_use') {
+      const current = await prisma.kammiBooking.findUnique({ where: { id: booking.id } });
+      if (current) return replayKammiBooking(current);
+      return NextResponse.json(
+        { error: 'Varaus on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },
+        { status: 409 },
+      );
+    }
     // Release the hold so a failed Stripe init doesn't block the dates.
     await cancelKammiBooking(booking.id).catch(() => {});
     await reportError('Kammi-checkoutin luonti epäonnistui:', err);
