@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { requireSuperAdmin } from '@/lib/admin-guard';
+import { getSession } from '@/lib/session';
 import { getKammiSettings } from '@/lib/kammiBookings';
 import { prisma } from '@/lib/prisma';
 import { defaultReplyTo } from '@/lib/emails/ses-client';
@@ -9,6 +10,7 @@ export const metadata: Metadata = { title: 'Kammin asetukset' };
 
 export default async function AdminKammiSettingsPage() {
   await requireSuperAdmin();
+  const session = await getSession();
   const [settings, accountingClasses, people] = await Promise.all([
     getKammiSettings(),
     prisma.accountingClass.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
@@ -32,6 +34,8 @@ export default async function AdminKammiSettingsPage() {
         accountingClasses={accountingClasses}
         people={people}
         fallbackHostEmail={defaultReplyTo()}
+        currentUserEmail={session?.user?.email ?? ''}
+        recordUpdatedAt={settings.updatedAt.toISOString()}
       />
     </div>
   );

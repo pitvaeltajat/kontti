@@ -15,6 +15,8 @@ export function UserPicker({
   name,
   users,
   defaultSelected = [],
+  selected: controlledSelected,
+  onSelectedChange,
 }: {
   /** Id of the search input, for the caller's `<Label htmlFor>`. */
   id: string;
@@ -22,8 +24,20 @@ export function UserPicker({
   name: string;
   users: PickerUser[];
   defaultSelected?: string[];
+  /** Controlled selection; when provided the component is fully controlled. */
+  selected?: string[];
+  onSelectedChange?: (selected: string[]) => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([...new Set(defaultSelected)]);
+  const [internalSelected, setInternalSelected] = useState<string[]>([
+    ...new Set(defaultSelected),
+  ]);
+  const isControlled = controlledSelected !== undefined;
+  const selected = controlledSelected ?? internalSelected;
+  const setSelected = (updater: (current: string[]) => string[]) => {
+    const next = updater(selected);
+    if (isControlled) onSelectedChange?.(next);
+    else setInternalSelected(next);
+  };
   const [search, setSearch] = useState('');
   const [focused, setFocused] = useState(false);
   const [highlighted, setHighlighted] = useState(0);

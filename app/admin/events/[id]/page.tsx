@@ -7,6 +7,7 @@ import { normalizeOptions, toStoredCondition } from '@/lib/questions';
 import { ItemForm, type ItemFormValues } from '@/components/admin/item-form';
 import { requireEventAdmin } from '@/lib/admin-guard';
 import { isSuperAdmin } from '@/lib/admin';
+import { getSession } from '@/lib/session';
 import { loadQuestionTemplates } from '@/lib/questionTemplates';
 import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 
@@ -15,6 +16,7 @@ export const metadata: Metadata = { title: 'Muokkaa tapahtumaa' };
 export default async function EditEventPage({ params }: { params: Promise<{ id: string }> }) {
   const role = await requireEventAdmin();
   const { id } = await params;
+  const session = await getSession();
   const [item, accountingClasses, users, invoiceSettings, templates] = await Promise.all([
     prisma.item.findUnique({
       where: { id },
@@ -107,6 +109,8 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
         invoiceSettingsConfigured={isInvoicePaymentConfigured(invoiceSettings)}
         templates={templates}
         canManageTemplates={isSuperAdmin(role)}
+        currentUserEmail={session?.user?.email ?? ''}
+        recordUpdatedAt={item.updatedAt.toISOString()}
         eventMode
       />
     </div>

@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { ChevronLeft } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { requireSuperAdmin } from '@/lib/admin-guard';
+import { getSession } from '@/lib/session';
 import { parseQuestionSchema } from '@/lib/questions';
 import { QuestionTemplateForm } from '@/components/admin/question-template-form';
 
@@ -15,6 +16,7 @@ export default async function EditQuestionTemplatePage({
   params: Promise<{ id: string }>;
 }) {
   await requireSuperAdmin();
+  const session = await getSession();
   const { id } = await params;
 
   const template = await prisma.questionTemplate.findUnique({ where: { id } });
@@ -38,6 +40,8 @@ export default async function EditQuestionTemplatePage({
           description: template.description,
           schema: parsed.schema,
         }}
+        currentUserEmail={session?.user?.email ?? ''}
+        recordUpdatedAt={template.updatedAt.toISOString()}
       />
     </div>
   );
