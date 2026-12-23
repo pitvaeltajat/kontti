@@ -168,9 +168,13 @@ model ItemSlug {
 /// 0), multiplied by the parsed value. `required` applies to every type.
 /// `minSelections`/`maxSelections` are generic bounds: for CHECKBOX they bound
 /// the selection count, for NUMBER they bound the value. `showIf` hides a
-/// question until an earlier answer matches, `sectionId` groups it under a
-/// QuestionSection, and `defaultKey` marks a seeded default ("participantName",
-/// "dietary") so the admin can restore it.
+/// question until an earlier answer matches (or, with `source: "variant"`, until
+/// the chosen variant matches); it stores `{ questionId, op, value?, values?,
+/// match?, source?, variantName? }`, where `values`/`match` combine several
+/// option values and `matches`/`notMatches` test a string answer against a
+/// regular expression. `sectionId` groups it under a QuestionSection, and
+/// `defaultKey` marks a seeded default ("participantName", "dietary") so the
+/// admin can restore it.
 model ItemQuestion {
   id             String           @id @default(cuid())
   itemId         String
@@ -196,7 +200,13 @@ model ItemQuestion {
 }
 
 /// A titled group of checkout questions ("Perustiedot"), so long registration
-/// forms stay readable. `defaultKey` marks a seeded default section.
+/// forms stay readable. `defaultKey` marks a seeded default section. `showIf`
+/// hides the whole section (and every question in it) until an earlier answer
+/// matches (or, with `source: "variant"`, until the chosen variant matches); it
+/// stores the same `{ questionId, op, value?, values?, match?, source?,
+/// variantName? }` shape as ItemQuestion.showIf, but may reference only a
+/// question in an earlier section. Section and question conditions combine with
+/// AND.
 model QuestionSection {
   id          String         @id @default(cuid())
   itemId      String
@@ -204,6 +214,7 @@ model QuestionSection {
   title       String
   description String         @default("")
   defaultKey  String?
+  showIf      Json?
   sortOrder   Int            @default(0)
   questions   ItemQuestion[]
   createdAt   DateTime       @default(now())

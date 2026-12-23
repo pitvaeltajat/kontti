@@ -66,7 +66,13 @@ export type ItemFormValues = {
   /** "YYYY-MM-DD" for the native date input, or null. */
   invoiceDueDate: string | null;
   questionsInitialized: boolean;
-  sections: { id: string; title: string; description: string; sortOrder: number }[];
+  sections: {
+    id: string;
+    title: string;
+    description: string;
+    sortOrder: number;
+    showIf?: StoredCondition | null;
+  }[];
   questions: {
     id: string;
     prompt: string;
@@ -225,6 +231,12 @@ export function ItemForm({
       ? item.variants.map(draftFromVariant)
       : [{ key: 'new-price', name: '', price: '' }],
   );
+  // The server forces a lone variant's name to null, so mirror that here to
+  // keep client and server validation consistent.
+  const effectiveVariants =
+    variants.length === 1
+      ? [{ name: null }]
+      : variants.map((variant) => ({ name: variant.name.trim() || null }));
   const [name, setName] = useState(item?.name ?? '');
   const [slug, setSlug] = useState(item?.slug ?? '');
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(Boolean(item?.id));
@@ -298,7 +310,7 @@ export function ItemForm({
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     setTouched({ name: true, stock: true });
     setSubmitAttempted(true);
-    const validation = validateQuestionSchema(schema);
+    const validation = validateQuestionSchema(schema, effectiveVariants);
     if (!validation.ok) {
       event.preventDefault();
       setSchemaError(validation.problems[0]);
@@ -1088,6 +1100,7 @@ export function ItemForm({
           }}
           eventMode={eventMode}
           pricingDisabled={isEvent && paymentMode === 'FREE'}
+          variants={effectiveVariants}
           templates={templates}
           canManageTemplates={canManageTemplates}
           error={schemaError}

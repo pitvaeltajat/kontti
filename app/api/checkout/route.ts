@@ -221,6 +221,13 @@ export async function POST(req: Request) {
     where: { itemId: { in: itemIds } },
     orderBy: { sortOrder: 'asc' },
   });
+  const sectionRows = await prisma.questionSection.findMany({
+    where: { itemId: { in: itemIds } },
+    select: { id: true, showIf: true },
+  });
+  const sectionShowIfById = new Map(
+    sectionRows.map((section) => [section.id, toStoredCondition(section.showIf)]),
+  );
   const eventItemIds = new Set(items.filter((i) => i.isEvent).map((i) => i.id));
   const eventItems = result.lines
     .map((line) => items.find((item) => item.id === line.itemId))
@@ -286,6 +293,7 @@ export async function POST(req: Request) {
       maxSelections: q.maxSelections,
       unitPriceCents: q.unitPriceCents,
       showIf: toStoredCondition(q.showIf),
+      sectionShowIf: q.sectionId ? (sectionShowIfById.get(q.sectionId) ?? null) : null,
       sectionId: q.sectionId,
       defaultKey: q.defaultKey,
     });
@@ -306,7 +314,18 @@ export async function POST(req: Request) {
   const quantityByItem = Object.fromEntries(
     result.lines.map((line) => [line.itemId, line.quantity]),
   );
-  const answerResult = validateAndBuildAnswers(questionsByItem, answers, quantityByItem);
+  // Keyed by itemId like quantityByItem, so several lines of the same item
+  // collapse to the last one. A cart holding the same item in two variants is a
+  // pre-existing limitation; the last line's variant wins.
+  const variantNameByItem = Object.fromEntries(
+    result.lines.map((line) => [line.itemId, line.variantName]),
+  );
+  const answerResult = validateAndBuildAnswers(
+    questionsByItem,
+    answers,
+    quantityByItem,
+    variantNameByItem,
+  );
   if (!answerResult.ok) {
     return NextResponse.json({ error: answerResult.error }, { status: 400 });
   }

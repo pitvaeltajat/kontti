@@ -123,8 +123,10 @@ export function priceUnknownFromQuestions(
   },
   answersForItem: Record<string, AnswerInput> | undefined,
   quantity: number,
+  variantName?: string | null,
 ): boolean {
   return (
-    priceFromQuestions(item) && hasUnansweredPriceQuestion(item.questions, answersForItem, quantity)
+    priceFromQuestions(item) &&
+    hasUnansweredPriceQuestion(item.questions, answersForItem, quantity, variantName)
   );
 }

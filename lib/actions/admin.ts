@@ -19,6 +19,7 @@ import {
   questionsCanAddPrice,
   type ParsedQuestion,
   type QuestionSchemaDraft,
+  type StoredCondition,
 } from '@/lib/questions';
 import { Prisma, type QuestionType as PrismaQuestionType } from '@prisma/client';
 import { LEADER_DISCOUNT_CODE, normalizeCode } from '@/lib/discount';
@@ -189,12 +190,21 @@ async function persistQuestionSchema(
       ? (sectionIdByKey.get(question.sectionKey) ?? null)
       : null;
     const sortOrder = globalIndex++;
-    const showIf = question.showIf
-      ? {
-          questionId: questionIdByKey.get(question.showIf.questionKey) ?? '',
-          op: question.showIf.op,
-          value: question.showIf.value,
-        }
+    const showIf: StoredCondition | null = question.showIf
+      ? question.showIf.source === 'variant'
+        ? {
+            questionId: '',
+            op: question.showIf.op,
+            source: 'variant',
+            variantName: question.showIf.variantName ?? null,
+          }
+        : {
+            questionId: questionIdByKey.get(question.showIf.questionKey) ?? '',
+            op: question.showIf.op,
+            value: question.showIf.value,
+            values: question.showIf.values,
+            match: question.showIf.match,
+          }
       : null;
     const bounded = question.type === 'CHECKBOX' || question.type === 'NUMBER';
     const created = await tx.itemQuestion.create({
@@ -208,13 +218,45 @@ async function persistQuestionSchema(
         minSelections: bounded ? (question.minSelections ?? null) : null,
         maxSelections: bounded ? (question.maxSelections ?? null) : null,
         unitPriceCents: question.type === 'NUMBER' ? (question.unitPriceCents ?? null) : null,
-        showIf: showIf && showIf.questionId ? showIf : Prisma.DbNull,
+        showIf:
+          showIf && (showIf.source === 'variant' || showIf.questionId)
+            ? showIf
+            : Prisma.DbNull,
         sectionId,
         defaultKey: question.defaultKey ?? null,
         sortOrder,
       },
     });
     questionIdByKey.set(question.key, created.id);
+  }
+
+  // Sections are created before questions, so a section condition that
+  // references a question can only be written once the question ids exist.
+  for (const section of schema.sections) {
+    if (!section.showIf) continue;
+    const sectionId = sectionIdByKey.get(section.key);
+    if (!sectionId) continue;
+    const showIf: StoredCondition =
+      section.showIf.source === 'variant'
+        ? {
+            questionId: '',
+            op: section.showIf.op,
+            source: 'variant',
+            variantName: section.showIf.variantName ?? null,
+          }
+        : {
+            questionId: questionIdByKey.get(section.showIf.questionKey) ?? '',
+            op: section.showIf.op,
+            value: section.showIf.value,
+            values: section.showIf.values,
+            match: section.showIf.match,
+          };
+    await tx.questionSection.update({
+      where: { id: sectionId },
+      data: {
+        showIf: showIf.source === 'variant' || showIf.questionId ? showIf : Prisma.DbNull,
+      },
+    });
   }
 }
 
@@ -453,30 +495,6 @@ export async function saveItem(
     return { error: 'Tarkista tapahtuman ilmoitusosoitteet.' };
   }
 
-  // Checkout questions come as a sectioned schema JSON string. The legacy
-  // `questions` field is still accepted as a fallback.
-  let schema: QuestionSchemaDraft | null = null;
-  const schemaRaw = ((formData.get('questionSchema') as string) ?? '').trim();
-  if (schemaRaw) {
-    const parsed = parseQuestionSchema(schemaRaw);
-    if (!parsed.ok) return { error: parsed.error };
-    schema = parsed.schema;
-  }
-  // A free event never charges a question surcharge; strip any prices the
-  // builder or a stale payload may still carry.
-  if (schema && paymentMode === 'FREE') {
-    schema = clearQuestionPrices(schema);
-  }
-  let legacyQuestionRows: ParsedQuestion[] = [];
-  if (!schema) {
-    const questionsRaw = ((formData.get('questions') as string) ?? '').trim();
-    if (questionsRaw) {
-      const parsed = parseQuestionDrafts(questionsRaw);
-      if (!parsed.ok) return { error: parsed.error };
-      legacyQuestionRows = parsed.questions;
-    }
-  }
-
   const variantRows: { name: string | null; priceCents: number; sortOrder: number }[] = [];
   const variantsRaw = ((formData.get('variants') as string) ?? '').trim();
   if (variantsRaw) {
@@ -520,6 +538,34 @@ export async function saveItem(
     }
   }
   if (variantRows.length === 0) return { error: 'Tuotteella on oltava vähintään yksi hinta.' };
+
+  // Checkout questions come as a sectioned schema JSON string. The legacy
+  // `questions` field is still accepted as a fallback. Variants are parsed
+  // first so a condition referencing a missing variant blocks the save.
+  let schema: QuestionSchemaDraft | null = null;
+  const schemaRaw = ((formData.get('questionSchema') as string) ?? '').trim();
+  if (schemaRaw) {
+    const parsed = parseQuestionSchema(
+      schemaRaw,
+      variantRows.map((variant) => ({ name: variant.name })),
+    );
+    if (!parsed.ok) return { error: parsed.error };
+    schema = parsed.schema;
+  }
+  // A free event never charges a question surcharge; strip any prices the
+  // builder or a stale payload may still carry.
+  if (schema && paymentMode === 'FREE') {
+    schema = clearQuestionPrices(schema);
+  }
+  let legacyQuestionRows: ParsedQuestion[] = [];
+  if (!schema) {
+    const questionsRaw = ((formData.get('questions') as string) ?? '').trim();
+    if (questionsRaw) {
+      const parsed = parseQuestionDrafts(questionsRaw);
+      if (!parsed.ok) return { error: parsed.error };
+      legacyQuestionRows = parsed.questions;
+    }
+  }
 
   // A free event never persists a price; the variant rows still have to exist.
   if (paymentMode === 'FREE') {

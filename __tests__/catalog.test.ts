@@ -230,4 +230,38 @@ describe('priceUnknownFromQuestions', () => {
   it('is false for a non-event', () => {
     expect(priceUnknownFromQuestions({ ...baseItem, isEvent: false }, {}, 1)).toBe(false);
   });
+
+  it('ignores a price question gated on another variant', () => {
+    const conditional = {
+      ...pricedQuestion,
+      id: 'cond',
+      showIf: {
+        questionId: '',
+        op: 'equals' as const,
+        source: 'variant' as const,
+        variantName: 'Pitkä leiri',
+      },
+    };
+    const item = { ...baseItem, questions: [conditional] };
+    expect(priceUnknownFromQuestions(item, {}, 1, 'Lyhyt leiri')).toBe(false);
+    expect(priceUnknownFromQuestions(item, {}, 1, 'Pitkä leiri')).toBe(true);
+  });
+
+  it('is false when the only price question sits in a hidden section', () => {
+    const driver = {
+      id: 'd',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const sectionPrice = {
+      ...pricedQuestion,
+      id: 'sp',
+      sectionShowIf: { questionId: 'd', op: 'equals' as const, value: 'Kyllä' },
+    };
+    const item = { ...baseItem, questions: [driver, sectionPrice] };
+    expect(priceUnknownFromQuestions(item, { d: 'Ei' }, 1)).toBe(false);
+    expect(priceUnknownFromQuestions(item, { d: 'Kyllä' }, 1)).toBe(true);
+  });
 });

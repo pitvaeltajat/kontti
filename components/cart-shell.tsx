@@ -47,6 +47,7 @@ type CheckoutQuestion = {
   maxSelections?: number | null;
   unitPriceCents?: number | null;
   showIf?: StoredCondition | null;
+  sectionShowIf?: StoredCondition | null;
   sectionId?: string | null;
   defaultKey?: string | null;
 };
@@ -56,6 +57,7 @@ type CheckoutSection = {
   title: string;
   description?: string | null;
   sortOrder: number;
+  showIf?: StoredCondition | null;
 };
 
 type FetchedItem = {
@@ -101,11 +103,16 @@ function visibleQuestionsForParticipant(
   item: FetchedItem,
   participantIndex: number,
   answers: Answers,
+  variantName?: string | null,
 ): CheckoutQuestion[] {
   const visible: CheckoutQuestion[] = [];
   const answerMap: Record<string, AnswerValue> = {};
   for (const question of item.questions) {
-    if (!evaluateCondition(question.showIf, answerMap)) continue;
+    if (
+      !evaluateCondition(question.sectionShowIf, answerMap, variantName) ||
+      !evaluateCondition(question.showIf, answerMap, variantName)
+    )
+      continue;
     visible.push(question);
     answerMap[question.id] = answerFor(answers, item.id, question, participantIndex);
   }
@@ -164,14 +171,23 @@ function questionErrorKey(itemId: string, participantIndex: number, questionId: 
 }
 
 function collectQuestionErrors(
-  lines: { cartItem: { id: string; quantity: number }; item: FetchedItem | undefined }[],
+  lines: {
+    cartItem: { id: string; quantity: number };
+    item: FetchedItem | undefined;
+    variant?: { name: string | null } | undefined;
+  }[],
   answers: Answers,
 ): Record<string, string> {
   const errors: Record<string, string> = {};
-  for (const { cartItem, item } of lines) {
+  for (const { cartItem, item, variant } of lines) {
     if (!item || item.questions.length === 0) continue;
     for (let participantIndex = 0; participantIndex < cartItem.quantity; participantIndex++) {
-      for (const question of visibleQuestionsForParticipant(item, participantIndex, answers)) {
+      for (const question of visibleQuestionsForParticipant(
+        item,
+        participantIndex,
+        answers,
+        variant?.name ?? null,
+      )) {
         const message = questionError(
           question,
           answerFor(answers, item.id, question, participantIndex),
@@ -221,7 +237,7 @@ type PricedLinePreview = {
  */
 function priceCartLine(
   item: FetchedItem,
-  variant: { priceCents: number },
+  variant: { name: string | null; priceCents: number },
   quantity: number,
   answers: Answers,
   discount: DiscountCodeLike | null,
@@ -244,7 +260,12 @@ function priceCartLine(
   const participants: PricedParticipantPreview[] = [];
   for (let participantIndex = 0; participantIndex < quantity; participantIndex++) {
     const participantAnswers: Record<string, AnswerValue> = {};
-    for (const question of visibleQuestionsForParticipant(item, participantIndex, answers)) {
+    for (const question of visibleQuestionsForParticipant(
+      item,
+      participantIndex,
+      answers,
+      variant.name,
+    )) {
       participantAnswers[question.id] = answerFor(answers, item.id, question, participantIndex);
     }
     const priced = priceParticipant({
@@ -395,8 +416,14 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
   const mixedEventPaymentModes = eventOnly && eventPaymentMode === null;
   const invoiceFlow = eventOnly && eventPaymentMode === 'INVOICE';
   const priceUnknown = lines.some(
-    ({ cartItem, item }) =>
-      item != null && priceUnknownFromQuestions(item, answers[item.id] ?? {}, cartItem.quantity),
+    ({ cartItem, item, variant }) =>
+      item != null &&
+      priceUnknownFromQuestions(
+        item,
+        answers[item.id] ?? {},
+        cartItem.quantity,
+        variant?.name ?? null,
+      ),
   );
   const invoiceUnknown = invoiceFlow && priceUnknown;
   const invoiceFree = invoiceFlow && !priceUnknown && totalCents === 0;
@@ -571,13 +598,14 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
       setCollapsedSections((prev) => {
         let changed = false;
         const next = { ...prev };
-        for (const { cartItem, item } of lines) {
+        for (const { cartItem, item, variant } of lines) {
           if (!item) continue;
           for (let participantIndex = 0; participantIndex < cartItem.quantity; participantIndex++) {
             for (const question of visibleQuestionsForParticipant(
               item,
               participantIndex,
               answers,
+              variant?.name ?? null,
             )) {
               const key = questionErrorKey(item.id, participantIndex, question.id);
               if (!nextQuestionErrors[key] || !question.sectionId) continue;
@@ -867,6 +895,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
                         item,
                         participantIndex,
                         answers,
+                        variant?.name ?? null,
                       );
                       if (visible.length === 0) return null;
                       const participantPrice = priced.participants[participantIndex];

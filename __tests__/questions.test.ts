@@ -13,10 +13,12 @@ import {
   questionsCanAddPrice,
   PRODUCT_NAME_QUESTION,
   resolveEventQuestions,
+  safeRegexTest,
   splitParticipantAnswers,
   validateAndBuildAnswers,
   type ItemQuestionLike,
   type QuestionSchemaDraft,
+  type StoredCondition,
 } from '@/lib/questions';
 
 const sizeQuestion: ItemQuestionLike = {
@@ -240,6 +242,38 @@ describe('hasUnansweredPriceQuestion', () => {
     expect(hasUnansweredPriceQuestion([radioPrice], { r: ['Kyllä', 'Ei'] }, 2)).toBe(false);
   });
 
+  it('ignores a price question gated on another variant', () => {
+    const conditional: ItemQuestionLike = {
+      ...radioPrice,
+      id: 'cond',
+      showIf: {
+        questionId: '',
+        op: 'equals',
+        source: 'variant',
+        variantName: 'Pitkä leiri',
+      },
+    };
+    expect(hasUnansweredPriceQuestion([conditional], {}, 1, 'Lyhyt leiri')).toBe(false);
+    expect(hasUnansweredPriceQuestion([conditional], {}, 1, 'Pitkä leiri')).toBe(true);
+  });
+
+  it('ignores a price question in a hidden section', () => {
+    const driver: ItemQuestionLike = {
+      id: 'd',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const sectionPrice: ItemQuestionLike = {
+      ...radioPrice,
+      id: 'sp',
+      sectionShowIf: { questionId: 'd', op: 'equals', value: 'Kyllä' },
+    };
+    expect(hasUnansweredPriceQuestion([driver, sectionPrice], { d: 'Ei' }, 1)).toBe(false);
+    expect(hasUnansweredPriceQuestion([driver, sectionPrice], { d: 'Kyllä' }, 1)).toBe(true);
+  });
+
   it('treats an omitted optional price question as unknown', () => {
     expect(hasUnansweredPriceQuestion([radioPrice], {}, 1)).toBe(true);
   });
@@ -424,8 +458,140 @@ describe('evaluateCondition', () => {
     ).toBe(true);
   });
 
-  it('exposes all six operators', () => {
-    expect(CONDITION_OPS).toHaveLength(6);
+  it('combines several values with any/all', () => {
+    const anyCondition = {
+      questionId: 'q',
+      op: 'equals' as const,
+      values: ['Pipo', 'Kassi'],
+      match: 'any' as const,
+    };
+    expect(evaluateCondition(anyCondition, { q: ['Pipo'] })).toBe(true);
+    expect(evaluateCondition(anyCondition, { q: ['Hattu'] })).toBe(false);
+
+    const allCondition = { ...anyCondition, match: 'all' as const };
+    expect(evaluateCondition(allCondition, { q: ['Pipo'] })).toBe(false);
+    expect(evaluateCondition(allCondition, { q: ['Pipo', 'Kassi'] })).toBe(true);
+    expect(evaluateCondition(allCondition, { q: ['Pipo', 'Kassi', 'Hattu'] })).toBe(true);
+  });
+
+  it('combines dietary chips with any/all and negates them', () => {
+    const anyIncludes = {
+      questionId: 'q',
+      op: 'includes' as const,
+      values: ['Kasvis', 'Vegaaninen'],
+      match: 'any' as const,
+    };
+    expect(evaluateCondition(anyIncludes, { q: { chips: ['Kasvis'], text: '' } })).toBe(true);
+    expect(evaluateCondition(anyIncludes, { q: { chips: ['Gluteeniton'], text: '' } })).toBe(false);
+
+    const allIncludes = { ...anyIncludes, match: 'all' as const };
+    expect(evaluateCondition(allIncludes, { q: { chips: ['Kasvis'], text: '' } })).toBe(false);
+    expect(
+      evaluateCondition(allIncludes, { q: { chips: ['Kasvis', 'Vegaaninen'], text: '' } }),
+    ).toBe(true);
+
+    const notAll = { ...allIncludes, op: 'notIncludes' as const };
+    expect(evaluateCondition(notAll, { q: { chips: ['Kasvis'], text: '' } })).toBe(true);
+    expect(
+      evaluateCondition(notAll, { q: { chips: ['Kasvis', 'Vegaaninen'], text: '' } }),
+    ).toBe(false);
+  });
+
+  it('negates multi-value equals with notEquals', () => {
+    const notAny = {
+      questionId: 'q',
+      op: 'notEquals' as const,
+      values: ['Pipo', 'Kassi'],
+      match: 'any' as const,
+    };
+    expect(evaluateCondition(notAny, { q: ['Pipo'] })).toBe(false);
+    expect(evaluateCondition(notAny, { q: ['Hattu'] })).toBe(true);
+
+    const notAll = { ...notAny, match: 'all' as const };
+    expect(evaluateCondition(notAll, { q: ['Pipo'] })).toBe(true);
+    expect(evaluateCondition(notAll, { q: ['Pipo', 'Kassi'] })).toBe(false);
+  });
+
+  it('matches/notMatches test string answers and never throw', () => {
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'matches', value: '^[A-Z]' }, { q: 'Aatu' }),
+    ).toBe(true);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'matches', value: '^[A-Z]' }, { q: 'aatu' }),
+    ).toBe(false);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'notMatches', value: '^[A-Z]' }, { q: 'aatu' }),
+    ).toBe(true);
+    expect(evaluateCondition({ questionId: 'q', op: 'matches', value: '(' }, { q: 'Aatu' })).toBe(
+      false,
+    );
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'notMatches', value: '(' }, { q: 'Aatu' }),
+    ).toBe(true);
+    expect(() =>
+      evaluateCondition({ questionId: 'q', op: 'matches', value: '(a+)+$' }, { q: 'aaaa' }),
+    ).not.toThrow();
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'matches', value: '^[A-Z]' }, { q: ['Aatu'] }),
+    ).toBe(false);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'notMatches', value: '^[A-Z]' }, { q: ['Aatu'] }),
+    ).toBe(true);
+  });
+
+  it('evaluates a variant source against the chosen variant', () => {
+    const equals = {
+      questionId: '',
+      op: 'equals' as const,
+      source: 'variant' as const,
+      variantName: 'Pitkä leiri',
+    };
+    expect(evaluateCondition(equals, {}, 'Pitkä leiri')).toBe(true);
+    expect(evaluateCondition(equals, {}, 'Lyhyt leiri')).toBe(false);
+    expect(evaluateCondition(equals, {})).toBe(false);
+
+    const notEquals = { ...equals, op: 'notEquals' as const };
+    expect(evaluateCondition(notEquals, {}, 'Lyhyt leiri')).toBe(true);
+    expect(evaluateCondition(notEquals, {}, 'Pitkä leiri')).toBe(false);
+
+    const unnamed = {
+      questionId: '',
+      op: 'equals' as const,
+      source: 'variant' as const,
+      variantName: null,
+    };
+    expect(evaluateCondition(unnamed, {}, null)).toBe(true);
+    expect(evaluateCondition(unnamed, {}, 'Pitkä leiri')).toBe(false);
+  });
+
+  it('keeps the legacy single-value shape working', () => {
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'equals', value: 'Pipo' }, { q: ['Pipo'] }),
+    ).toBe(true);
+    expect(
+      evaluateCondition({ questionId: 'q', op: 'notEquals', value: 'Pipo' }, { q: ['Pipo'] }),
+    ).toBe(false);
+  });
+
+  it('exposes all eight operators', () => {
+    expect(CONDITION_OPS).toHaveLength(8);
+  });
+});
+
+describe('safeRegexTest', () => {
+  it('never matches an empty or overlong pattern', () => {
+    expect(safeRegexTest('', 'x')).toBe(false);
+    expect(safeRegexTest('a'.repeat(201), 'x')).toBe(false);
+  });
+
+  it('never matches an overlong answer', () => {
+    expect(safeRegexTest('^a+$', 'a'.repeat(1000))).toBe(true);
+    expect(safeRegexTest('^a+$', 'a'.repeat(1001))).toBe(false);
+  });
+
+  it('returns false for an invalid pattern instead of throwing', () => {
+    expect(() => safeRegexTest('(', 'x')).not.toThrow();
+    expect(safeRegexTest('(', 'x')).toBe(false);
   });
 });
 
@@ -689,6 +855,106 @@ describe('validateAndBuildAnswers', () => {
         sectionId: 's1',
       });
     }
+  });
+
+  it('gates a question on the chosen variant', () => {
+    const variantOnly: ItemQuestionLike = {
+      id: 'v1',
+      prompt: 'Pitkän leirin lisä',
+      type: 'TEXT',
+      required: true,
+      options: [],
+      showIf: {
+        questionId: '',
+        op: 'equals',
+        source: 'variant',
+        variantName: 'Pitkä leiri',
+      },
+    };
+    const hidden = validateAndBuildAnswers(
+      { itemA: [variantOnly] },
+      { itemA: {} },
+      {},
+      { itemA: 'Lyhyt leiri' },
+    );
+    expect(hidden.ok).toBe(true);
+    if (hidden.ok) expect(hidden.snapshotsByItem.itemA).toEqual([]);
+
+    const shown = validateAndBuildAnswers(
+      { itemA: [variantOnly] },
+      { itemA: { v1: 'x' } },
+      {},
+      { itemA: 'Pitkä leiri' },
+    );
+    expect(shown.ok).toBe(true);
+    if (shown.ok) expect(shown.snapshotsByItem.itemA).toHaveLength(1);
+  });
+
+  it('gates a question on a regex answer', () => {
+    const name: ItemQuestionLike = {
+      id: 'n',
+      prompt: 'Nimi',
+      type: 'TEXT',
+      required: true,
+      options: [],
+    };
+    const conditional: ItemQuestionLike = {
+      id: 'c',
+      prompt: 'Lisätietoja',
+      type: 'TEXT',
+      required: true,
+      options: [],
+      showIf: { questionId: 'n', op: 'matches', value: '^[A-Z]' },
+    };
+    const hidden = validateAndBuildAnswers(
+      { itemA: [name, conditional] },
+      { itemA: { n: 'aatu' } },
+    );
+    expect(hidden.ok).toBe(true);
+    if (hidden.ok) expect(hidden.snapshotsByItem.itemA).toHaveLength(1);
+
+    const shown = validateAndBuildAnswers(
+      { itemA: [name, conditional] },
+      { itemA: { n: 'Aatu', c: 'x' } },
+    );
+    expect(shown.ok).toBe(true);
+    if (shown.ok) expect(shown.snapshotsByItem.itemA).toHaveLength(2);
+  });
+
+  it('hides every question in a section whose sectionShowIf is false', () => {
+    const driver: ItemQuestionLike = {
+      id: 'd',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const sectionShowIf: StoredCondition = { questionId: 'd', op: 'equals', value: 'Kyllä' };
+    const requiredInSection: ItemQuestionLike = {
+      id: 's1',
+      prompt: 'Noutopaikka',
+      type: 'TEXT',
+      required: true,
+      options: [],
+      sectionShowIf,
+    };
+    const hidden = validateAndBuildAnswers(
+      { itemA: [driver, requiredInSection] },
+      { itemA: { d: 'Ei' } },
+    );
+    expect(hidden.ok).toBe(true);
+    if (hidden.ok) {
+      expect(hidden.snapshotsByItem.itemA).toEqual([
+        { questionId: 'd', prompt: 'Tarvitsetko kyydin?', type: 'RADIO', answer: 'Ei' },
+      ]);
+    }
+
+    const shown = validateAndBuildAnswers(
+      { itemA: [driver, requiredInSection] },
+      { itemA: { d: 'Kyllä', s1: 'Asema' } },
+    );
+    expect(shown.ok).toBe(true);
+    if (shown.ok) expect(shown.snapshotsByItem.itemA).toHaveLength(2);
   });
 });
 

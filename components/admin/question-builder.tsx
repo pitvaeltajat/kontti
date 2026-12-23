@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, useActionState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useActionState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
@@ -29,8 +29,11 @@ import { QuestionField } from '@/components/question-fields';
 import {
   CONDITION_OPS,
   DIETARY_CHIP_OPTIONS,
+  OPTION_VALUE_OPS,
   QUESTION_TYPES,
+  REGEX_OPS,
   clearQuestionPrices,
+  conditionValues,
   defaultQuestionDrafts,
   orderQuestionsBySection,
   remapTemplatePayload,
@@ -50,6 +53,8 @@ export type QuestionBuilderProps = {
   eventMode: boolean;
   /** A free event can never charge a question surcharge, so pricing is locked. */
   pricingDisabled?: boolean;
+  /** The item's variants, offered as a condition source. */
+  variants?: { name: string | null }[];
   /** Phase 3B: reusable question sets. Accepted now, wired later. */
   templates?: { id: string; name: string; description: string; payload: QuestionSchemaDraft }[];
   canManageTemplates?: boolean;
@@ -69,11 +74,33 @@ const CONDITION_OP_LABELS: Record<ConditionOp, string> = {
   notEquals: 'ei ole valittu',
   includes: 'sisältää',
   notIncludes: 'ei sisällä',
+  matches: 'vastaa',
+  notMatches: 'ei vastaa',
   answered: 'vastattu',
   empty: 'tyhjä',
 };
 
-const VALUE_OPS: readonly ConditionOp[] = ['equals', 'notEquals', 'includes', 'notIncludes'];
+const VALUE_OPS: readonly ConditionOp[] = [...OPTION_VALUE_OPS, ...REGEX_OPS];
+
+const VARIANT_SOURCE_PREFIX = 'variant:';
+
+function variantSourceValue(name: string | null): string {
+  return `${VARIANT_SOURCE_PREFIX}${name ?? ''}`;
+}
+
+function isVariantSourceValue(value: string): boolean {
+  return value.startsWith(VARIANT_SOURCE_PREFIX);
+}
+
+function regexIsInvalid(pattern: string): boolean {
+  if (!pattern) return false;
+  try {
+    new RegExp(pattern);
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 function newSectionKey(): string {
   return `sec-${crypto.randomUUID()}`;
@@ -89,8 +116,25 @@ function earlierQuestions(schema: QuestionSchemaDraft, key: string): DraftQuesti
   return index < 0 ? [] : ordered.slice(0, index);
 }
 
+/** Questions in sections strictly before the target section. A section
+ * condition may reference only these (never its own or a later section). */
+function earlierSectionQuestions(
+  schema: QuestionSchemaDraft,
+  sectionKey: string,
+): DraftQuestion[] {
+  const sectionIndex = schema.sections.findIndex((section) => section.key === sectionKey);
+  if (sectionIndex < 0) return [];
+  const earlierSectionKeys = new Set(
+    schema.sections.slice(0, sectionIndex).map((section) => section.key),
+  );
+  return orderQuestionsBySection(schema).questions.filter(
+    (question) => question.sectionKey != null && earlierSectionKeys.has(question.sectionKey),
+  );
+}
+
 /** Drop conditions that now point at the same or a later question (or a
- * missing one). Returns how many were cleared. */
+ * missing one), and section conditions whose referenced question is not in an
+ * earlier section. Returns how many were cleared. */
 function pruneForwardConditions(schema: QuestionSchemaDraft): {
   schema: QuestionSchemaDraft;
   cleared: number;
@@ -100,6 +144,7 @@ function pruneForwardConditions(schema: QuestionSchemaDraft): {
   let cleared = 0;
   const questions = schema.questions.map((question) => {
     if (!question.showIf) return question;
+    if (question.showIf.source === 'variant') return question;
     const refIndex = index.get(question.showIf.questionKey);
     const selfIndex = index.get(question.key);
     if (refIndex === undefined || selfIndex === undefined || refIndex >= selfIndex) {
@@ -108,25 +153,99 @@ function pruneForwardConditions(schema: QuestionSchemaDraft): {
     }
     return question;
   });
-  return { schema: { ...schema, questions }, cleared };
+
+  const sectionIndexByKey = new Map(
+    schema.sections.map((section, position) => [section.key, position]),
+  );
+  const sections = schema.sections.map((section) => {
+    if (!section.showIf) return section;
+    if (section.showIf.source === 'variant') return section;
+    const ref = schema.questions.find(
+      (question) => question.key === section.showIf?.questionKey,
+    );
+    const refSectionIndex = ref?.sectionKey
+      ? sectionIndexByKey.get(ref.sectionKey)
+      : undefined;
+    const selfSectionIndex = sectionIndexByKey.get(section.key);
+    if (
+      refSectionIndex === undefined ||
+      selfSectionIndex === undefined ||
+      refSectionIndex >= selfSectionIndex
+    ) {
+      cleared += 1;
+      return { ...section, showIf: null };
+    }
+    return section;
+  });
+
+  return { schema: { ...schema, sections, questions }, cleared };
 }
 
-function defaultConditionValue(question: DraftQuestion): string {
+function defaultConditionValue(question: DraftQuestion): string[] | string {
   if (question.type === 'RADIO' || question.type === 'CHECKBOX') {
-    return question.options[0]?.label ?? '';
+    const first = question.options[0]?.label;
+    return first ? [first] : [];
   }
-  if (question.type === 'DIETARY') return DIETARY_CHIP_OPTIONS[0];
+  if (question.type === 'DIETARY') return [DIETARY_CHIP_OPTIONS[0]];
   return '';
+}
+
+function conditionOptions(question: DraftQuestion | undefined): string[] {
+  if (!question) return [];
+  if (question.type === 'RADIO' || question.type === 'CHECKBOX') {
+    return question.options.map((option) => option.label).filter(Boolean);
+  }
+  if (question.type === 'DIETARY') return [...DIETARY_CHIP_OPTIONS];
+  return [];
+}
+
+function conditionOpsFor(
+  question: DraftQuestion | undefined,
+  isVariant: boolean,
+): readonly ConditionOp[] {
+  if (isVariant) return ['equals', 'notEquals'];
+  if (question && (question.type === 'TEXT' || question.type === 'NUMBER')) {
+    return CONDITION_OPS;
+  }
+  return CONDITION_OPS.filter((op) => !REGEX_OPS.includes(op));
+}
+
+function conditionSummaryText(
+  condition: DraftCondition,
+  ref: DraftQuestion | undefined,
+  prefix: string,
+): string {
+  if (condition.source === 'variant') {
+    const name = condition.variantName ?? '(nimetön variaatio)';
+    const op = condition.op === 'notEquals' ? 'ei ole valittu' : 'on valittu';
+    return `${prefix} variaatio ${op}: "${name}"`;
+  }
+  const name = ref?.prompt || '(poistettu kysymys)';
+  if (condition.op === 'answered') return `${prefix} "${name}" on vastattu`;
+  if (condition.op === 'empty') return `${prefix} "${name}" on tyhjä`;
+  if (REGEX_OPS.includes(condition.op)) {
+    return `${prefix} "${name}" ${CONDITION_OP_LABELS[condition.op]} lauseketta /${condition.value ?? ''}/`;
+  }
+  const values = conditionValues(condition);
+  const op = CONDITION_OP_LABELS[condition.op];
+  if (values.length === 0) return `${prefix} "${name}" ${op}`;
+  if (values.length === 1) return `${prefix} "${name}" ${op} "${values[0]}"`;
+  const join = condition.match === 'all' ? ' ja ' : ' tai ';
+  return `${prefix} "${name}" ${op}: ${values.join(join)}`;
 }
 
 function conditionSummary(schema: QuestionSchemaDraft, question: DraftQuestion): string {
   const condition = question.showIf;
   if (!condition) return '';
   const ref = schema.questions.find((candidate) => candidate.key === condition.questionKey);
-  const name = ref?.prompt || '(poistettu kysymys)';
-  if (condition.op === 'answered') return `Näytetään jos "${name}" on vastattu`;
-  if (condition.op === 'empty') return `Näytetään jos "${name}" on tyhjä`;
-  return `Näytetään jos "${name}" ${CONDITION_OP_LABELS[condition.op]} "${condition.value ?? ''}"`;
+  return conditionSummaryText(condition, ref, 'Näytetään jos');
+}
+
+function sectionConditionSummary(schema: QuestionSchemaDraft, section: DraftSection): string {
+  const condition = section.showIf;
+  if (!condition) return '';
+  const ref = schema.questions.find((candidate) => candidate.key === condition.questionKey);
+  return conditionSummaryText(condition, ref, 'Osio näytetään jos');
 }
 
 function emptyAnswerFor(type: QuestionType): AnswerValue {
@@ -153,59 +272,394 @@ function draftQuestionKey(draftKey: string): string {
   return separator < 0 ? rest : rest.slice(0, separator);
 }
 
+function ValuePicker({
+  options,
+  values,
+  onChange,
+  label,
+}: {
+  options: string[];
+  values: string[];
+  onChange: (next: string[]) => void;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [rect, setRect] = useState<{ top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function update() {
+      const element = triggerRef.current;
+      if (!element) return;
+      const bounds = element.getBoundingClientRect();
+      setRect({ top: bounds.bottom + 4, left: bounds.left });
+    }
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false);
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open]);
+
+  function toggle(value: string) {
+    onChange(values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value]);
+  }
+
+  return (
+    <div className="inline-flex flex-wrap items-center gap-1.5">
+      {values.map((value) => (
+        <span
+          key={value}
+          className="inline-flex h-9 items-center gap-0.5 rounded-sm border bg-accent pl-2.5 pr-1 text-xs font-medium text-accent-foreground"
+        >
+          {value}
+          <button
+            type="button"
+            aria-label={`Poista ${value}`}
+            className="inline-flex size-5 items-center justify-center rounded-sm hover:bg-primary/10"
+            onClick={() => onChange(values.filter((entry) => entry !== value))}
+          >
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      <Button
+        ref={triggerRef}
+        type="button"
+        size="sm"
+        variant="outline"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {values.length > 0 ? '+ Lisää' : 'Valitse arvot'}
+      </Button>
+      {open &&
+        rect &&
+        createPortal(
+          <>
+            <button
+              type="button"
+              aria-label="Sulje valinta"
+              className="fixed inset-0 z-40 cursor-default"
+              onClick={() => setOpen(false)}
+            />
+            <div
+              role="dialog"
+              aria-label={label}
+              className="fixed z-50 max-h-64 w-60 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-lg"
+              style={{ top: rect.top, left: rect.left }}
+            >
+              <div role="group" aria-label="Valitse arvot">
+                {options.map((option) => (
+                  <label
+                    key={option}
+                    className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
+                  >
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      checked={values.includes(option)}
+                      onChange={() => toggle(option)}
+                    />
+                    <span>{option}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="mt-1 flex justify-end border-t pt-1">
+                <Button type="button" size="sm" variant="ghost" onClick={() => onChange([])}>
+                  Tyhjä
+                </Button>
+              </div>
+            </div>
+          </>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 function ConditionValueInput({
   question,
-  value,
+  values,
   onChange,
 }: {
   question: DraftQuestion | undefined;
-  value: string;
-  onChange: (next: string) => void;
+  values: string[];
+  onChange: (next: string[]) => void;
 }) {
-  if (
-    question &&
-    (question.type === 'RADIO' || question.type === 'CHECKBOX') &&
-    question.options.length > 0
-  ) {
+  const options = conditionOptions(question);
+  if (options.length > 0) {
     return (
-      <Select
-        aria-label="Ehdon arvo"
-        className="h-9 w-auto max-w-[12rem]"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {question.options.map((option) => (
-          <option key={option.label} value={option.label}>
-            {option.label}
-          </option>
-        ))}
-      </Select>
-    );
-  }
-  if (question?.type === 'DIETARY') {
-    return (
-      <Select
-        aria-label="Ehdon arvo"
-        className="h-9 w-auto max-w-[12rem]"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {DIETARY_CHIP_OPTIONS.map((chip) => (
-          <option key={chip} value={chip}>
-            {chip}
-          </option>
-        ))}
-      </Select>
+      <ValuePicker
+        options={options}
+        values={values}
+        onChange={onChange}
+        label="Valitse ehdon arvot"
+      />
     );
   }
   return (
     <Input
       aria-label="Ehdon arvo"
       className="h-9 w-auto max-w-[12rem]"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
+      value={values[0] ?? ''}
+      onChange={(event) => onChange(event.target.value ? [event.target.value] : [])}
       placeholder="Arvo"
     />
+  );
+}
+
+/** The "Näytä vain jos" condition row, shared by questions and sections. */
+function ConditionRow({
+  condition,
+  earlier,
+  variants,
+  allQuestions,
+  onAdd,
+  onClear,
+  onUpdate,
+  label,
+  summary,
+  emptyNote,
+  hint,
+}: {
+  condition: DraftCondition | null;
+  earlier: DraftQuestion[];
+  variants: { name: string | null }[];
+  allQuestions: DraftQuestion[];
+  onAdd: () => void;
+  onClear: () => void;
+  onUpdate: (patch: Partial<DraftCondition>) => void;
+  label: string;
+  summary: string;
+  emptyNote: string;
+  hint?: string;
+}) {
+  const active = condition;
+  const refQuestion = active
+    ? allQuestions.find((candidate) => candidate.key === active.questionKey)
+    : undefined;
+  const isVariantSource = active?.source === 'variant';
+  const conditionValueList = active ? conditionValues(active) : [];
+  const showAnyAll =
+    !isVariantSource &&
+    active != null &&
+    OPTION_VALUE_OPS.includes(active.op) &&
+    refQuestion != null &&
+    (refQuestion.type === 'CHECKBOX' || refQuestion.type === 'DIETARY') &&
+    conditionValueList.length >= 2;
+  const regexInvalid =
+    active != null && REGEX_OPS.includes(active.op) && regexIsInvalid(active.value ?? '');
+  const sourceValue = active
+    ? isVariantSource
+      ? variantSourceValue(active.variantName ?? null)
+      : active.questionKey
+    : '';
+
+  return (
+    <div className="space-y-2 border-t border-dashed pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+          {label}
+        </span>
+        {!active ? (
+          earlier.length === 0 && variants.length < 2 ? (
+            <span className="text-xs text-muted-foreground">{emptyNote}</span>
+          ) : (
+            <Button type="button" size="sm" variant="ghost" onClick={onAdd}>
+              <Plus /> Lisää ehto
+            </Button>
+          )
+        ) : (
+          <>
+            <Select
+              aria-label="Lähde"
+              className="h-9 w-auto max-w-[14rem]"
+              value={sourceValue}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (isVariantSourceValue(next)) {
+                  onUpdate({
+                    source: 'variant',
+                    variantName: next.slice(VARIANT_SOURCE_PREFIX.length) || null,
+                    questionKey: '',
+                    op: 'equals',
+                    value: undefined,
+                    values: undefined,
+                    match: undefined,
+                  });
+                  return;
+                }
+                const ref = allQuestions.find((candidate) => candidate.key === next);
+                const isChoiceRef =
+                  ref != null &&
+                  (ref.type === 'RADIO' || ref.type === 'CHECKBOX' || ref.type === 'DIETARY');
+                const initial = ref ? defaultConditionValue(ref) : '';
+                onUpdate({
+                  source: undefined,
+                  questionKey: next,
+                  op: isChoiceRef ? 'equals' : 'answered',
+                  value: undefined,
+                  values: isChoiceRef && Array.isArray(initial) ? initial : undefined,
+                  match: isChoiceRef ? 'any' : undefined,
+                  variantName: undefined,
+                });
+              }}
+            >
+              <optgroup label="Kysymykset">
+                {earlier.map((candidate) => (
+                  <option key={candidate.key} value={candidate.key}>
+                    {candidate.prompt || '(nimetön)'}
+                  </option>
+                ))}
+              </optgroup>
+              {variants.length >= 2 && (
+                <optgroup label="Variaatiot">
+                  {variants.map((variant, variantIndex) => (
+                    <option key={variantIndex} value={variantSourceValue(variant.name)}>
+                      Variaatio: {variant.name ?? '(nimetön)'}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </Select>
+            <Select
+              aria-label="Ehto"
+              className="h-9 w-auto max-w-[10rem]"
+              value={active.op}
+              onChange={(event) => {
+                const op = event.target.value as ConditionOp;
+                if (REGEX_OPS.includes(op)) {
+                  onUpdate({
+                    op,
+                    values: undefined,
+                    match: undefined,
+                    value: active.value ?? '',
+                  });
+                  return;
+                }
+                if (OPTION_VALUE_OPS.includes(op)) {
+                  const previousOp = active.op;
+                  const reuseValues = previousOp != null && OPTION_VALUE_OPS.includes(previousOp);
+                  const current = reuseValues ? conditionValues(active) : [];
+                  const initial = refQuestion ? defaultConditionValue(refQuestion) : '';
+                  onUpdate({
+                    op,
+                    value: undefined,
+                    values:
+                      current.length > 0
+                        ? current
+                        : Array.isArray(initial)
+                          ? initial
+                          : [],
+                    match: active.match ?? 'any',
+                  });
+                  return;
+                }
+                onUpdate({
+                  op,
+                  value: undefined,
+                  values: undefined,
+                  match: undefined,
+                });
+              }}
+            >
+              {conditionOpsFor(refQuestion, isVariantSource).map((op) => (
+                <option key={op} value={op}>
+                  {CONDITION_OP_LABELS[op]}
+                </option>
+              ))}
+            </Select>
+            {!isVariantSource && VALUE_OPS.includes(active.op) && (
+              <>
+                {REGEX_OPS.includes(active.op) ? (
+                  <Input
+                    aria-label="Säännöllinen lauseke"
+                    aria-invalid={regexInvalid ? true : undefined}
+                    className={cn(
+                      'h-9 w-60 font-mono',
+                      regexInvalid && 'border-destructive focus-visible:ring-destructive',
+                    )}
+                    value={active.value ?? ''}
+                    onChange={(event) => onUpdate({ value: event.target.value })}
+                    placeholder="^[A-ZÅÄÖ]"
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                ) : (
+                  <ConditionValueInput
+                    question={refQuestion}
+                    values={conditionValueList}
+                    onChange={(next) => onUpdate({ values: next })}
+                  />
+                )}
+              </>
+            )}
+            {showAnyAll && (
+              <div
+                className="inline-flex overflow-hidden rounded-sm border border-input"
+                role="group"
+                aria-label="Valintojen yhdistäminen"
+              >
+                <button
+                  type="button"
+                  aria-pressed={active.match === 'all'}
+                  className={cn(
+                    'h-9 px-2.5 text-xs font-medium',
+                    active.match === 'all'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-card text-foreground',
+                  )}
+                  onClick={() => onUpdate({ match: 'all' })}
+                >
+                  Kaikki
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={active.match !== 'all'}
+                  className={cn(
+                    'h-9 border-l border-input px-2.5 text-xs font-medium',
+                    active.match !== 'all'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-card text-foreground',
+                  )}
+                  onClick={() => onUpdate({ match: 'any' })}
+                >
+                  Mikä tahansa
+                </button>
+              </div>
+            )}
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label="Poista ehto"
+              onClick={onClear}
+            >
+              <X />
+            </Button>
+          </>
+        )}
+      </div>
+      {active && regexInvalid && (
+        <p className="text-xs font-medium text-destructive">Virheellinen säännöllinen lauseke.</p>
+      )}
+      {active && <p className="text-xs italic text-muted-foreground">{summary}</p>}
+      {active && hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
   );
 }
 
@@ -376,6 +830,10 @@ function PreviewDrawer({
                             questionId: question.showIf.questionKey,
                             op: question.showIf.op,
                             value: question.showIf.value,
+                            values: question.showIf.values,
+                            match: question.showIf.match,
+                            source: question.showIf.source,
+                            variantName: question.showIf.variantName,
                           }
                         : null,
                       sectionId: question.sectionKey,
@@ -464,6 +922,7 @@ export function QuestionBuilder({
   onChange,
   eventMode,
   pricingDisabled = false,
+  variants = [],
   templates = [],
   canManageTemplates = false,
   error,
@@ -494,7 +953,7 @@ export function QuestionBuilder({
     if (hasPrices) onChange(clearQuestionPrices(value));
   }, [pricingDisabled, value, pricedKeys, priceDrafts, onChange]);
 
-  const validation = useMemo(() => validateQuestionSchema(value), [value]);
+  const validation = useMemo(() => validateQuestionSchema(value, variants), [value, variants]);
   const priceProblems = useMemo(() => {
     const found: string[] = [];
     for (const [key, raw] of Object.entries(priceDrafts)) {
@@ -743,27 +1202,67 @@ export function QuestionBuilder({
       fallbackKey = `tpl-${crypto.randomUUID()}`;
       sections = [{ key: fallbackKey, title: 'Kysymykset', description: '', defaultKey: null }];
     }
-    const questions = remapped.questions.map((question) =>
-      question.sectionKey && sectionKeys.has(question.sectionKey)
-        ? question
-        : { ...question, sectionKey: fallbackKey },
-    );
-    commit({
-      sections: [...value.sections, ...sections],
-      questions: [...value.questions, ...questions],
+    let droppedVariantConditions = 0;
+    const questions = remapped.questions.map((question) => {
+      const withSection =
+        question.sectionKey && sectionKeys.has(question.sectionKey)
+          ? question
+          : { ...question, sectionKey: fallbackKey };
+      if (withSection.showIf?.source === 'variant') {
+        droppedVariantConditions += 1;
+        return { ...withSection, showIf: null };
+      }
+      return withSection;
     });
+    const insertedSections = sections.map((section) => {
+      if (section.showIf?.source === 'variant') {
+        droppedVariantConditions += 1;
+        return { ...section, showIf: null };
+      }
+      return section;
+    });
+    commit(
+      {
+        sections: [...value.sections, ...insertedSections],
+        questions: [...value.questions, ...questions],
+      },
+      { prune: true },
+    );
+    if (droppedVariantConditions > 0) {
+      toast.info(
+        `Poistettiin ${droppedVariantConditions} variaatioehto${droppedVariantConditions > 1 ? 'a' : ''}, koska kohteen variaatiot eivät vastaa sarjaa.`,
+      );
+    }
     toast.success(`Sarja "${template.name}" lisätty.`);
   }
 
   function addCondition(key: string) {
     const earlier = earlierQuestions(value, key);
-    if (earlier.length === 0) return;
-    const ref = earlier[earlier.length - 1];
-    const isChoice = ref.type === 'RADIO' || ref.type === 'CHECKBOX' || ref.type === 'DIETARY';
-    const showIf: DraftCondition = isChoice
-      ? { questionKey: ref.key, op: 'equals', value: defaultConditionValue(ref) }
-      : { questionKey: ref.key, op: 'answered' };
-    updateQuestion(key, { showIf });
+    if (earlier.length > 0) {
+      const ref = earlier[earlier.length - 1];
+      const isChoice = ref.type === 'RADIO' || ref.type === 'CHECKBOX' || ref.type === 'DIETARY';
+      const initial = defaultConditionValue(ref);
+      const showIf: DraftCondition = isChoice
+        ? {
+            questionKey: ref.key,
+            op: 'equals',
+            values: Array.isArray(initial) ? initial : [],
+            match: 'any',
+          }
+        : { questionKey: ref.key, op: 'answered' };
+      updateQuestion(key, { showIf });
+      return;
+    }
+    if (variants.length >= 2) {
+      updateQuestion(key, {
+        showIf: {
+          questionKey: '',
+          op: 'equals',
+          source: 'variant',
+          variantName: variants[0].name ?? null,
+        },
+      });
+    }
   }
 
   function clearCondition(key: string) {
@@ -774,6 +1273,45 @@ export function QuestionBuilder({
     const question = value.questions.find((candidate) => candidate.key === key);
     if (!question?.showIf) return;
     updateQuestion(key, { showIf: { ...question.showIf, ...patch } });
+  }
+
+  function addSectionCondition(sectionKey: string) {
+    const earlier = earlierSectionQuestions(value, sectionKey);
+    if (earlier.length > 0) {
+      const ref = earlier[earlier.length - 1];
+      const isChoice = ref.type === 'RADIO' || ref.type === 'CHECKBOX' || ref.type === 'DIETARY';
+      const initial = defaultConditionValue(ref);
+      const showIf: DraftCondition = isChoice
+        ? {
+            questionKey: ref.key,
+            op: 'equals',
+            values: Array.isArray(initial) ? initial : [],
+            match: 'any',
+          }
+        : { questionKey: ref.key, op: 'answered' };
+      updateSection(sectionKey, { showIf });
+      return;
+    }
+    if (variants.length >= 2) {
+      updateSection(sectionKey, {
+        showIf: {
+          questionKey: '',
+          op: 'equals',
+          source: 'variant',
+          variantName: variants[0].name ?? null,
+        },
+      });
+    }
+  }
+
+  function clearSectionCondition(sectionKey: string) {
+    updateSection(sectionKey, { showIf: null });
+  }
+
+  function updateSectionCondition(sectionKey: string, patch: Partial<DraftCondition>) {
+    const section = value.sections.find((candidate) => candidate.key === sectionKey);
+    if (!section?.showIf) return;
+    updateSection(sectionKey, { showIf: { ...section.showIf, ...patch } });
   }
 
   function changeType(key: string, type: QuestionType) {
@@ -796,11 +1334,20 @@ export function QuestionBuilder({
           : [];
     questions = questions.map((candidate) => {
       if (candidate.showIf?.questionKey !== key) return candidate;
-      if (!VALUE_OPS.includes(candidate.showIf.op)) return candidate;
-      const current = candidate.showIf.value ?? '';
-      if (validValues.includes(current)) return candidate;
+      if (candidate.showIf.source === 'variant') return candidate;
+      if (!OPTION_VALUE_OPS.includes(candidate.showIf.op)) return candidate;
+      const current = conditionValues(candidate.showIf);
+      const kept = current.filter((value) => validValues.includes(value));
+      if (kept.length === current.length && kept.length > 0) return candidate;
       if (validValues.length > 0) {
-        return { ...candidate, showIf: { ...candidate.showIf, value: validValues[0] } };
+        return {
+          ...candidate,
+          showIf: {
+            ...candidate.showIf,
+            values: kept.length > 0 ? kept : validValues.slice(0, 1),
+            match: candidate.showIf.match ?? 'any',
+          },
+        };
       }
       return { ...candidate, showIf: null };
     });
@@ -830,10 +1377,22 @@ export function QuestionBuilder({
     );
     // Keep dependent conditions pointing at the renamed option label.
     if (previous && typeof patch.label === 'string' && patch.label !== previous.label) {
+      const nextLabel = patch.label;
       questions = questions.map((candidate) => {
         if (candidate.showIf?.questionKey !== key) return candidate;
-        if (candidate.showIf.value !== previous.label) return candidate;
-        return { ...candidate, showIf: { ...candidate.showIf, value: patch.label } };
+        if (candidate.showIf.source === 'variant') return candidate;
+        if (!OPTION_VALUE_OPS.includes(candidate.showIf.op)) return candidate;
+        const values = conditionValues(candidate.showIf);
+        if (!values.includes(previous.label)) return candidate;
+        return {
+          ...candidate,
+          showIf: {
+            ...candidate.showIf,
+            values: [
+              ...new Set(values.map((value) => (value === previous.label ? nextLabel : value))),
+            ],
+          },
+        };
       });
     }
     commit({ ...value, questions });
@@ -849,12 +1408,18 @@ export function QuestionBuilder({
       candidate.key === key ? { ...candidate, options } : candidate,
     );
     // A condition on a removed option can never match; drop it instead of
-    // leaving a question that silently never shows.
+    // leaving a question that silently never shows. With several values, keep
+    // the ones that still exist.
     if (removed) {
       questions = questions.map((candidate) => {
         if (candidate.showIf?.questionKey !== key) return candidate;
-        if (candidate.showIf.value !== removed.label) return candidate;
-        return { ...candidate, showIf: null };
+        if (candidate.showIf.source === 'variant') return candidate;
+        if (!OPTION_VALUE_OPS.includes(candidate.showIf.op)) return candidate;
+        const values = conditionValues(candidate.showIf);
+        if (!values.includes(removed.label)) return candidate;
+        const nextValues = values.filter((value) => value !== removed.label);
+        if (nextValues.length === 0) return { ...candidate, showIf: null };
+        return { ...candidate, showIf: { ...candidate.showIf, values: nextValues } };
       });
     }
     commit({ ...value, questions });
@@ -1036,6 +1601,19 @@ export function QuestionBuilder({
                       }
                       placeholder="Kuvaus (valinnainen)"
                     />
+                    <ConditionRow
+                      condition={section.showIf ?? null}
+                      earlier={earlierSectionQuestions(value, section.key)}
+                      variants={variants}
+                      allQuestions={value.questions}
+                      onAdd={() => addSectionCondition(section.key)}
+                      onClear={() => clearSectionCondition(section.key)}
+                      onUpdate={(patch) => updateSectionCondition(section.key, patch)}
+                      label="Näytä osio vain jos"
+                      summary={sectionConditionSummary(value, section)}
+                      emptyNote="Ei aiempia kysymyksiä eikä variaatioita, joihin viitata."
+                      hint="Kun ehto ei täyty, koko osio kysymyksineen piilotetaan."
+                    />
                     {sectionQuestions.length === 0 ? (
                       <p className="text-sm text-muted-foreground">Ei kysymyksiä tässä osiossa.</p>
                     ) : (
@@ -1046,11 +1624,6 @@ export function QuestionBuilder({
                           const priceCapable = isChoice || question.type === 'NUMBER';
                           const priced = !pricingDisabled && isPriced(question);
                           const earlier = earlierQuestions(value, question.key);
-                          const refQuestion = question.showIf
-                            ? value.questions.find(
-                                (candidate) => candidate.key === question.showIf?.questionKey,
-                              )
-                            : undefined;
                           return (
                             <div
                               key={question.key}
@@ -1212,98 +1785,18 @@ export function QuestionBuilder({
                                 </Select>
                               </div>
 
-                              <div className="space-y-2 border-t border-dashed pt-3">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                                    Näytä vain jos
-                                  </span>
-                                  {!question.showIf ? (
-                                    earlier.length === 0 ? (
-                                      <span className="text-xs text-muted-foreground">
-                                        Ei aiempia kysymyksiä, joihin viitata.
-                                      </span>
-                                    ) : (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() => addCondition(question.key)}
-                                      >
-                                        <Plus /> Lisää ehto
-                                      </Button>
-                                    )
-                                  ) : (
-                                    <>
-                                      <Select
-                                        aria-label="Ehtokysymys"
-                                        className="h-9 w-auto max-w-[14rem]"
-                                        value={question.showIf.questionKey}
-                                        onChange={(event) => {
-                                          const ref = value.questions.find(
-                                            (candidate) => candidate.key === event.target.value,
-                                          );
-                                          updateCondition(question.key, {
-                                            questionKey: event.target.value,
-                                            value: ref ? defaultConditionValue(ref) : '',
-                                          });
-                                        }}
-                                      >
-                                        {earlier.map((candidate) => (
-                                          <option key={candidate.key} value={candidate.key}>
-                                            {candidate.prompt || '(nimetön)'}
-                                          </option>
-                                        ))}
-                                      </Select>
-                                      <Select
-                                        aria-label="Ehto"
-                                        className="h-9 w-auto max-w-[10rem]"
-                                        value={question.showIf.op}
-                                        onChange={(event) => {
-                                          const op = event.target.value as ConditionOp;
-                                          updateCondition(question.key, {
-                                            op,
-                                            value: VALUE_OPS.includes(op)
-                                              ? question.showIf?.value ||
-                                                (refQuestion
-                                                  ? defaultConditionValue(refQuestion)
-                                                  : '')
-                                              : undefined,
-                                          });
-                                        }}
-                                      >
-                                        {CONDITION_OPS.map((op) => (
-                                          <option key={op} value={op}>
-                                            {CONDITION_OP_LABELS[op]}
-                                          </option>
-                                        ))}
-                                      </Select>
-                                      {VALUE_OPS.includes(question.showIf.op) && (
-                                        <ConditionValueInput
-                                          question={refQuestion}
-                                          value={question.showIf.value ?? ''}
-                                          onChange={(next) =>
-                                            updateCondition(question.key, { value: next })
-                                          }
-                                        />
-                                      )}
-                                      <Button
-                                        type="button"
-                                        size="icon"
-                                        variant="ghost"
-                                        aria-label="Poista ehto"
-                                        onClick={() => clearCondition(question.key)}
-                                      >
-                                        <X />
-                                      </Button>
-                                    </>
-                                  )}
-                                </div>
-                                {question.showIf && (
-                                  <p className="text-xs italic text-muted-foreground">
-                                    {conditionSummary(value, question)}
-                                  </p>
-                                )}
-                              </div>
+                              <ConditionRow
+                                condition={question.showIf ?? null}
+                                earlier={earlier}
+                                variants={variants}
+                                allQuestions={value.questions}
+                                onAdd={() => addCondition(question.key)}
+                                onClear={() => clearCondition(question.key)}
+                                onUpdate={(patch) => updateCondition(question.key, patch)}
+                                label="Näytä vain jos"
+                                summary={conditionSummary(value, question)}
+                                emptyNote="Ei aiempia kysymyksiä, joihin viitata."
+                              />
 
                               {isChoice && (
                                 <div className="space-y-2 border-t border-dashed pt-3">
