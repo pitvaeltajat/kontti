@@ -286,6 +286,12 @@ export function ItemForm({
     }
   }, [state, toast]);
 
+  useEffect(() => {
+    if (state?.error || isStaleDeploy(state)) {
+      draft.touch();
+    }
+  }, [state, draft.touch]);
+
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     setTouched({ name: true, stock: true });
     setSubmitAttempted(true);

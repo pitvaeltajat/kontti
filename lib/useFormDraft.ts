@@ -35,6 +35,13 @@ export type UseFormDraftResult = {
   touch: () => void;
 };
 
+/**
+ * Drafts are snapshotted from `new FormData(form)` wholesale, so they can hold
+ * sensitive admin-entered values (e.g. the Kammi door keycode, invoice
+ * iban/bic). Accepted trade-off: drafts are keyed per signed-in user
+ * (`draftKey`), expire after 7 days, and live only in the admin's own browser —
+ * the same data is already rendered in the DOM to the authenticated admin.
+ */
 /** localStorage, or null when unavailable (SSR, private mode, blocked). */
 function getStorage(): DraftStorage | null {
   if (typeof window === 'undefined') return null;
@@ -129,6 +136,8 @@ export function useFormDraft(options: UseFormDraftOptions): UseFormDraftResult {
   const clear = useCallback(() => {
     const storage = getStorage();
     if (storage) clearDraft(storage, key);
+    pendingRef.current = null;
+    setPending(null);
     setStatus('idle');
     setSavedAt(null);
   }, [key]);
