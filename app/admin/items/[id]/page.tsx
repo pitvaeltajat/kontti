@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { normalizeOptions, toStoredCondition } from '@/lib/questions';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { isSuperAdmin } from '@/lib/admin';
+import { getSession } from '@/lib/session';
 import { loadQuestionTemplates } from '@/lib/questionTemplates';
 import { ItemForm, type ItemFormValues } from '@/components/admin/item-form';
 
@@ -14,6 +15,7 @@ export const metadata: Metadata = { title: 'Muokkaa tuotetta' };
 export default async function EditItemPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const role = await requireSuperAdmin();
+  const session = await getSession();
   const [item, categories, accountingClasses, templates] = await Promise.all([
     prisma.item.findUnique({
       where: { id },
@@ -100,6 +102,8 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
         item={formValues}
         templates={templates}
         canManageTemplates={isSuperAdmin(role)}
+        currentUserEmail={session?.user?.email ?? ''}
+        recordUpdatedAt={item.updatedAt.toISOString()}
       />
     </div>
   );

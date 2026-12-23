@@ -6,14 +6,14 @@ import { requireEventAdmin } from '@/lib/admin-guard';
 import { isSuperAdmin } from '@/lib/admin';
 import { loadQuestionTemplates } from '@/lib/questionTemplates';
 import { prisma } from '@/lib/prisma';
-import { auth } from '@/lib/auth';
+import { getSession } from '@/lib/session';
 import { getInvoiceSettings, isInvoicePaymentConfigured } from '@/lib/invoiceSettings';
 
 export const metadata: Metadata = { title: 'Uusi tapahtuma' };
 
 export default async function NewEventPage() {
   const role = await requireEventAdmin();
-  const session = await auth();
+  const session = await getSession();
   const [accountingClasses, users, invoiceSettings, templates] = await Promise.all([
     prisma.accountingClass.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
     prisma.user.findMany({
@@ -41,6 +41,7 @@ export default async function NewEventPage() {
         invoiceSettingsConfigured={isInvoicePaymentConfigured(invoiceSettings)}
         templates={templates}
         canManageTemplates={isSuperAdmin(role)}
+        currentUserEmail={session?.user?.email ?? ''}
         eventMode
       />
     </div>

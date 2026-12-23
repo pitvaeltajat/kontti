@@ -5,6 +5,14 @@ import { useActionState } from 'react';
 import { Eye, EyeOff, Trash2 } from 'lucide-react';
 import { saveKammiSettings } from '@/lib/actions/kammi';
 import { formatCentsInput } from '@/lib/money';
+import { setFormCheckbox, setFormField, type DraftValues } from '@/lib/formDraft';
+import { useFormDraft } from '@/lib/useFormDraft';
+import { guardAction, isStaleDeploy } from '@/lib/staleDeploy';
+import {
+  DraftRestoreBanner,
+  DraftStatusLine,
+  StaleDeployAlert,
+} from '@/components/admin/form-draft-ui';
 import { KuvatPicker } from '@/components/admin/kuvat-picker';
 import { UserPicker } from '@/components/admin/user-picker';
 import { Label } from '@/components/ui/label';
@@ -48,31 +56,91 @@ function PriceField({ id, label, cents }: { id: string; label: string; cents: nu
   );
 }
 
+const guardedSaveKammiSettings = guardAction(saveKammiSettings);
+
 export function KammiSettingsForm({
   settings,
   accountingClasses,
   people,
   fallbackHostEmail,
+  currentUserEmail,
+  recordUpdatedAt,
 }: {
   settings: KammiSettingsValues;
   accountingClasses: { id: string; name: string }[];
   /** Live users, synced from the Workspace directory. */
   people: { email: string; name: string | null }[];
   fallbackHostEmail: string;
+  /** Signed-in admin's email; scopes the local draft to this person. */
+  currentUserEmail: string;
+  /** ISO timestamp of the loaded record, for draft-vs-record skew detection. */
+  recordUpdatedAt?: string | null;
 }) {
-  const [state, action, pending] = useActionState(saveKammiSettings, undefined);
+  const [state, action, pending] = useActionState(guardedSaveKammiSettings, undefined);
   const [heroImageUrl, setHeroImageUrl] = useState(settings.heroImageUrl ?? '');
   const [keycode, setKeycode] = useState(settings.keycode);
+  const [hostNotifyEmails, setHostNotifyEmails] = useState<string[]>(settings.hostNotifyEmails);
   const [showKeycode, setShowKeycode] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const { success } = useToast();
 
+  const draft = useFormDraft({
+    form: 'kammi-settings',
+    recordId: 'singleton',
+    user: currentUserEmail,
+    apply: applyKammiDraft,
+    recordUpdatedAt,
+  });
+  const { clear } = draft;
+
   useEffect(() => {
-    if (state?.ok) success('Asetukset tallennettu');
-  }, [state, success]);
+    if (state?.ok) {
+      clear();
+      success('Asetukset tallennettu');
+    }
+  }, [state, success, clear]);
+
+  function applyKammiDraft(values: DraftValues, form: HTMLFormElement) {
+    const has = (key: string) => Object.prototype.hasOwnProperty.call(values, key);
+    const str = (key: string): string | undefined => {
+      const value = values[key];
+      return typeof value === 'string' ? value : Array.isArray(value) ? value[0] : undefined;
+    };
+
+    if (has('heroImageUrl')) setHeroImageUrl(str('heroImageUrl') ?? '');
+    if (has('keycode')) setKeycode(str('keycode') ?? '');
+    if (has('hostNotifyEmails')) {
+      const raw = values.hostNotifyEmails;
+      setHostNotifyEmails(Array.isArray(raw) ? raw : raw ? [raw] : []);
+    }
+    if (has('bookingTermsUrl')) {
+      setFormField(form, 'bookingTermsUrl', str('bookingTermsUrl') ?? '');
+    }
+    if (has('active')) setFormCheckbox(form, 'active', str('active') === 'on');
+    if (has('weekendScout')) setFormField(form, 'weekendScout', str('weekendScout') ?? '');
+    if (has('weekendOther')) setFormField(form, 'weekendOther', str('weekendOther') ?? '');
+    if (has('weekdayScout')) setFormField(form, 'weekdayScout', str('weekdayScout') ?? '');
+    if (has('weekdayOther')) setFormField(form, 'weekdayOther', str('weekdayOther') ?? '');
+    if (has('minNights')) setFormField(form, 'minNights', str('minNights') ?? '');
+    if (has('maxNights')) setFormField(form, 'maxNights', str('maxNights') ?? '');
+    if (has('accountingClassId')) {
+      setFormField(form, 'accountingClassId', str('accountingClassId') ?? '');
+    }
+    if (has('instructions')) setFormField(form, 'instructions', str('instructions') ?? '');
+  }
 
   return (
-    <form action={action} className="max-w-2xl space-y-5">
+    <form ref={draft.formRef} action={action} className="max-w-2xl space-y-5">
+      {isStaleDeploy(state) && <StaleDeployAlert />}
+      {draft.pending && (
+        <DraftRestoreBanner
+          mode="edit"
+          savedAt={draft.pending.savedAt}
+          recordChanged={draft.recordChanged}
+          onRestore={draft.restore}
+          onDiscard={draft.discard}
+        />
+      )}
       <FormError className="rounded-md bg-destructive/10 px-3 py-2 text-sm">
         {state?.error}
       </FormError>
@@ -240,7 +308,8 @@ export function KammiSettingsForm({
             id="hostNotifyEmails"
             name="hostNotifyEmails"
             users={people}
-            defaultSelected={settings.hostNotifyEmails}
+            selected={hostNotifyEmails}
+            onSelectedChange={setHostNotifyEmails}
           />
         </div>
       </section>
@@ -326,6 +395,7 @@ export function KammiSettingsForm({
         <ButtonLink href="/admin/kammi" variant="outline">
           Peruuta
         </ButtonLink>
+        <DraftStatusLine status={draft.status} savedAt={draft.savedAt} />
       </div>
 
       <ConfirmDialog
