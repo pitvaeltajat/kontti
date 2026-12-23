@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useActionState } from 'react';
 import { Eye, EyeOff, Trash2 } from 'lucide-react';
 import { saveKammiSettings } from '@/lib/actions/kammi';
@@ -83,11 +83,13 @@ export function KammiSettingsForm({
   const [showKeycode, setShowKeycode] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const { success } = useToast();
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const draft = useFormDraft({
     form: 'kammi-settings',
     recordId: 'singleton',
     user: currentUserEmail,
+    formRef,
     apply: applyKammiDraft,
     recordUpdatedAt,
   });
@@ -130,7 +132,7 @@ export function KammiSettingsForm({
   }
 
   return (
-    <form ref={draft.formRef} action={action} className="max-w-2xl space-y-5">
+    <form ref={formRef} action={action} className="max-w-2xl space-y-5">
       {isStaleDeploy(state) && <StaleDeployAlert />}
       {draft.pending && (
         <DraftRestoreBanner

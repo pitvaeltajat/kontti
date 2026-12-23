@@ -247,6 +247,7 @@ export function ItemForm({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [selectedNotificationEmails, setSelectedNotificationEmails] = useState<string[]>(() => [
     ...(item?.notificationEmails ?? []),
     ...(!item && creatorEmail ? [creatorEmail] : []),
@@ -262,6 +263,7 @@ export function ItemForm({
     form: 'item',
     recordId: item?.id ?? 'new',
     user: currentUserEmail,
+    formRef,
     apply: applyItemDraft,
     recordUpdatedAt,
   });
@@ -419,7 +421,7 @@ export function ItemForm({
 
   return (
     <form
-      ref={draft.formRef}
+      ref={formRef}
       action={action}
       onSubmit={handleSubmit}
       noValidate

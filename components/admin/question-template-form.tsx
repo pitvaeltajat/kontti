@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useActionState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -60,11 +60,13 @@ export function QuestionTemplateForm({
     () => template?.schema ?? emptyTemplateSchema(),
   );
   const [schemaError, setSchemaError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const draft = useFormDraft({
     form: 'question-template',
     recordId: template?.id ?? 'new',
     user: currentUserEmail,
+    formRef,
     apply: applyTemplateDraft,
     recordUpdatedAt,
   });
@@ -113,7 +115,7 @@ export function QuestionTemplateForm({
   return (
     <>
       <form
-        ref={draft.formRef}
+        ref={formRef}
         action={action}
         onSubmit={handleSubmit}
         noValidate

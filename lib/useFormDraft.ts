@@ -18,13 +18,13 @@ export type UseFormDraftOptions = {
   form: string;
   recordId: string;
   user: string;
+  formRef: RefObject<HTMLFormElement | null>;
   apply: (values: DraftValues, form: HTMLFormElement) => void;
   recordUpdatedAt?: string | null;
   debounceMs?: number;
 };
 
 export type UseFormDraftResult = {
-  formRef: RefObject<HTMLFormElement | null>;
   status: DraftStatus;
   savedAt: number | null;
   pending: DraftRecord | null;
@@ -57,9 +57,8 @@ function getStorage(): DraftStorage | null {
  * always loads from server data; a draft is applied only via `restore()`.
  */
 export function useFormDraft(options: UseFormDraftOptions): UseFormDraftResult {
-  const { form, recordId, user, recordUpdatedAt, debounceMs = 1500 } = options;
+  const { form, recordId, user, formRef, recordUpdatedAt, debounceMs = 1500 } = options;
 
-  const formRef = useRef<HTMLFormElement | null>(null);
   const applyRef = useRef(options.apply);
   const pendingRef = useRef<DraftRecord | null>(null);
 
@@ -115,7 +114,7 @@ export function useFormDraft(options: UseFormDraftOptions): UseFormDraftResult {
       element.removeEventListener('click', schedule);
       if (timer) clearTimeout(timer);
     };
-  }, [key, debounceMs]);
+  }, [key, debounceMs, formRef]);
 
   const restore = useCallback(() => {
     const element = formRef.current;
@@ -124,7 +123,7 @@ export function useFormDraft(options: UseFormDraftOptions): UseFormDraftResult {
     applyRef.current(record.values, element);
     pendingRef.current = null;
     setPending(null);
-  }, []);
+  }, [formRef]);
 
   const discard = useCallback(() => {
     const storage = getStorage();
@@ -152,13 +151,12 @@ export function useFormDraft(options: UseFormDraftOptions): UseFormDraftResult {
       setStatus('saved');
       setSavedAt(now);
     }
-  }, [key]);
+  }, [key, formRef]);
 
   const recordChanged =
     pending != null && recordUpdatedAt != null && Date.parse(recordUpdatedAt) > pending.savedAt;
 
   return {
-    formRef,
     status,
     savedAt,
     pending,

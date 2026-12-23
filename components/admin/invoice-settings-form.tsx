@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useActionState } from 'react';
+import { useEffect, useRef, useState, useActionState } from 'react';
 import Link from 'next/link';
 import { saveInvoiceSettings } from '@/lib/actions/invoice';
 import { formatIban } from '@/lib/iban';
@@ -61,11 +61,13 @@ export function InvoiceSettingsForm({
     termDays: String(settings.termDays),
   });
   const { success } = useToast();
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const draft = useFormDraft({
     form: 'invoice-settings',
     recordId: 'singleton',
     user: currentUserEmail,
+    formRef,
     apply: applyInvoiceDraft,
     recordUpdatedAt,
   });
@@ -96,7 +98,7 @@ export function InvoiceSettingsForm({
       setValues((current) => ({ ...current, [key]: event.target.value }));
 
   return (
-    <form ref={draft.formRef} action={action} className="space-y-5">
+    <form ref={formRef} action={action} className="space-y-5">
       {isStaleDeploy(state) && <StaleDeployAlert />}
       {draft.pending && (
         <DraftRestoreBanner
