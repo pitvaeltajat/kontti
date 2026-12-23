@@ -6,10 +6,18 @@ const photosUrl = process.env.NEXT_PUBLIC_KAUPPA_ITEM_PHOTOS_URL;
 const photosHost = photosUrl ? new URL(photosUrl).hostname : undefined;
 
 const nextConfig: NextConfig = {
-  // The build must set NEXT_DEPLOYMENT_ID so Next can detect version skew
-  // between a stale client and a newer server. Next reads the env var itself;
-  // this explicit line documents the intent. Unset = undefined (no change).
-  deploymentId: process.env.NEXT_DEPLOYMENT_ID,
+  // Version-skew protection without Vercel's premium Skew Protection. Vercel
+  // injects NEXT_DEPLOYMENT_ID (the deployment's dpl_ id) at build time when
+  // "Enable access to System Environment Variables" is on, regardless of the
+  // Skew Protection toggle; the premium feature only adds server-side routing
+  // on ?dpl=. VERCEL_DEPLOYMENT_ID is the same value as a documented system
+  // env var, and VERCEL_GIT_COMMIT_SHA covers builds where neither is set.
+  // Order matters: on a Vercel build Next throws if this value differs from
+  // NEXT_DEPLOYMENT_ID, so NEXT_DEPLOYMENT_ID must stay first.
+  deploymentId:
+    process.env.NEXT_DEPLOYMENT_ID ||
+    process.env.VERCEL_DEPLOYMENT_ID ||
+    process.env.VERCEL_GIT_COMMIT_SHA,
   // Item photos can point anywhere, but in the seeded catalog some point at
   // Holvi's CDN because that is where the current shop keeps them.
   images: {
