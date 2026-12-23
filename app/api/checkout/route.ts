@@ -221,6 +221,13 @@ export async function POST(req: Request) {
     where: { itemId: { in: itemIds } },
     orderBy: { sortOrder: 'asc' },
   });
+  const sectionRows = await prisma.questionSection.findMany({
+    where: { itemId: { in: itemIds } },
+    select: { id: true, showIf: true },
+  });
+  const sectionShowIfById = new Map(
+    sectionRows.map((section) => [section.id, toStoredCondition(section.showIf)]),
+  );
   const eventItemIds = new Set(items.filter((i) => i.isEvent).map((i) => i.id));
   const eventItems = result.lines
     .map((line) => items.find((item) => item.id === line.itemId))
@@ -286,6 +293,7 @@ export async function POST(req: Request) {
       maxSelections: q.maxSelections,
       unitPriceCents: q.unitPriceCents,
       showIf: toStoredCondition(q.showIf),
+      sectionShowIf: q.sectionId ? (sectionShowIfById.get(q.sectionId) ?? null) : null,
       sectionId: q.sectionId,
       defaultKey: q.defaultKey,
     });

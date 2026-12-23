@@ -18,6 +18,7 @@ import {
   validateAndBuildAnswers,
   type ItemQuestionLike,
   type QuestionSchemaDraft,
+  type StoredCondition,
 } from '@/lib/questions';
 
 const sizeQuestion: ItemQuestionLike = {
@@ -254,6 +255,23 @@ describe('hasUnansweredPriceQuestion', () => {
     };
     expect(hasUnansweredPriceQuestion([conditional], {}, 1, 'Lyhyt leiri')).toBe(false);
     expect(hasUnansweredPriceQuestion([conditional], {}, 1, 'Pitkä leiri')).toBe(true);
+  });
+
+  it('ignores a price question in a hidden section', () => {
+    const driver: ItemQuestionLike = {
+      id: 'd',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const sectionPrice: ItemQuestionLike = {
+      ...radioPrice,
+      id: 'sp',
+      sectionShowIf: { questionId: 'd', op: 'equals', value: 'Kyllä' },
+    };
+    expect(hasUnansweredPriceQuestion([driver, sectionPrice], { d: 'Ei' }, 1)).toBe(false);
+    expect(hasUnansweredPriceQuestion([driver, sectionPrice], { d: 'Kyllä' }, 1)).toBe(true);
   });
 
   it('treats an omitted optional price question as unknown', () => {
@@ -898,6 +916,42 @@ describe('validateAndBuildAnswers', () => {
     const shown = validateAndBuildAnswers(
       { itemA: [name, conditional] },
       { itemA: { n: 'Aatu', c: 'x' } },
+    );
+    expect(shown.ok).toBe(true);
+    if (shown.ok) expect(shown.snapshotsByItem.itemA).toHaveLength(2);
+  });
+
+  it('hides every question in a section whose sectionShowIf is false', () => {
+    const driver: ItemQuestionLike = {
+      id: 'd',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const sectionShowIf: StoredCondition = { questionId: 'd', op: 'equals', value: 'Kyllä' };
+    const requiredInSection: ItemQuestionLike = {
+      id: 's1',
+      prompt: 'Noutopaikka',
+      type: 'TEXT',
+      required: true,
+      options: [],
+      sectionShowIf,
+    };
+    const hidden = validateAndBuildAnswers(
+      { itemA: [driver, requiredInSection] },
+      { itemA: { d: 'Ei' } },
+    );
+    expect(hidden.ok).toBe(true);
+    if (hidden.ok) {
+      expect(hidden.snapshotsByItem.itemA).toEqual([
+        { questionId: 'd', prompt: 'Tarvitsetko kyydin?', type: 'RADIO', answer: 'Ei' },
+      ]);
+    }
+
+    const shown = validateAndBuildAnswers(
+      { itemA: [driver, requiredInSection] },
+      { itemA: { d: 'Kyllä', s1: 'Asema' } },
     );
     expect(shown.ok).toBe(true);
     if (shown.ok) expect(shown.snapshotsByItem.itemA).toHaveLength(2);

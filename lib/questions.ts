@@ -102,6 +102,9 @@ export type ItemQuestionLike = {
   maxSelections?: number | null;
   unitPriceCents?: number | null;
   showIf?: StoredCondition | null;
+  /** The condition of the section this question belongs to, if any. A question
+   * is visible only when both its section and its own `showIf` hold. */
+  sectionShowIf?: StoredCondition | null;
   sectionId?: string | null;
   defaultKey?: string | null;
 };
@@ -353,16 +356,16 @@ function answerIncludesValue(answer: AnswerValue | undefined, value: string): bo
 }
 
 /**
- * Evaluates a question's `showIf` against one participant's prior answers and
- * the chosen variant. `equals`/`notEquals` compare a scalar or array membership
- * consistently; `includes`/`notIncludes` operate on string[] or dietary chips;
- * `matches`/`notMatches` test a string answer against a regular expression;
- * `answered`/`empty` share one non-empty check. A condition with several values
- * combines them with `match` (`any` by default, `all` when chosen). A variant
- * source ignores the answer map and compares the chosen variant name. A missing
- * condition is always visible. Note that `notEquals`/`notIncludes` with
- * `match: 'all'` is the logical negation of "all values present", i.e. "not all
- * of the values are present".
+ * Evaluates a question's or section's `showIf` against one participant's prior
+ * answers and the chosen variant. `equals`/`notEquals` compare a scalar or array
+ * membership consistently; `includes`/`notIncludes` operate on string[] or
+ * dietary chips; `matches`/`notMatches` test a string answer against a regular
+ * expression; `answered`/`empty` share one non-empty check. A condition with
+ * several values combines them with `match` (`any` by default, `all` when
+ * chosen). A variant source ignores the answer map and compares the chosen
+ * variant name. A missing condition is always visible. Note that
+ * `notEquals`/`notIncludes` with `match: 'all'` is the logical negation of "all
+ * values present", i.e. "not all of the values are present".
  */
 export function evaluateCondition(
   condition: StoredCondition | null | undefined,
@@ -529,9 +532,10 @@ function buildSnapshot(
 /**
  * Validates the buyer's answers for a set of items and builds the per-item
  * answer snapshots. Questions are walked in order per participant; a question
- * hidden by `showIf` is skipped entirely (no validation, no snapshot). `required`
- * applies to every type, CHECKBOX additionally honours min/max selections, and
- * optional empty answers are dropped from the snapshot.
+ * hidden by its section's or its own `showIf` is skipped entirely (no
+ * validation, no snapshot). `required` applies to every type, CHECKBOX
+ * additionally honours min/max selections, and optional empty answers are
+ * dropped from the snapshot.
  */
 export function validateAndBuildAnswers(
   questionsByItem: Record<string, ItemQuestionLike[]>,
@@ -553,7 +557,11 @@ export function validateAndBuildAnswers(
       const answerMap: Record<string, AnswerValue> = {};
 
       for (const question of questions) {
-        if (!evaluateCondition(question.showIf, answerMap, chosenVariantName)) continue;
+        if (
+          !evaluateCondition(question.sectionShowIf, answerMap, chosenVariantName) ||
+          !evaluateCondition(question.showIf, answerMap, chosenVariantName)
+        )
+          continue;
 
         const raw = rawForParticipant(
           itemAnswers[question.id],
@@ -726,8 +734,8 @@ function answerValueForParticipant(raw: unknown, type: string): AnswerValue {
  * True when a visible price-affecting question has no answer yet for any
  * purchased participant. Questions are walked in order per participant,
  * mirroring `validateAndBuildAnswers` and the cart's visibility logic, so a
- * question hidden by `showIf` never forces the price to be unknown. An answered
- * zero counts as known.
+ * question hidden by its section's or its own `showIf` never forces the price to
+ * be unknown. An answered zero counts as known.
  */
 export function hasUnansweredPriceQuestion(
   questions: ItemQuestionLike[],
@@ -740,7 +748,11 @@ export function hasUnansweredPriceQuestion(
   for (let participantIndex = 0; participantIndex < count; participantIndex++) {
     const answerMap: Record<string, AnswerValue> = {};
     for (const question of questions) {
-      if (!evaluateCondition(question.showIf, answerMap, variantName)) continue;
+      if (
+        !evaluateCondition(question.sectionShowIf, answerMap, variantName) ||
+        !evaluateCondition(question.showIf, answerMap, variantName)
+      )
+        continue;
       const raw = rawForParticipant(answers[question.id], participantIndex, count, question.type);
       const answer = answerValueForParticipant(raw, question.type);
       answerMap[question.id] = answer;
@@ -844,6 +856,7 @@ export type DraftSection = {
   title: string;
   description?: string;
   defaultKey?: string | null;
+  showIf?: DraftCondition | null;
 };
 export type QuestionSchemaDraft = {
   sections: DraftSection[];
@@ -857,11 +870,75 @@ export type ParseSchemaResult =
 
 export type SchemaValidationResult = { ok: true } | { ok: false; problems: string[] };
 
+type ConditionValidationContext = {
+  /** Prefix for the error messages, e.g. `Kysymyksen "Nimi"`. */
+  label: string;
+  /** Message pushed when the referenced question is unknown or not earlier. */
+  referenceError: string;
+  earlierKeys: Set<string>;
+  earlierByKey: Map<string, DraftQuestion>;
+  variants?: { name: string | null }[];
+};
+
+/** Shared `showIf` validation for questions and sections. */
+function validateCondition(
+  condition: DraftCondition,
+  context: ConditionValidationContext,
+  problems: string[],
+): void {
+  const { label, referenceError, earlierKeys, earlierByKey, variants } = context;
+  if (!CONDITION_OPS.includes(condition.op)) {
+    problems.push(`Tuntematon ehto "${condition.op}".`);
+    return;
+  }
+  if (condition.source === 'variant') {
+    if (condition.op !== 'equals' && condition.op !== 'notEquals') {
+      problems.push(`${label} variaatioehdolle sallitaan vain "on valittu" tai "ei ole valittu".`);
+    } else if (variants !== undefined && variants.length > 0) {
+      const variantName = condition.variantName ?? null;
+      const known = variants.some((variant) => (variant.name ?? null) === variantName);
+      if (!known) {
+        problems.push(`${label} ehto viittaa tuntemattomaan variaatioon.`);
+      }
+    }
+    return;
+  }
+  if (!condition.questionKey || !earlierKeys.has(condition.questionKey)) {
+    problems.push(referenceError);
+    return;
+  }
+  if (Array.isArray(condition.values) && condition.values.length === 0) {
+    problems.push(`${label} ehdolle on valittava vähintään yksi arvo.`);
+  }
+  if (REGEX_OPS.includes(condition.op)) {
+    const ref = earlierByKey.get(condition.questionKey);
+    if (!ref || (ref.type !== 'TEXT' && ref.type !== 'NUMBER')) {
+      problems.push(`${label} säännöllinen lauseke vaatii teksti- tai numerokysymyksen.`);
+    } else {
+      const pattern = condition.value ?? '';
+      if (pattern === '') {
+        problems.push(`${label} säännöllinen lauseke ei voi olla tyhjä.`);
+      } else if (pattern.length > 200) {
+        problems.push(`${label} säännöllinen lauseke on liian pitkä.`);
+      } else if (isUnsafeRegexPattern(pattern)) {
+        problems.push(`${label} säännöllinen lauseke on liian raskas.`);
+      } else {
+        try {
+          new RegExp(pattern);
+        } catch {
+          problems.push(`${label} säännöllinen lauseke on virheellinen.`);
+        }
+      }
+    }
+  }
+}
+
 /**
  * Validates a sectioned question schema in isolation: unique keys, non-empty
  * titles/prompts, choice questions with options, sane min/max bounds, section
  * references that exist, and `showIf` references to an earlier question (which
- * also rejects cycles). Returns every problem so the admin builder can show a
+ * also rejects cycles). A section `showIf` may reference only a question in an
+ * earlier section. Returns every problem so the admin builder can show a
  * summary; `parseQuestionSchema` surfaces the first one as its error.
  */
 export function validateQuestionSchema(
@@ -952,66 +1029,99 @@ export function validateQuestionSchema(
       problems.push(`Kysymyksen "${prompt}" osiota ei löydy.`);
     }
     if (question.showIf) {
-      const condition = question.showIf;
-      if (!CONDITION_OPS.includes(condition.op)) {
-        problems.push(`Tuntematon ehto "${condition.op}".`);
-      } else if (condition.source === 'variant') {
-        if (condition.op !== 'equals' && condition.op !== 'notEquals') {
-          problems.push(
-            `Kysymyksen "${prompt}" variaatioehdolle sallitaan vain "on valittu" tai "ei ole valittu".`,
-          );
-        } else if (variants !== undefined && variants.length > 0) {
-          const variantName = condition.variantName ?? null;
-          const known = variants.some((variant) => (variant.name ?? null) === variantName);
-          if (!known) {
-            problems.push(`Kysymyksen "${prompt}" ehto viittaa tuntemattomaan variaatioon.`);
-          }
-        }
-      } else if (!condition.questionKey || !earlierKeys.has(condition.questionKey)) {
-        problems.push(
-          `Kysymyksen "${prompt}" ehto viittaa tuntemattomaan tai myöhempään kysymykseen.`,
-        );
-      } else {
-        if (Array.isArray(condition.values) && condition.values.length === 0) {
-          problems.push(`Kysymyksen "${prompt}" ehdolle on valittava vähintään yksi arvo.`);
-        }
-        if (REGEX_OPS.includes(condition.op)) {
-          const ref = earlierByKey.get(condition.questionKey);
-          if (!ref || (ref.type !== 'TEXT' && ref.type !== 'NUMBER')) {
-            problems.push(
-              `Kysymyksen "${prompt}" säännöllinen lauseke vaatii teksti- tai numerokysymyksen.`,
-            );
-          } else {
-            const pattern = condition.value ?? '';
-            if (pattern === '') {
-              problems.push(`Kysymyksen "${prompt}" säännöllinen lauseke ei voi olla tyhjä.`);
-            } else if (pattern.length > 200) {
-              problems.push(`Kysymyksen "${prompt}" säännöllinen lauseke on liian pitkä.`);
-            } else if (isUnsafeRegexPattern(pattern)) {
-              problems.push(`Kysymyksen "${prompt}" säännöllinen lauseke on liian raskas.`);
-            } else {
-              try {
-                new RegExp(pattern);
-              } catch {
-                problems.push(`Kysymyksen "${prompt}" säännöllinen lauseke on virheellinen.`);
-              }
-            }
-          }
-        }
-      }
+      validateCondition(
+        question.showIf,
+        {
+          label: `Kysymyksen "${prompt}"`,
+          referenceError: `Kysymyksen "${prompt}" ehto viittaa tuntemattomaan tai myöhempään kysymykseen.`,
+          earlierKeys,
+          earlierByKey,
+          variants,
+        },
+        problems,
+      );
     }
     earlierKeys.add(key);
     earlierByKey.set(key, question);
   }
 
+  // A section condition may reference only a question in an earlier section.
+  // The earlier-section cycle guard assumes `schema.questions` is
+  // section-ordered (as the builder's `orderQuestionsBySection` and
+  // `persistQuestionSchema` produce).
+  const sectionIndexByKey = new Map<string, number>();
+  schema.sections.forEach((section, index) => {
+    const key = section.key.trim();
+    if (key && !sectionIndexByKey.has(key)) sectionIndexByKey.set(key, index);
+  });
+  schema.sections.forEach((section, index) => {
+    if (!section.showIf) return;
+    const earlierQuestionKeys = new Set<string>();
+    const earlierQuestionByKey = new Map<string, DraftQuestion>();
+    for (const question of schema.questions) {
+      const key = question.key.trim();
+      if (!key) continue;
+      const questionSectionIndex = sectionIndexByKey.get(question.sectionKey?.trim() ?? '');
+      if (questionSectionIndex !== undefined && questionSectionIndex < index) {
+        earlierQuestionKeys.add(key);
+        earlierQuestionByKey.set(key, question);
+      }
+    }
+    const title = section.title.trim();
+    validateCondition(
+      section.showIf,
+      {
+        label: `Osion "${title}"`,
+        referenceError: `Osion "${title}" ehto voi viittaa vain aiemman osion kysymykseen.`,
+        earlierKeys: earlierQuestionKeys,
+        earlierByKey: earlierQuestionByKey,
+        variants,
+      },
+      problems,
+    );
+  });
+
   return problems.length > 0 ? { ok: false, problems } : { ok: true };
+}
+
+/** Coerce a raw `showIf` object into a DraftCondition, or null when absent or
+ * malformed. Shared by section and question parsing. */
+function parseDraftCondition(raw: unknown): DraftCondition | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const condition = raw as {
+    questionKey?: unknown;
+    op?: unknown;
+    value?: unknown;
+    values?: unknown;
+    match?: unknown;
+    source?: unknown;
+    variantName?: unknown;
+  };
+  const source: ConditionSource = condition.source === 'variant' ? 'variant' : 'question';
+  const values = Array.isArray(condition.values)
+    ? condition.values.filter((entry): entry is string => typeof entry === 'string')
+    : undefined;
+  return {
+    questionKey: typeof condition.questionKey === 'string' ? condition.questionKey.trim() : '',
+    op: (typeof condition.op === 'string' ? condition.op : '') as ConditionOp,
+    value: typeof condition.value === 'string' ? condition.value : undefined,
+    ...(values !== undefined ? { values } : {}),
+    match: condition.match === 'all' ? 'all' : 'any',
+    ...(source === 'variant'
+      ? {
+          source: 'variant' as const,
+          variantName: typeof condition.variantName === 'string' ? condition.variantName : null,
+        }
+      : {}),
+  };
 }
 
 /**
  * Parses and validates the sectioned question schema the Phase 3 admin builder
  * posts. Keys must be unique, choice questions need option labels, min ≤ max,
  * and a `showIf` must reference an earlier question by key (which also rejects
- * cycles).
+ * cycles). A section `showIf` may reference only a question in an earlier
+ * section.
  */
 export function parseQuestionSchema(
   rawJson: string,
@@ -1040,13 +1150,17 @@ export function parseQuestionSchema(
       title?: unknown;
       description?: unknown;
       defaultKey?: unknown;
+      showIf?: unknown;
     };
-    sections.push({
+    const draftSection: DraftSection = {
       key: typeof section.key === 'string' ? section.key.trim() : '',
       title: typeof section.title === 'string' ? section.title.trim() : '',
       description: typeof section.description === 'string' ? section.description.trim() : '',
       defaultKey: typeof section.defaultKey === 'string' ? section.defaultKey : null,
-    });
+    };
+    const sectionShowIf = parseDraftCondition(section.showIf);
+    if (sectionShowIf) draftSection.showIf = sectionShowIf;
+    sections.push(draftSection);
   }
 
   const questions: DraftQuestion[] = [];
@@ -1080,36 +1194,7 @@ export function parseQuestionSchema(
       typeof question.unitPriceCents === 'number' && Number.isFinite(question.unitPriceCents)
         ? question.unitPriceCents
         : null;
-    let showIf: DraftCondition | null = null;
-    if (question.showIf && typeof question.showIf === 'object' && !Array.isArray(question.showIf)) {
-      const condition = question.showIf as {
-        questionKey?: unknown;
-        op?: unknown;
-        value?: unknown;
-        values?: unknown;
-        match?: unknown;
-        source?: unknown;
-        variantName?: unknown;
-      };
-      const source: ConditionSource = condition.source === 'variant' ? 'variant' : 'question';
-      const values = Array.isArray(condition.values)
-        ? condition.values.filter((entry): entry is string => typeof entry === 'string')
-        : undefined;
-      showIf = {
-        questionKey: typeof condition.questionKey === 'string' ? condition.questionKey.trim() : '',
-        op: (typeof condition.op === 'string' ? condition.op : '') as ConditionOp,
-        value: typeof condition.value === 'string' ? condition.value : undefined,
-        ...(values !== undefined ? { values } : {}),
-        match: condition.match === 'all' ? 'all' : 'any',
-        ...(source === 'variant'
-          ? {
-              source: 'variant' as const,
-              variantName:
-                typeof condition.variantName === 'string' ? condition.variantName : null,
-            }
-          : {}),
-      };
-    }
+    const showIf = parseDraftCondition(question.showIf);
     questions.push({
       key: typeof question.key === 'string' ? question.key.trim() : '',
       prompt: typeof question.prompt === 'string' ? question.prompt.trim() : '',
@@ -1201,7 +1286,13 @@ export function orderQuestionsBySection(schema: QuestionSchemaDraft): QuestionSc
 export function buildInitialQuestionSchema(input: {
   isEvent: boolean;
   questionsInitialized: boolean;
-  sections: { id: string; title: string; description?: string | null; sortOrder: number }[];
+  sections: {
+    id: string;
+    title: string;
+    description?: string | null;
+    sortOrder: number;
+    showIf?: StoredCondition | null;
+  }[];
   questions: ItemQuestionLike[];
 }): QuestionSchemaDraft {
   const { isEvent, questionsInitialized, sections, questions } = input;
@@ -1216,13 +1307,47 @@ export function buildInitialQuestionSchema(input: {
     ? defaultQuestionDrafts().filter((draft) => !hasDefault(draft.defaultKey as string))
     : [];
 
+  const keyById = new Map(questions.map((question) => [question.id, `q-${question.id}`]));
   const orderedSections = [...sections].sort((a, b) => a.sortOrder - b.sortOrder);
-  const draftSections: DraftSection[] = orderedSections.map((section) => ({
-    key: `sec-${section.id}`,
-    title: section.title,
-    description: section.description ?? '',
-    defaultKey: null,
-  }));
+  const sectionIndexById = new Map(orderedSections.map((section, index) => [section.id, index]));
+  const questionSectionIndexById = new Map(
+    questions.map((question) => [
+      question.id,
+      question.sectionId ? sectionIndexById.get(question.sectionId) : undefined,
+    ]),
+  );
+  const draftSections: DraftSection[] = orderedSections.map((section, sectionIndex) => {
+    const draft: DraftSection = {
+      key: `sec-${section.id}`,
+      title: section.title,
+      description: section.description ?? '',
+      defaultKey: null,
+    };
+    const stored = toStoredCondition(section.showIf);
+    if (stored) {
+      if (stored.source === 'variant') {
+        draft.showIf = {
+          questionKey: '',
+          op: stored.op,
+          source: 'variant',
+          variantName: stored.variantName ?? null,
+        };
+      } else {
+        const refKey = keyById.get(stored.questionId);
+        const refSectionIndex = questionSectionIndexById.get(stored.questionId);
+        if (refKey && refSectionIndex !== undefined && refSectionIndex < sectionIndex) {
+          draft.showIf = {
+            questionKey: refKey,
+            op: stored.op,
+            value: stored.value,
+            values: stored.values,
+            match: stored.match,
+          };
+        }
+      }
+    }
+    return draft;
+  });
   const sectionKeyById = new Map(orderedSections.map((section) => [section.id, `sec-${section.id}`]));
 
   let basicsKey: string | null = null;
@@ -1255,7 +1380,6 @@ export function buildInitialQuestionSchema(input: {
     });
   }
 
-  const keyById = new Map(questions.map((question) => [question.id, `q-${question.id}`]));
   const draftQuestions: DraftQuestion[] = [];
   for (const draft of missingDefaults) {
     draftQuestions.push({ ...draft, sectionKey: basicsKey });
@@ -1307,21 +1431,36 @@ export function buildInitialQuestionSchema(input: {
   return orderQuestionsBySection({ sections: draftSections, questions: draftQuestions });
 }
 
-/** Clone a template payload with fresh keys, remapping `showIf.questionKey`. */
+/** Clone a template payload with fresh keys, remapping `showIf.questionKey` on
+ * both sections and questions. */
 export function remapTemplatePayload(
   payload: QuestionSchemaDraft,
   keyFactory: () => string,
 ): QuestionSchemaDraft {
   const sectionKeyMap = new Map<string, string>();
-  const sections = payload.sections.map((section) => {
+  const sectionKeys = payload.sections.map((section) => {
     const key = keyFactory();
     sectionKeyMap.set(section.key, key);
-    return { ...section, key };
+    return key;
   });
   const questionKeyMap = new Map<string, string>();
-  const questions = payload.questions.map((question) => {
+  const questionKeys = payload.questions.map((question) => {
     const key = keyFactory();
     questionKeyMap.set(question.key, key);
+    return key;
+  });
+  const sections = payload.sections.map((section, index) => {
+    const next: DraftSection = { ...section, key: sectionKeys[index] };
+    if (section.showIf) {
+      next.showIf = {
+        ...section.showIf,
+        questionKey:
+          questionKeyMap.get(section.showIf.questionKey) ?? section.showIf.questionKey,
+      };
+    }
+    return next;
+  });
+  const questions = payload.questions.map((question, index) => {
     const sectionKey = question.sectionKey
       ? (sectionKeyMap.get(question.sectionKey) ?? null)
       : null;
@@ -1334,7 +1473,7 @@ export function remapTemplatePayload(
       : null;
     return {
       ...question,
-      key,
+      key: questionKeys[index],
       sectionKey,
       showIf,
       options: question.options.map((option) => ({ ...option })),

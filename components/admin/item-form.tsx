@@ -57,7 +57,13 @@ export type ItemFormValues = {
   /** "YYYY-MM-DD" for the native date input, or null. */
   invoiceDueDate: string | null;
   questionsInitialized: boolean;
-  sections: { id: string; title: string; description: string; sortOrder: number }[];
+  sections: {
+    id: string;
+    title: string;
+    description: string;
+    sortOrder: number;
+    showIf?: StoredCondition | null;
+  }[];
   questions: {
     id: string;
     prompt: string;

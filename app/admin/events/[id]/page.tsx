@@ -67,6 +67,7 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
       title: section.title,
       description: section.description,
       sortOrder: section.sortOrder,
+      showIf: toStoredCondition(section.showIf),
     })),
     questions: item.questions.map((q) => ({
       id: q.id,

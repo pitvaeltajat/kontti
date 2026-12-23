@@ -200,7 +200,13 @@ model ItemQuestion {
 }
 
 /// A titled group of checkout questions ("Perustiedot"), so long registration
-/// forms stay readable. `defaultKey` marks a seeded default section.
+/// forms stay readable. `defaultKey` marks a seeded default section. `showIf`
+/// hides the whole section (and every question in it) until an earlier answer
+/// matches (or, with `source: "variant"`, until the chosen variant matches); it
+/// stores the same `{ questionId, op, value?, values?, match?, source?,
+/// variantName? }` shape as ItemQuestion.showIf, but may reference only a
+/// question in an earlier section. Section and question conditions combine with
+/// AND.
 model QuestionSection {
   id          String         @id @default(cuid())
   itemId      String
@@ -208,6 +214,7 @@ model QuestionSection {
   title       String
   description String         @default("")
   defaultKey  String?
+  showIf      Json?
   sortOrder   Int            @default(0)
   questions   ItemQuestion[]
   createdAt   DateTime       @default(now())

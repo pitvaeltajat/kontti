@@ -47,6 +47,7 @@ type CheckoutQuestion = {
   maxSelections?: number | null;
   unitPriceCents?: number | null;
   showIf?: StoredCondition | null;
+  sectionShowIf?: StoredCondition | null;
   sectionId?: string | null;
   defaultKey?: string | null;
 };
@@ -56,6 +57,7 @@ type CheckoutSection = {
   title: string;
   description?: string | null;
   sortOrder: number;
+  showIf?: StoredCondition | null;
 };
 
 type FetchedItem = {
@@ -106,7 +108,11 @@ function visibleQuestionsForParticipant(
   const visible: CheckoutQuestion[] = [];
   const answerMap: Record<string, AnswerValue> = {};
   for (const question of item.questions) {
-    if (!evaluateCondition(question.showIf, answerMap, variantName)) continue;
+    if (
+      !evaluateCondition(question.sectionShowIf, answerMap, variantName) ||
+      !evaluateCondition(question.showIf, answerMap, variantName)
+    )
+      continue;
     visible.push(question);
     answerMap[question.id] = answerFor(answers, item.id, question, participantIndex);
   }

@@ -229,6 +229,35 @@ async function persistQuestionSchema(
     });
     questionIdByKey.set(question.key, created.id);
   }
+
+  // Sections are created before questions, so a section condition that
+  // references a question can only be written once the question ids exist.
+  for (const section of schema.sections) {
+    if (!section.showIf) continue;
+    const sectionId = sectionIdByKey.get(section.key);
+    if (!sectionId) continue;
+    const showIf: StoredCondition =
+      section.showIf.source === 'variant'
+        ? {
+            questionId: '',
+            op: section.showIf.op,
+            source: 'variant',
+            variantName: section.showIf.variantName ?? null,
+          }
+        : {
+            questionId: questionIdByKey.get(section.showIf.questionKey) ?? '',
+            op: section.showIf.op,
+            value: section.showIf.value,
+            values: section.showIf.values,
+            match: section.showIf.match,
+          };
+    await tx.questionSection.update({
+      where: { id: sectionId },
+      data: {
+        showIf: showIf.source === 'variant' || showIf.questionId ? showIf : Prisma.DbNull,
+      },
+    });
+  }
 }
 
 /** Legacy `questions` fallback: one flat "Kysymykset" section. */

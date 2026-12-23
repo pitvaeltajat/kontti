@@ -5,6 +5,7 @@ import {
   parseQuestionSchema,
   remapTemplatePayload,
   validateQuestionSchema,
+  type ConditionOp,
   type ItemQuestionLike,
   type QuestionSchemaDraft,
 } from '@/lib/questions';
@@ -376,6 +377,57 @@ describe('parseQuestionSchema', () => {
     });
   });
 
+  it('parses a section showIf (question and variant source)', () => {
+    const result = parseQuestionSchema(
+      JSON.stringify({
+        sections: [
+          { key: 's1', title: 'Perustiedot' },
+          {
+            key: 's2',
+            title: 'Lisätiedot',
+            showIf: { questionKey: 'q1', op: 'equals', value: 'Kyllä' },
+          },
+          {
+            key: 's3',
+            title: 'Varianttiosio',
+            showIf: {
+              questionKey: '',
+              op: 'equals',
+              source: 'variant',
+              variantName: 'Pitkä leiri',
+            },
+          },
+        ],
+        questions: [
+          {
+            key: 'q1',
+            prompt: 'Kyyti',
+            type: 'RADIO',
+            required: true,
+            sectionKey: 's1',
+            options: [{ label: 'Kyllä' }, { label: 'Ei' }],
+          },
+        ],
+      }),
+      [{ name: 'Pitkä leiri' }],
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.schema.sections[1].showIf).toEqual({
+      questionKey: 'q1',
+      op: 'equals',
+      value: 'Kyllä',
+      match: 'any',
+    });
+    expect(result.schema.sections[2].showIf).toEqual({
+      questionKey: '',
+      op: 'equals',
+      match: 'any',
+      source: 'variant',
+      variantName: 'Pitkä leiri',
+    });
+  });
+
   it('keeps the legacy single value shape', () => {
     const result = parseQuestionSchema(JSON.stringify(validSchema));
     expect(result.ok).toBe(true);
@@ -678,6 +730,59 @@ describe('buildInitialQuestionSchema', () => {
       variantName: 'Pitkä leiri',
     });
   });
+
+  it('reconstructs a section showIf and drops it when the reference is missing', () => {
+    const schema = buildInitialQuestionSchema({
+      isEvent: false,
+      questionsInitialized: true,
+      sections: [
+        { id: 's1', title: 'A', description: '', sortOrder: 0 },
+        {
+          id: 's2',
+          title: 'B',
+          description: '',
+          sortOrder: 1,
+          showIf: { questionId: 'q1', op: 'equals', value: 'Kyllä' },
+        },
+        {
+          id: 's3',
+          title: 'C',
+          description: '',
+          sortOrder: 2,
+          showIf: { questionId: 'missing', op: 'answered' },
+        },
+        {
+          id: 's4',
+          title: 'D',
+          description: '',
+          sortOrder: 3,
+          showIf: { questionId: '', op: 'equals', source: 'variant', variantName: 'Pitkä leiri' },
+        },
+      ],
+      questions: [
+        {
+          id: 'q1',
+          prompt: 'Kyyti',
+          type: 'RADIO',
+          required: true,
+          options: ['Kyllä', 'Ei'],
+          sectionId: 's1',
+        },
+      ],
+    });
+    expect(schema.sections.find((section) => section.key === 'sec-s2')?.showIf).toEqual({
+      questionKey: 'q-q1',
+      op: 'equals',
+      value: 'Kyllä',
+    });
+    expect(schema.sections.find((section) => section.key === 'sec-s3')?.showIf).toBeUndefined();
+    expect(schema.sections.find((section) => section.key === 'sec-s4')?.showIf).toEqual({
+      questionKey: '',
+      op: 'equals',
+      source: 'variant',
+      variantName: 'Pitkä leiri',
+    });
+  });
 });
 
 describe('validateQuestionSchema', () => {
@@ -873,6 +978,195 @@ describe('validateQuestionSchema', () => {
       expect(result.problems.some((problem) => problem.includes('liian raskas'))).toBe(true);
     }
   });
+
+  it('accepts a section condition referencing an earlier section', () => {
+    const result = validateQuestionSchema({
+      sections: [
+        { key: 's1', title: 'A' },
+        { key: 's2', title: 'B', showIf: { questionKey: 'q1', op: 'answered' } },
+      ],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+      ],
+    });
+    expect(result).toEqual({ ok: true });
+  });
+
+  it('rejects a section condition referencing its own or a later section', () => {
+    const sameSection = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A', showIf: { questionKey: 'q1', op: 'answered' } }],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+      ],
+    });
+    expect(sameSection.ok).toBe(false);
+    if (!sameSection.ok) {
+      expect(
+        sameSection.problems.some((problem) => problem.includes('aiemman osion kysymykseen')),
+      ).toBe(true);
+    }
+
+    const laterSection = validateQuestionSchema({
+      sections: [
+        { key: 's1', title: 'A', showIf: { questionKey: 'q1', op: 'answered' } },
+        { key: 's2', title: 'B' },
+      ],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's2' },
+      ],
+    });
+    expect(laterSection.ok).toBe(false);
+    if (!laterSection.ok) {
+      expect(
+        laterSection.problems.some((problem) => problem.includes('aiemman osion kysymykseen')),
+      ).toBe(true);
+    }
+  });
+
+  it('rejects a section condition referencing an unknown question', () => {
+    const result = validateQuestionSchema({
+      sections: [{ key: 's1', title: 'A', showIf: { questionKey: 'missing', op: 'answered' } }],
+      questions: [],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.some((problem) => problem.includes('aiemman osion kysymykseen'))).toBe(
+        true,
+      );
+    }
+  });
+
+  it('rejects a section condition with an unknown op', () => {
+    const result = validateQuestionSchema({
+      sections: [
+        { key: 's1', title: 'A' },
+        { key: 's2', title: 'B', showIf: { questionKey: 'q1', op: 'bogus' as ConditionOp } },
+      ],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.some((problem) => problem.includes('Tuntematon ehto'))).toBe(true);
+    }
+  });
+
+  it('rejects a section condition with an empty values list', () => {
+    const result = validateQuestionSchema({
+      sections: [
+        { key: 's1', title: 'A' },
+        { key: 's2', title: 'B', showIf: { questionKey: 'q1', op: 'equals', values: [] } },
+      ],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Lisät',
+          type: 'CHECKBOX',
+          required: false,
+          options: [{ label: 'Pipo' }],
+          sectionKey: 's1',
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.some((problem) => problem.includes('vähintään yksi arvo'))).toBe(true);
+    }
+  });
+
+  it('rejects a section regex condition on a non-text reference', () => {
+    const result = validateQuestionSchema({
+      sections: [
+        { key: 's1', title: 'A' },
+        { key: 's2', title: 'B', showIf: { questionKey: 'q1', op: 'matches', value: '^S' } },
+      ],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Koko',
+          type: 'RADIO',
+          required: false,
+          options: [{ label: 'S' }],
+          sectionKey: 's1',
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(
+        result.problems.some((problem) => problem.includes('teksti- tai numerokysymyksen')),
+      ).toBe(true);
+    }
+  });
+
+  it('rejects section regex conditions that are empty, overlong, unsafe or invalid', () => {
+    const build = (value: string) => ({
+      sections: [
+        { key: 's1', title: 'A' },
+        { key: 's2', title: 'B', showIf: { questionKey: 'q1', op: 'matches' as const, value } },
+      ],
+      questions: [
+        {
+          key: 'q1',
+          prompt: 'Nimi',
+          type: 'TEXT' as const,
+          required: false,
+          options: [],
+          sectionKey: 's1',
+        },
+      ],
+    });
+
+    const empty = validateQuestionSchema(build(''));
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) {
+      expect(empty.problems.some((problem) => problem.includes('ei voi olla tyhjä'))).toBe(true);
+    }
+
+    const overlong = validateQuestionSchema(build('a'.repeat(201)));
+    expect(overlong.ok).toBe(false);
+    if (!overlong.ok) {
+      expect(overlong.problems.some((problem) => problem.includes('liian pitkä'))).toBe(true);
+    }
+
+    const unsafe = validateQuestionSchema(build('(a+)+'));
+    expect(unsafe.ok).toBe(false);
+    if (!unsafe.ok) {
+      expect(unsafe.problems.some((problem) => problem.includes('liian raskas'))).toBe(true);
+    }
+
+    const invalid = validateQuestionSchema(build('('));
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) {
+      expect(invalid.problems.some((problem) => problem.includes('virheellinen'))).toBe(true);
+    }
+  });
+
+  it('rejects a section variant condition with an unknown variant', () => {
+    const result = validateQuestionSchema(
+      {
+        sections: [
+          {
+            key: 's1',
+            title: 'A',
+            showIf: {
+              questionKey: '',
+              op: 'equals',
+              source: 'variant',
+              variantName: 'Tuntematon',
+            },
+          },
+        ],
+        questions: [],
+      },
+      [{ name: 'Pitkä leiri' }],
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.some((problem) => problem.includes('variaatioon'))).toBe(true);
+    }
+  });
 });
 
 describe('orderQuestionsBySection', () => {
@@ -946,5 +1240,33 @@ describe('remapTemplatePayload', () => {
     const remapped = remapTemplatePayload(schema, () => `new-${++counter}`);
     expect(remapped.questions[0].options).toEqual([{ label: 'S', priceCents: -200 }]);
     expect(remapped.questions[1].unitPriceCents).toBe(150);
+  });
+
+  it('remaps a section showIf reference and keeps a variant source empty', () => {
+    const schema: QuestionSchemaDraft = {
+      sections: [
+        { key: 's1', title: 'A' },
+        { key: 's2', title: 'B', showIf: { questionKey: 'q1', op: 'answered' } },
+        {
+          key: 's3',
+          title: 'C',
+          showIf: { questionKey: '', op: 'equals', source: 'variant', variantName: 'Pitkä leiri' },
+        },
+      ],
+      questions: [
+        { key: 'q1', prompt: 'Nimi', type: 'TEXT', required: false, options: [], sectionKey: 's1' },
+      ],
+    };
+    let counter = 0;
+    const remapped = remapTemplatePayload(schema, () => `new-${++counter}`);
+    expect(remapped.sections[1].showIf).toEqual({ questionKey: 'new-4', op: 'answered' });
+    expect(remapped.sections[2].showIf).toEqual({
+      questionKey: '',
+      op: 'equals',
+      source: 'variant',
+      variantName: 'Pitkä leiri',
+    });
+    // The original payload is untouched.
+    expect(schema.sections[1].showIf?.questionKey).toBe('q1');
   });
 });

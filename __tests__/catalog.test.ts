@@ -246,4 +246,22 @@ describe('priceUnknownFromQuestions', () => {
     expect(priceUnknownFromQuestions(item, {}, 1, 'Lyhyt leiri')).toBe(false);
     expect(priceUnknownFromQuestions(item, {}, 1, 'Pitkä leiri')).toBe(true);
   });
+
+  it('is false when the only price question sits in a hidden section', () => {
+    const driver = {
+      id: 'd',
+      prompt: 'Tarvitsetko kyydin?',
+      type: 'RADIO',
+      required: true,
+      options: ['Kyllä', 'Ei'],
+    };
+    const sectionPrice = {
+      ...pricedQuestion,
+      id: 'sp',
+      sectionShowIf: { questionId: 'd', op: 'equals' as const, value: 'Kyllä' },
+    };
+    const item = { ...baseItem, questions: [driver, sectionPrice] };
+    expect(priceUnknownFromQuestions(item, { d: 'Ei' }, 1)).toBe(false);
+    expect(priceUnknownFromQuestions(item, { d: 'Kyllä' }, 1)).toBe(true);
+  });
 });

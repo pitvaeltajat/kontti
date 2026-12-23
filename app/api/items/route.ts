@@ -41,7 +41,7 @@ export async function GET(req: Request) {
       },
       sections: {
         orderBy: { sortOrder: 'asc' },
-        select: { id: true, title: true, description: true, sortOrder: true },
+        select: { id: true, title: true, description: true, sortOrder: true, showIf: true },
       },
       questions: {
         orderBy: { sortOrder: 'asc' },
@@ -64,36 +64,44 @@ export async function GET(req: Request) {
   });
 
   return NextResponse.json({
-    items: items.map((item) => ({
-      id: item.id,
-      slug: item.slug,
-      name: item.name,
-      imageUrl: item.imageUrl,
-      stock: item.stock,
-      isEvent: item.isEvent,
-      paymentMode: item.paymentMode,
-      invoiceSendMode: item.invoiceSendMode,
-      leaderDiscount: item.leaderDiscount,
-      variants: item.variants,
-      sections: item.sections,
-      questions: resolveEventQuestions(
-        item.isEvent,
-        item.questionsInitialized,
-        item.questions.map((q) => ({
-          id: q.id,
-          prompt: q.prompt,
-          type: q.type,
-          required: q.required,
-          options: normalizeOptions(q.options),
-          helpText: q.helpText,
-          minSelections: q.minSelections,
-          maxSelections: q.maxSelections,
-          unitPriceCents: q.unitPriceCents,
-          showIf: toStoredCondition(q.showIf),
-          sectionId: q.sectionId,
-          defaultKey: q.defaultKey,
-        })),
-      ),
-    })),
+    items: items.map((item) => {
+      const sectionShowIfById = new Map(
+        item.sections.map((section) => [section.id, section.showIf]),
+      );
+      return {
+        id: item.id,
+        slug: item.slug,
+        name: item.name,
+        imageUrl: item.imageUrl,
+        stock: item.stock,
+        isEvent: item.isEvent,
+        paymentMode: item.paymentMode,
+        invoiceSendMode: item.invoiceSendMode,
+        leaderDiscount: item.leaderDiscount,
+        variants: item.variants,
+        sections: item.sections,
+        questions: resolveEventQuestions(
+          item.isEvent,
+          item.questionsInitialized,
+          item.questions.map((q) => ({
+            id: q.id,
+            prompt: q.prompt,
+            type: q.type,
+            required: q.required,
+            options: normalizeOptions(q.options),
+            helpText: q.helpText,
+            minSelections: q.minSelections,
+            maxSelections: q.maxSelections,
+            unitPriceCents: q.unitPriceCents,
+            showIf: toStoredCondition(q.showIf),
+            sectionShowIf: toStoredCondition(
+              q.sectionId ? sectionShowIfById.get(q.sectionId) : undefined,
+            ),
+            sectionId: q.sectionId,
+            defaultKey: q.defaultKey,
+          })),
+        ),
+      };
+    }),
   });
 }
