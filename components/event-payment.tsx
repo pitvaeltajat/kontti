@@ -191,6 +191,7 @@ export function EventPayment({
 
   const paid = status === 'PAID' || status === 'COMPLETED';
   const cancelled = status === 'CANCELLED';
+  const received = status === 'RECEIVED';
 
   function openCancelAll() {
     setCancelError(null);
@@ -300,8 +301,8 @@ export function EventPayment({
                           <span className="ml-1 no-underline">(peruttu)</span>
                         )}
                       </span>
-                      {!participant.cancelled &&
-                        !cancelled &&
+                      {received &&
+                        !participant.cancelled &&
                         canCancel &&
                         participants.length > 1 && (
                           <Button
@@ -426,7 +427,7 @@ export function EventPayment({
               Ilmoittautumisajan loppuun asti. Maksun palautus käsitellään ylläpidossa.
             </p>
           )}
-          {!cancelled && canCancel && (
+          {received && canCancel && (
             <section className="space-y-3 border-t pt-4">
               <p className="text-sm text-muted-foreground">
                 Ilmoittautumisen voi perua {registrationDeadline ?? 'ilmoittautumisen määräaikaan'}{' '}
@@ -443,7 +444,7 @@ export function EventPayment({
               </Button>
             </section>
           )}
-          {!cancelled && !canCancel && (
+          {received && !canCancel && (
             <p className="border-t pt-4 text-center text-sm text-muted-foreground">
               Ilmoittautuminen on päättynyt. Ilmoittautumista ei voi enää perua tämän linkin kautta.
             </p>

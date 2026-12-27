@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { renderOrderReceiptEmail, type OrderEmailData } from '@/lib/emails';
+import {
+  renderEventCancellationLinkEmail,
+  renderOrderReceiptEmail,
+  type OrderEmailData,
+} from '@/lib/emails';
 
 const base: OrderEmailData = {
   id: 'clabc12345678',
@@ -94,5 +98,54 @@ describe('renderOrderReceiptEmail', () => {
     expect(html).not.toContain('<script>x</script>');
     expect(html).not.toContain('<b>bad</b>');
     expect(html).toContain('&lt;b&gt;bad&lt;/b&gt;');
+  });
+
+  it('links to the order page for an event order and never leaks the payment token', () => {
+    const { html } = renderOrderReceiptEmail({
+      ...base,
+      orderAccessToken: 'access-token-1',
+      lines: [
+        {
+          name: 'Johtajistoretki',
+          quantity: 1,
+          priceCents: 1000,
+          isEvent: true,
+          answers: [],
+          participants: [{ name: 'Aatu', answers: [], priceCents: 1000 }],
+        },
+      ],
+    });
+    expect(html).toContain('/event-payment/access-token-1');
+    expect(html.match(/\/event-payment\//g)).toHaveLength(1);
+    expect(html).not.toContain('paymentToken');
+  });
+
+  it('does not link to the order page for a shop-only order', () => {
+    const { html } = renderOrderReceiptEmail({ ...base, orderAccessToken: 'access-token-1' });
+    expect(html).not.toContain('/event-payment/');
+  });
+});
+
+describe('renderEventCancellationLinkEmail', () => {
+  const data = {
+    orderId: 'clabc12345678',
+    eventName: 'Johtajistoretki',
+    dates: '1.–3.1.2027',
+    participants: ['Aatu'],
+    cancellationUrl: 'https://kontti.example/event-payment/cancel-token',
+  };
+
+  it('renders the reusable cancellation link with Stripe refund wording', () => {
+    const { subject, html } = renderEventCancellationLinkEmail({ ...data, mode: 'stripe' });
+    expect(subject).toContain('#12345678');
+    expect(html).toContain('https://kontti.example/event-payment/cancel-token');
+    expect(html).toContain('alkuperäiselle maksutavalle');
+    expect(html).toContain('Johtajistoretki');
+  });
+
+  it('uses invoice-credit wording for an invoice-paid registration', () => {
+    const { html } = renderEventCancellationLinkEmail({ ...data, mode: 'invoice' });
+    expect(html).toContain('hyvittää laskun');
+    expect(html).not.toContain('alkuperäiselle maksutavalle');
   });
 });

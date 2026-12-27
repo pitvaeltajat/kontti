@@ -288,8 +288,23 @@ model Order {
   totalCents          Int
   stripeSessionId     String?     @unique
   /// Random bearer token for a child-created event registration payment link.
+  /// Authorizes the deferred-payment page and the pre-payment cancellation only.
   paymentToken        String?     @unique
   paymentLinkEmailSentAt DateTime?
+  /// Bearer capability for the customer order page (/event-payment/<token>).
+  /// Minted for every order that contains an event line (event-only or mixed);
+  /// it only authorizes viewing the order and requesting a cancellation, never
+  /// a payment. Never logged, audited, rendered into admin mail, or placed in a
+  /// URL the buyer did not receive.
+  orderAccessToken    String?     @unique
+  /// Reusable cancellation-link token. Unlike paymentToken it is not consumed on
+  /// use, so the customer can cancel several participants over time. Only
+  /// meaningful for a paid event order; the link is emailed, never shown in the
+  /// order page URL.
+  cancellationToken   String?     @unique
+  cancellationTokenExpiresAt DateTime?
+  /// Set once the cancellation-link email has been sent, so a retry skips it.
+  cancellationLinkSentAt DateTime?
   stripeCustomerId    String?
   stripeInvoiceId     String?     @unique
   checkoutKey         String?     @unique

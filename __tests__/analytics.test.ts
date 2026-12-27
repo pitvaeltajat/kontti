@@ -3,6 +3,7 @@ import {
   centsToEuros,
   isConsentValue,
   isValidGtmId,
+  redactTokenPath,
   toAnalyticsItem,
   trackEcommerce,
   trackEvent,
@@ -28,6 +29,20 @@ describe('isValidGtmId', () => {
   it('rejects null and undefined', () => {
     expect(isValidGtmId(null)).toBe(false);
     expect(isValidGtmId(undefined)).toBe(false);
+  });
+});
+
+describe('redactTokenPath', () => {
+  it('strips the token from the cancellation and payment link paths', () => {
+    expect(redactTokenPath('/event-cancel/abc-123')).toBe('/event-cancel');
+    expect(redactTokenPath('/event-payment/abc-123')).toBe('/event-payment');
+    expect(redactTokenPath('/event-cancel/abc-123/')).toBe('/event-cancel');
+  });
+  it('leaves paths without a bearer token alone', () => {
+    expect(redactTokenPath('/')).toBeNull();
+    expect(redactTokenPath('/event-cancel')).toBeNull();
+    expect(redactTokenPath('/event-payment/abc/extra')).toBeNull();
+    expect(redactTokenPath('/shop/pitva-huvi')).toBeNull();
   });
 });
 

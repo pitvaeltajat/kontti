@@ -455,6 +455,9 @@ export async function POST(req: Request) {
         checkoutKey: checkoutKey ?? undefined,
         invoiceAccessToken: invoiceRequested ? randomUUID() : undefined,
         paymentToken: deferredEventPayment ? randomUUID() : undefined,
+        // Every order that contains an event line gets a customer order-page
+        // capability. It is never returned in the checkout response.
+        orderAccessToken: eventItems.length > 0 ? randomUUID() : undefined,
         paymentAccessToken: randomUUID(),
         lines: {
           create: result.lines.map((line, index) => {

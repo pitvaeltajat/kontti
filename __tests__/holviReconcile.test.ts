@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   trySendEmail: vi.fn(),
   sendKammiConfirmationEmail: vi.fn(),
   sendKammiHostNotificationEmail: vi.fn(),
+  sendOrderReceiptEmail: vi.fn(),
   recordAudit: vi.fn(),
   reportError: vi.fn(),
 }));
@@ -52,6 +53,7 @@ vi.mock('@/lib/emails', () => ({
   trySendEmail: mocks.trySendEmail,
   sendKammiConfirmationEmail: mocks.sendKammiConfirmationEmail,
   sendKammiHostNotificationEmail: mocks.sendKammiHostNotificationEmail,
+  sendOrderReceiptEmail: mocks.sendOrderReceiptEmail,
 }));
 vi.mock('@/lib/audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('@/lib/reportError', () => ({ reportError: mocks.reportError }));
@@ -113,6 +115,7 @@ beforeEach(() => {
   mocks.trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
   mocks.sendKammiConfirmationEmail.mockResolvedValue(undefined);
   mocks.sendKammiHostNotificationEmail.mockResolvedValue(undefined);
+  mocks.sendOrderReceiptEmail.mockResolvedValue(undefined);
   mocks.recordAudit.mockResolvedValue(undefined);
   mocks.reportError.mockResolvedValue(undefined);
   mocks.markReconciled.mockResolvedValue(undefined);
@@ -246,6 +249,7 @@ describe('reconcileHolviPayments', () => {
     );
     expect(result.matched).toBe(1);
     expect(result.paidOrderIds).toEqual(['o1']);
+    expect(mocks.sendOrderReceiptEmail).toHaveBeenCalledWith('o1');
     expect(mocks.recordAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'order.paid', entityId: 'o1' }),
     );

@@ -17,12 +17,16 @@ export type OrderEmailData = {
   name: string | null;
   email: string | null;
   totalCents: number;
+  /// Customer order-page capability. Only rendered into the buyer's receipt,
+  /// never into an admin email.
+  orderAccessToken?: string | null;
   notificationEmails?: string[];
   lines: {
     name: string;
     quantity: number;
     priceCents: number;
     imageUrl?: string | null;
+    isEvent?: boolean;
     eventDates?: string;
     answers: Answer[];
     participants?: {
@@ -87,6 +91,12 @@ function renderLinesTable(data: OrderEmailData): string {
 export function renderOrderReceiptEmail(data: OrderEmailData): EmailContent {
   const greeting = data.name ? `Hei ${escapeHtml(data.name)}!` : 'Hei!';
   const freeEvent = data.totalCents === 0;
+  // The order page is only meaningful for an order with an event line, and only
+  // when the capability was minted. Built from server data, never a request host.
+  const orderUrl =
+    data.lines.some((line) => line.isEvent) && data.orderAccessToken
+      ? `${publicUrl()}/event-payment/${encodeURIComponent(data.orderAccessToken)}`
+      : null;
   const html = renderEmail(`
     <h1>${freeEvent ? 'Ilmoittautuminen vastaanotettu' : 'Kiitos tilauksestasi'}</h1>
     <p>${greeting}</p>
@@ -95,6 +105,7 @@ export function renderOrderReceiptEmail(data: OrderEmailData): EmailContent {
     <div class="info-box">
       ${freeEvent ? 'Tapahtumailmoittautuminen on nyt vahvistettu. Saat tapahtuman tarkemmat ohjeet erikseen.' : 'Tuotteet noudetaan kokouksessa ryhmänjohtajalta tai erikseen sovittuna aikana kololta. Emme postita tuotteita. Tapahtumatuotteen ostaminen toimii samalla ilmoittautumisena.'}
     </div>
+    ${orderUrl ? `<p>Näet ilmoittautumisen tiedot ja voit pyytää peruutusta täältä:</p>${renderButton(orderUrl, 'Avaa ilmoittautuminen')}` : ''}
     ${renderButton(publicUrl(), 'Takaisin Konttiin')}
   `);
   return {
@@ -147,6 +158,7 @@ async function loadOrderEmailData(orderId: string): Promise<OrderEmailData | nul
       name: true,
       email: true,
       totalCents: true,
+      orderAccessToken: true,
       lines: {
         select: {
           name: true,
@@ -170,6 +182,7 @@ async function loadOrderEmailData(orderId: string): Promise<OrderEmailData | nul
       quantity: line.quantity,
       priceCents: line.priceCents,
       imageUrl: emailImageUrl(line.item.imageUrl),
+      isEvent: line.item.isEvent,
       eventDates: line.item.isEvent
         ? formatEventDates(line.item.startsAt, line.item.endsAt)
         : undefined,
@@ -222,6 +235,67 @@ export async function sendEventCancellationEmail(
   await sendEmail(data.email, `Ilmoittautuminen peruttu ${orderNumber(data.id)}`, html);
 }
 
+export type EventCancellationLinkEmailData = {
+  orderId: string;
+  eventName: string;
+  dates?: string;
+  participants?: string[];
+  cancellationUrl: string;
+  mode: 'stripe' | 'invoice';
+};
+
+/**
+ * Reusable cancellation-link email. Unlike the one-time payment link, the same
+ * link can be used to cancel several participants over time. The refund wording
+ * depends on how the registration was paid.
+ */
+export function renderEventCancellationLinkEmail(
+  data: EventCancellationLinkEmailData,
+): EmailContent {
+  const refundNote =
+    data.mode === 'stripe'
+      ? 'Kun peruutus on käsitelty, maksu palautetaan alkuperäiselle maksutavalle.'
+      : 'Kun peruutus on käsitelty, ylläpito hyvittää laskun.';
+  const html = renderEmail(`
+    <h1>Peru ilmoittautuminen</h1>
+    <p>Voit perua ilmoittautumisen tästä linkistä. Linkkiä voi käyttää useamman osallistujan perumiseen.</p>
+    <div class="info-box">
+      <strong>${escapeHtml(data.eventName)}</strong>${data.dates ? `<br>${escapeHtml(data.dates)}` : ''}
+      ${data.participants?.length ? `<br>Osallistujat: ${escapeHtml(data.participants.join(', '))}` : ''}
+    </div>
+    <p>${refundNote}</p>
+    ${renderButton(data.cancellationUrl, 'Avaa peruutuslinkki')}
+  `);
+  return { subject: `Peru ilmoittautuminen ${orderNumber(data.orderId)}`, html };
+}
+
+/** Send the reusable cancellation link to the buyer. No-op without an email. */
+export async function sendEventCancellationLinkEmail(
+  orderId: string,
+  cancellationUrl: string,
+  mode: 'stripe' | 'invoice',
+): Promise<void> {
+  const data = await loadOrderEmailData(orderId);
+  if (!data?.email) return;
+  const eventLines = data.lines.filter((line) => line.isEvent);
+  const eventName = eventLines.map((line) => line.name).join(', ') || 'Tapahtuma';
+  const dates = eventLines[0]?.eventDates;
+  const participants = eventLines.flatMap((line) =>
+    (line.participants ?? [])
+      .filter((participant) => !participant.cancelledAt)
+      .map((participant) => participant.name),
+  );
+  const { subject, html } = renderEventCancellationLinkEmail({
+    orderId: data.id,
+    eventName,
+    dates,
+    participants,
+    cancellationUrl,
+    mode,
+  });
+  await sendEmail(data.email, subject, html);
+}
+
 /** Notify the troop of a new order, if ORDER_NOTIFICATION_EMAILS is set. */
 export async function sendNewOrderAdminEmail(orderId: string): Promise<void> {
   const globalRecipients = (process.env.ORDER_NOTIFICATION_EMAILS ?? '')
@@ -243,6 +317,41 @@ export async function sendNewOrderAdminEmail(orderId: string): Promise<void> {
   if (recipients.length === 0) return;
   const { subject, html } = renderNewOrderAdminEmail(data);
   await sendEmail(recipients, subject, html);
+}
+
+/**
+ * Tell the troop that a self-service cancellation needs an invoice credit. Sent
+ * to the same recipients as the new-order notice.
+ */
+export async function sendInvoiceCreditRequestAdminEmail(
+  orderId: string,
+  participantNames: string[],
+): Promise<void> {
+  const globalRecipients = (process.env.ORDER_NOTIFICATION_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
+  const data = await loadOrderEmailData(orderId);
+  if (!data) return;
+  const eventRecipients = await prisma.item.findMany({
+    where: { isEvent: true, orderLines: { some: { orderId } } },
+    select: { notificationEmails: true },
+  });
+  const recipients = [
+    ...new Set([
+      ...globalRecipients,
+      ...eventRecipients.flatMap((item) => item.notificationEmails),
+    ]),
+  ];
+  if (recipients.length === 0) return;
+  const names = participantNames.length ? participantNames.join(', ') : '—';
+  const html = renderEmail(`
+    <h1>Hyvitettävä lasku ${orderNumber(data.id)}</h1>
+    <p>Asiakas perui ilmoittautumisen itse. Hyvitä lasku <strong>${orderNumber(data.id)}</strong>.</p>
+    <div class="info-box">Osallistujat: ${escapeHtml(names)}</div>
+    ${renderButton(`${publicUrl()}/admin/orders`, 'Avaa hallinta')}
+  `);
+  await sendEmail(recipients, `Hyvitettävä lasku ${orderNumber(data.id)}`, html);
 }
 
 /** Send a child-created event payment link to the parent after signup. */

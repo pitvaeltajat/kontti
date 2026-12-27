@@ -19,6 +19,7 @@ import { confirmKammiBooking } from '@/lib/kammiBookings';
 import {
   sendKammiConfirmationEmail,
   sendKammiHostNotificationEmail,
+  sendOrderReceiptEmail,
   trySendEmail,
 } from '@/lib/emails';
 import { isValidReference, referenceForInvoice } from '@/lib/reference';
@@ -219,6 +220,12 @@ async function auditOrderPaid(orderId: string): Promise<void> {
   }
 }
 
+/** Send the same receipt the Stripe invoice.paid webhook does, then audit. */
+async function notifyOrderPaid(orderId: string): Promise<void> {
+  await trySendEmail(`order receipt ${orderId}`, () => sendOrderReceiptEmail(orderId));
+  await auditOrderPaid(orderId);
+}
+
 async function auditKammiConfirmed(bookingId: string): Promise<void> {
   try {
     await recordAudit({
@@ -376,7 +383,7 @@ export async function reconcileHolviPayments(
       });
       if (newlyPaid) {
         paidOrderIds.push(orderId);
-        await auditOrderPaid(orderId);
+        await notifyOrderPaid(orderId);
       }
       matched += 1;
     } else if (match.kind === 'matched' && match.targetKind === 'kammi' && match.targetId) {
@@ -408,7 +415,7 @@ export async function reconcileHolviPayments(
         });
         if (newlyPaid) {
           paidOrderIds.push(orderId);
-          await auditOrderPaid(orderId);
+          await notifyOrderPaid(orderId);
         }
       }
       partial += 1;

@@ -28,6 +28,23 @@ export function isValidGtmId(id: string | null | undefined): boolean {
   return typeof id === 'string' && /^GTM-[A-Z0-9]+$/.test(id.trim());
 }
 
+/**
+ * Paths whose final segment is a bearer token that must never reach analytics.
+ * The cancellation and deferred-payment links carry a secret in the URL path,
+ * which GTM would otherwise send to GA as `page_location`.
+ */
+const TOKEN_PATH_RE = /^\/(event-cancel|event-payment)\/[^/]+\/?$/;
+
+/**
+ * Strip the bearer token from a path before it reaches analytics. Returns the
+ * token-free path (e.g. `/event-cancel/abc` → `/event-cancel`), or null when the
+ * path carries no token and needs no override.
+ */
+export function redactTokenPath(pathname: string): string | null {
+  if (!TOKEN_PATH_RE.test(pathname)) return null;
+  return pathname.replace(/\/[^/]+\/?$/, '');
+}
+
 /** A single GA4 e-commerce line item; `price` is in euros, not cents. */
 export type AnalyticsItem = {
   item_id: string;
