@@ -1,6 +1,8 @@
 import { reportError } from '@/lib/reportError';
 import { NextResponse } from 'next/server';
+import type Stripe from 'stripe';
 import { prisma } from '@/lib/prisma';
+import { getStripe } from '@/lib/stripe';
 import { sendEventCancellationEmail, trySendEmail } from '@/lib/emails';
 import { canCancelEventRegistration } from '@/lib/event-registration';
 import { cancelParticipantRegistration } from '@/lib/event-registration-cancel';
@@ -18,18 +20,45 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   } catch {
     // No body means cancel the whole registration.
   }
-  const order = await prisma.order.findUnique({
-    where: { paymentToken: token },
+
+  // Resolve the token by capability: the deferred-payment link (paymentToken)
+  // or the customer order page (orderAccessToken). Only a RECEIVED order can be
+  // cancelled here; a paid order is handled by the admin (or the part-2
+  // cancellation link). No token is created or consumed.
+  const order = await prisma.order.findFirst({
+    where: { OR: [{ paymentToken: token }, { orderAccessToken: token }] },
     select: {
       id: true,
       status: true,
+      stripeSessionId: true,
       lines: { select: { item: { select: { registrationDeadline: true } } } },
     },
   });
   if (!order) return NextResponse.json({ error: 'Maksulinkkiä ei löydy.' }, { status: 404 });
-  if (!['RECEIVED', 'PAID', 'COMPLETED'].includes(order.status)) {
+  if (order.status !== 'RECEIVED') {
     return NextResponse.json({ error: 'Ilmoittautumista ei voi enää perua.' }, { status: 400 });
   }
+
+  // A complete/processing session means the payment is in flight; cancelling now
+  // would race the webhook that marks the order paid.
+  let stripeSession: Stripe.Checkout.Session | null = null;
+  if (order.stripeSessionId) {
+    try {
+      stripeSession = await getStripe().checkout.sessions.retrieve(order.stripeSessionId);
+    } catch (error) {
+      await reportError('Checkout-istunnon tilan tarkistus epäonnistui:', error);
+    }
+    if (
+      stripeSession &&
+      (stripeSession.status === 'complete' || stripeSession.status === 'processing')
+    ) {
+      return NextResponse.json(
+        { error: 'Maksu on jo käynnissä. Ilmoittautumista ei voi enää perua.' },
+        { status: 409 },
+      );
+    }
+  }
+
   const deadlines = order.lines
     .map((line) => line.item.registrationDeadline)
     .filter((deadline): deadline is Date => Boolean(deadline));
@@ -50,6 +79,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     const result = await cancelParticipantRegistration(participantId, {
       refund: false,
       orderId: order.id,
+      allowedStatuses: ['RECEIVED'],
     });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
     try {
@@ -74,10 +104,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     return NextResponse.json({ cancelled: true, orderCancelled: result.orderCancelled });
   }
 
-  await prisma.order.updateMany({
-    where: { id: order.id, status: { in: ['RECEIVED', 'PAID', 'COMPLETED'] } },
-    data: { status: 'CANCELLED' },
+  // Whole-registration cancel: expire the open session first, then cancel.
+  if (stripeSession?.status === 'open') {
+    try {
+      await getStripe().checkout.sessions.expire(stripeSession.id);
+    } catch (error) {
+      await reportError('Vanhan checkout-istunnon sulkeminen epäonnistui:', error);
+    }
+  }
+  const cancelled = await prisma.order.updateMany({
+    where: { id: order.id, status: 'RECEIVED' },
+    data: { status: 'CANCELLED', stripeSessionId: null },
   });
+  if (cancelled.count !== 1) {
+    return NextResponse.json({ error: 'Ilmoittautumista ei voi enää perua.' }, { status: 400 });
+  }
   try {
     await recordAudit({
       actor: { type: 'CUSTOMER' },

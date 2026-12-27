@@ -8,6 +8,11 @@ import type { ConsentValue } from '@/lib/analytics';
 type GoogleTagManagerProps = {
   gtmId: string;
   consent: ConsentValue | null;
+  /**
+   * Token-free path to report instead of the real URL. Set on pages whose URL
+   * path carries a bearer token, so GTM's `page_location` never leaks it.
+   */
+  pagePath?: string | null;
 };
 
 /**
@@ -15,9 +20,26 @@ type GoogleTagManagerProps = {
  * `gtmId` is validated with `isValidGtmId` before this renders, so interpolating
  * it into the inline scripts is safe.
  */
-export function GoogleTagManager({ gtmId, consent }: GoogleTagManagerProps) {
+export function GoogleTagManager({ gtmId, consent, pagePath }: GoogleTagManagerProps) {
   const id = gtmId.trim();
   const analyticsStorage = consent === 'granted' ? 'granted' : 'denied';
+
+  // Pushed before the GTM loader so the container reads the token-free path as
+  // its Page URL/Page Path, and GA never sees the bearer token.
+  //
+  // IMPORTANT: this only works if the GTM container maps `page_location` and
+  // `page_path` from the dataLayer. If it reads the browser URL instead, GA
+  // ignores this override and the `orderAccessToken` in the real path leaks to
+  // Google. The container must be configured accordingly.
+  const redactedPage = pagePath
+    ? [
+        'window.dataLayer = window.dataLayer || [];',
+        'window.dataLayer.push({',
+        `  page_path: ${JSON.stringify(pagePath)},`,
+        `  page_location: window.location.origin + ${JSON.stringify(pagePath)}`,
+        '});',
+      ].join('\n')
+    : null;
 
   const consentDefault = [
     'window.dataLayer = window.dataLayer || [];',
@@ -36,6 +58,13 @@ export function GoogleTagManager({ gtmId, consent }: GoogleTagManagerProps) {
 
   return (
     <>
+      {redactedPage ? (
+        <Script
+          id="gtm-page-path"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: redactedPage }}
+        />
+      ) : null}
       <Script
         id="gtm-consent-default"
         strategy="beforeInteractive"

@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   confirmKammiBooking: vi.fn(),
   trySendEmail: vi.fn(),
   sendKammiConfirmationEmail: vi.fn(),
+  sendOrderReceiptEmail: vi.fn(),
   recordAudit: vi.fn(),
   reportError: vi.fn(),
 }));
@@ -50,6 +51,7 @@ vi.mock('@/lib/kammiBookings', () => ({ confirmKammiBooking: mocks.confirmKammiB
 vi.mock('@/lib/emails', () => ({
   trySendEmail: mocks.trySendEmail,
   sendKammiConfirmationEmail: mocks.sendKammiConfirmationEmail,
+  sendOrderReceiptEmail: mocks.sendOrderReceiptEmail,
 }));
 vi.mock('@/lib/audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('@/lib/reportError', () => ({ reportError: mocks.reportError }));
@@ -117,6 +119,7 @@ beforeEach(() => {
   mocks.confirmKammiBooking.mockResolvedValue(true);
   mocks.trySendEmail.mockImplementation((_label: string, send: () => Promise<void>) => send());
   mocks.sendKammiConfirmationEmail.mockResolvedValue(undefined);
+  mocks.sendOrderReceiptEmail.mockResolvedValue(undefined);
   mocks.recordAudit.mockResolvedValue(undefined);
   mocks.reportError.mockResolvedValue(undefined);
   mocks.markReconciled.mockResolvedValue(undefined);

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
 import { getUserRole } from '@/lib/admin';
 import { getSession } from '@/lib/session';
-import { CONSENT_COOKIE, isConsentValue, isValidGtmId } from '@/lib/analytics';
+import { CONSENT_COOKIE, isConsentValue, isValidGtmId, redactTokenPath } from '@/lib/analytics';
 import { GoogleTagManager } from '@/components/analytics/google-tag-manager';
 import { ConsentProvider } from '@/components/analytics/consent-provider';
 import { SiteHeader } from '@/components/site-header';
@@ -52,18 +52,35 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   const gtmId = process.env.NEXT_PUBLIC_GTM_ID;
   const isAdmin = pathname.startsWith('/admin');
+  // The cancellation link carries a bearer token in the URL path, so the GTM
+  // container must not load at all on `/event-cancel/<token>`: skipping it
+  // guarantees the token never reaches Google, regardless of the container's
+  // own tag configuration.
+  const isCancellationRoute = pathname.startsWith('/event-cancel/');
   const isProductionDeploy =
     process.env.VERCEL_ENV != null
       ? process.env.VERCEL_ENV === 'production'
       : process.env.NODE_ENV === 'production';
-  const analyticsEnabled = !isAdmin && isProductionDeploy && isValidGtmId(gtmId);
+  const analyticsEnabled =
+    !isAdmin && !isCancellationRoute && isProductionDeploy && isValidGtmId(gtmId);
   const rawConsent = (await cookies()).get(CONSENT_COOKIE)?.value;
   const consent = isConsentValue(rawConsent) ? rawConsent : null;
 
   return (
     <html lang="fi">
       <body>
-        {analyticsEnabled && <GoogleTagManager gtmId={gtmId!} consent={consent} />}
+        {analyticsEnabled && (
+          // On `/event-payment/<token>` the token is redacted by passing a
+          // token-free path that GTM pushes onto the dataLayer before the loader
+          // runs. This only hides the `orderAccessToken` if the GTM container
+          // maps `page_location`/`page_path` from the dataLayer; otherwise GA
+          // falls back to the real URL and the token still leaks.
+          <GoogleTagManager
+            gtmId={gtmId!}
+            consent={consent}
+            pagePath={redactTokenPath(pathname)}
+          />
+        )}
         <ConsentProvider initialConsent={consent} analyticsEnabled={analyticsEnabled}>
           <ToastProvider>
             <div className="flex min-h-screen flex-col">

@@ -55,6 +55,18 @@ export const AUDIT_ACTIONS: Record<string, { label: string; category: AuditCateg
   'event.registration_cancel': { label: 'Ilmoittautuminen peruttu', category: 'events' },
   'event.registration_refund': { label: 'Osallistumismaksu palautettu', category: 'events' },
   'event.invoice_batch_send': { label: 'Laskut lähetetty', category: 'events' },
+  'event.cancellation_link_requested': { label: 'Peruutuslinkki pyydetty', category: 'events' },
+  'event.self_service_cancel': { label: 'Itsepalveluperuutus', category: 'events' },
+  'event.self_service_refund': { label: 'Itsepalvelupalautus', category: 'events' },
+  'event.self_service_invoice_credit_requested': {
+    label: 'Laskun hyvitys pyydetty',
+    category: 'events',
+  },
+  'event.self_service_refund_failed': { label: 'Itsepalvelupalautus epäonnistui', category: 'events' },
+  'event.self_service_order_cancelled': {
+    label: 'Tilaus peruttu itsepalveluna',
+    category: 'events',
+  },
 
   'item.create': { label: 'Tuote luotu', category: 'items' },
   'item.update': { label: 'Tuote muokattu', category: 'items' },
@@ -164,6 +176,8 @@ export const SECRET_FIELDS: ReadonlySet<string> = new Set([
   'keycode',
   'paymentToken',
   'paymentAccessToken',
+  'orderAccessToken',
+  'cancellationToken',
   'invoiceAccessToken',
   'stripeSessionId',
   'stripeInvoiceId',

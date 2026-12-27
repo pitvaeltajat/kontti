@@ -13,6 +13,7 @@ import { confirmKammiBooking } from '@/lib/kammiBookings';
 import {
   sendKammiConfirmationEmail,
   sendKammiHostNotificationEmail,
+  sendOrderReceiptEmail,
   trySendEmail,
 } from '@/lib/emails';
 import { shortOrderId } from '@/lib/audit';
@@ -119,7 +120,10 @@ export async function matchHolviPaymentAction(
       if (!order) return { error: 'Tilausta ei löytynyt.' };
       if (order.status !== 'RECEIVED') return { error: 'Tilaus ei ole enää avoin.' };
 
-      await markOrderPaid(targetId, null);
+      const newlyPaid = await markOrderPaid(targetId, null);
+      if (newlyPaid) {
+        await trySendEmail(`order receipt ${targetId}`, () => sendOrderReceiptEmail(targetId));
+      }
       await prisma.holviPayment.update({
         where: { id: paymentId },
         data: {

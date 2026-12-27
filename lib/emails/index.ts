@@ -11,11 +11,15 @@ export {
   renderOrderCancellationEmail,
   sendOrderCancellationEmail,
   sendEventCancellationEmail,
+  renderEventCancellationLinkEmail,
+  sendEventCancellationLinkEmail,
   renderNewOrderAdminEmail,
   sendNewOrderAdminEmail,
+  sendInvoiceCreditRequestAdminEmail,
   sendEventPaymentLinkEmail,
   sendEventInvoiceEmail,
   type OrderEmailData,
+  type EventCancellationLinkEmailData,
 } from './orderEmails';
 export {
   renderKammiConfirmationEmail,

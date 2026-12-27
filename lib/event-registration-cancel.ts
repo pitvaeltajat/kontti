@@ -17,6 +17,8 @@ class CancelError extends Error {
 
 const CANCELLABLE = ['RECEIVED', 'PAID', 'COMPLETED'] as const;
 
+export type CancellableStatus = (typeof CANCELLABLE)[number];
+
 const participantSelect = {
   id: true,
   name: true,
@@ -63,12 +65,16 @@ type ParticipantForCancel = {
   };
 };
 
-function assertCancellable(participant: ParticipantForCancel, orderId?: string) {
+function assertCancellable(
+  participant: ParticipantForCancel,
+  orderId: string | undefined,
+  allowedStatuses: readonly CancellableStatus[],
+) {
   const order = participant.orderLine.order;
   if (orderId && order.id !== orderId) {
     throw new CancelError('Ilmoittautumista ei löydy.', 404);
   }
-  if (!CANCELLABLE.includes(order.status as (typeof CANCELLABLE)[number])) {
+  if (!allowedStatuses.includes(order.status as CancellableStatus)) {
     throw new CancelError('Ilmoittautumista ei voi enää perua.', 400);
   }
   if (order.status === 'RECEIVED' && order.invoiceNumber) {
@@ -84,11 +90,17 @@ function assertCancellable(participant: ParticipantForCancel, orderId?: string) 
  * order total. With `refund` and a paid Stripe checkout, refunds that
  * participant's share first. Callers decide the refund: the admin chooses it
  * explicitly, and customer-initiated cancellations never refund automatically.
+ *
+ * `allowedStatuses` restricts which order statuses may be cancelled (default:
+ * every cancellable status). The public route passes `['RECEIVED']` so a paid
+ * order can only be cancelled by the admin; the check is repeated inside the
+ * transaction so a concurrent payment cannot slip through.
  */
 export async function cancelParticipantRegistration(
   participantId: string,
-  options: { refund: boolean; orderId?: string },
+  options: { refund: boolean; orderId?: string; allowedStatuses?: readonly CancellableStatus[] },
 ): Promise<CancelParticipantResult> {
+  const allowedStatuses = options.allowedStatuses ?? CANCELLABLE;
   let participant: ParticipantForCancel | null;
   try {
     participant = await prisma.participant.findUnique({
@@ -96,7 +108,7 @@ export async function cancelParticipantRegistration(
       select: participantSelect,
     });
     if (!participant) throw new CancelError('Ilmoittautumista ei löydy.', 404);
-    assertCancellable(participant, options.orderId);
+    assertCancellable(participant, options.orderId, allowedStatuses);
   } catch (error) {
     if (error instanceof CancelError)
       return { ok: false, error: error.message, status: error.status };
@@ -143,12 +155,18 @@ export async function cancelParticipantRegistration(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      // Serialize concurrent cancellations on the same order. Without this lock
+      // two cancellations of different participants both read the same order
+      // total and the second write loses the first decrement (and can miss the
+      // final CANCELLED transition).
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${order.id} FOR UPDATE`;
+
       const current = await tx.participant.findUnique({
         where: { id: participant.id },
         select: participantSelect,
       });
       if (!current) throw new CancelError('Ilmoittautumista ei löydy.', 404);
-      assertCancellable(current, options.orderId);
+      assertCancellable(current, options.orderId, allowedStatuses);
 
       const line = current.orderLine;
       const cancelled = await tx.participant.updateMany({
@@ -175,6 +193,12 @@ export async function cancelParticipantRegistration(
         });
       }
 
+      // Re-read the order under the lock so the decrement is applied to the
+      // latest committed total, not the value read before the lock.
+      const orderRow = await tx.order.findUnique({
+        where: { id: line.order.id },
+        select: { totalCents: true },
+      });
       const remainingLines = await tx.orderLine.findMany({
         where: { orderId: line.order.id },
         select: { quantity: true },
@@ -183,7 +207,10 @@ export async function cancelParticipantRegistration(
       await tx.order.update({
         where: { id: line.order.id },
         data: {
-          totalCents: Math.max(0, line.order.totalCents - participantPriceCents),
+          totalCents: Math.max(
+            0,
+            (orderRow?.totalCents ?? line.order.totalCents) - participantPriceCents,
+          ),
           ...(orderCancelled ? { status: 'CANCELLED' as const } : {}),
         },
       });
