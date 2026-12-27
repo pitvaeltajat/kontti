@@ -9,6 +9,7 @@ import { formatCents } from '@/lib/money';
 import { centsToEuros, toAnalyticsItem, trackEcommerce } from '@/lib/analytics';
 import { priceFromQuestions, priceUnknownFromQuestions } from '@/lib/catalog';
 import { resolveCartPaymentMethod } from '@/lib/cart-checkout';
+import { isPaymentAccessToken, rememberPaymentAccessToken } from '@/lib/payment-access';
 import {
   type DiscountCodeLike,
   discountApplies,
@@ -677,6 +678,7 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
         paymentMethod?: 'elements' | 'invoice' | 'deferred_event' | 'free';
         clientSecret?: string | null;
         orderId?: string;
+        paymentAccessToken?: string | null;
         invoiceAccessToken?: string | null;
         paymentToken?: string | null;
         invoiceUrl?: string | null;
@@ -705,7 +707,12 @@ export function CartShell({ initialUser }: { initialUser: { name: string; email:
         return;
       }
       if (data.paymentMethod === 'elements' && data.clientSecret) {
-        router.push(`/checkout?orderId=${encodeURIComponent(data.orderId ?? '')}`);
+        if (!data.orderId || !isPaymentAccessToken(data.paymentAccessToken)) {
+          setError('Maksua ei voitu aloittaa. Yritä uudelleen.');
+          return;
+        }
+        rememberPaymentAccessToken(data.orderId, data.paymentAccessToken);
+        router.push(`/checkout?orderId=${encodeURIComponent(data.orderId)}`);
         return;
       }
       if (!data.clientSecret) {

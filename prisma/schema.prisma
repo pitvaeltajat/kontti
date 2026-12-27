@@ -295,6 +295,9 @@ model Order {
   checkoutKey         String?     @unique
   invoiceAccessToken  String?     @unique
   invoiceAccessTokenExpiresAt DateTime?
+  /// Bearer capability required by the payment endpoint; never logged, audited,
+  /// rendered into HTML, or placed in URLs.
+  paymentAccessToken  String?     @unique
   invoiceUrl          String?
   invoicePdfUrl       String?
   invoiceDueAt        DateTime?

@@ -163,6 +163,7 @@ export const fieldLabels: Record<string, string> = {
 export const SECRET_FIELDS: ReadonlySet<string> = new Set([
   'keycode',
   'paymentToken',
+  'paymentAccessToken',
   'invoiceAccessToken',
   'stripeSessionId',
   'stripeInvoiceId',

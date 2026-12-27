@@ -33,10 +33,13 @@ import { recordAudit } from '@/lib/audit-record';
 import { shortOrderId } from '@/lib/audit';
 import { formatCents } from '@/lib/money';
 
+const NO_STORE = { 'Cache-Control': 'no-store' } as const;
+
 type ReplayableOrder = {
   id: string;
   status: string;
   paymentToken: string | null;
+  paymentAccessToken: string | null;
   stripeSessionId: string | null;
   totalCents: number;
   invoiceUrl: string | null;
@@ -83,11 +86,22 @@ async function replayExistingOrder(
     if (existing.stripeSessionId) {
       const session = await getStripe().checkout.sessions.retrieve(existing.stripeSessionId);
       if (session.status === 'complete') {
-        return NextResponse.json({
-          paymentMethod: 'elements',
-          clientSecret: session.client_secret,
-          checkoutSessionId: session.id,
-        });
+        if (existing.paymentAccessToken === null) {
+          return NextResponse.json(
+            { error: 'Maksulinkki on vanhentunut. Aloita maksu uudelleen.' },
+            { status: 409 },
+          );
+        }
+        return NextResponse.json(
+          {
+            paymentMethod: 'elements',
+            orderId: existing.id,
+            clientSecret: session.client_secret,
+            checkoutSessionId: session.id,
+            paymentAccessToken: existing.paymentAccessToken,
+          },
+          { headers: NO_STORE },
+        );
       }
       if (session.status === 'open') await getStripe().checkout.sessions.expire(session.id);
     }
@@ -103,6 +117,7 @@ async function replayExistingOrder(
         status: 'CANCELLED',
         stripeSessionId: null,
         paymentToken: null,
+        paymentAccessToken: null,
         checkoutKey: null,
         paymentLinkEmailSentAt: null,
       },
@@ -117,13 +132,28 @@ async function replayExistingOrder(
   }
 
   if (existing.stripeSessionId) {
+    if (existing.paymentAccessToken === null) {
+      return NextResponse.json(
+        {
+          error:
+            existing.status === 'PAID' || existing.status === 'COMPLETED'
+              ? 'Tilaus on jo maksettu.'
+              : 'Maksulinkki on vanhentunut. Aloita maksu uudelleen.',
+        },
+        { status: 409 },
+      );
+    }
     const session = await getStripe().checkout.sessions.retrieve(existing.stripeSessionId);
-    return NextResponse.json({
-      paymentMethod: 'elements',
-      orderId: existing.id,
-      clientSecret: session.client_secret,
-      checkoutSessionId: session.id,
-    });
+    return NextResponse.json(
+      {
+        paymentMethod: 'elements',
+        orderId: existing.id,
+        clientSecret: session.client_secret,
+        checkoutSessionId: session.id,
+        paymentAccessToken: existing.paymentAccessToken,
+      },
+      { headers: NO_STORE },
+    );
   } else if (existing.status === 'PAID' && existing.totalCents === 0) {
     return NextResponse.json({ paymentMethod: 'free', orderId: existing.id });
   } else if (existing.invoiceUrl || existing.invoiceAccessToken) {
@@ -425,6 +455,7 @@ export async function POST(req: Request) {
         checkoutKey: checkoutKey ?? undefined,
         invoiceAccessToken: invoiceRequested ? randomUUID() : undefined,
         paymentToken: deferredEventPayment ? randomUUID() : undefined,
+        paymentAccessToken: randomUUID(),
         lines: {
           create: result.lines.map((line, index) => {
             const snapshots = answerResult.snapshotsByItem[line.itemId] ?? [];
@@ -636,12 +667,16 @@ export async function POST(req: Request) {
       data: { stripeSessionId: session.id },
     });
     await auditOrderCreated();
-    return NextResponse.json({
-      paymentMethod: 'elements',
-      orderId: order.id,
-      clientSecret: session.client_secret,
-      checkoutSessionId: session.id,
-    });
+    return NextResponse.json(
+      {
+        paymentMethod: 'elements',
+        orderId: order.id,
+        clientSecret: session.client_secret,
+        checkoutSessionId: session.id,
+        paymentAccessToken: order.paymentAccessToken,
+      },
+      { headers: NO_STORE },
+    );
   } catch (err) {
     // A concurrent request is already creating this order's Stripe session.
     // Keep the order and replay the stored session if it has landed.
@@ -649,12 +684,16 @@ export async function POST(req: Request) {
       const current = await prisma.order.findUnique({ where: { id: order.id } });
       if (current?.stripeSessionId) {
         const session = await getStripe().checkout.sessions.retrieve(current.stripeSessionId);
-        return NextResponse.json({
-          paymentMethod: 'elements',
-          orderId: order.id,
-          clientSecret: session.client_secret,
-          checkoutSessionId: session.id,
-        });
+        return NextResponse.json(
+          {
+            paymentMethod: 'elements',
+            orderId: order.id,
+            clientSecret: session.client_secret,
+            checkoutSessionId: session.id,
+            paymentAccessToken: current.paymentAccessToken,
+          },
+          { headers: NO_STORE },
+        );
       }
       return NextResponse.json(
         { error: 'Maksu on jo käynnistymässä. Yritä hetken kuluttua uudelleen.' },

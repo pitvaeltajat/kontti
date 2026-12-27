@@ -12,6 +12,7 @@ import {
 import { loadStripe } from '@stripe/stripe-js';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { cancelCartClearRequest, requestCartClear } from '@/lib/cart';
+import { readPaymentAccessToken } from '@/lib/payment-access';
 import { orderLineTotalCents } from '@/lib/checkout';
 import { formatCents } from '@/lib/money';
 import { formatAnswer, type AnswerValue } from '@/lib/questions';
@@ -56,13 +57,27 @@ export function CheckoutShell({ orderId }: { orderId: string | null }) {
   const [loading, setLoading] = useState(orderId !== null);
   const [error, setError] = useState<string | null>(null);
   const [alreadyPaid, setAlreadyPaid] = useState(false);
+  const [missingToken, setMissingToken] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     if (!orderId) return;
+    setMissingToken(false);
     let cancelled = false;
-    fetch(`/api/orders/${encodeURIComponent(orderId)}/payment`)
+    const token = readPaymentAccessToken(orderId);
+    const request = token
+      ? fetch(`/api/orders/${encodeURIComponent(orderId)}/payment`, {
+          headers: { 'X-Payment-Access-Token': token },
+          cache: 'no-store',
+        })
+      : Promise.resolve(null);
+    request
       .then(async (response) => {
+        if (cancelled) return;
+        if (!response) {
+          setMissingToken(true);
+          return;
+        }
         const body = (await response.json().catch(() => ({}))) as Partial<PaymentData> & {
           error?: string;
           alreadyPaid?: boolean;
@@ -95,11 +110,12 @@ export function CheckoutShell({ orderId }: { orderId: string | null }) {
     setLoading(true);
     setError(null);
     setAlreadyPaid(false);
+    setMissingToken(false);
     setData(null);
     setReloadToken((value) => value + 1);
   }
 
-  if (!orderId) {
+  if (!orderId || missingToken) {
     return (
       <StateCard
         icon={<AlertCircle className="size-12 text-destructive" />}
