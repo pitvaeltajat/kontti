@@ -101,6 +101,7 @@ describe('POST /api/checkout concurrent submits', () => {
       id: 'order-1',
       status: 'RECEIVED',
       paymentToken: null,
+      paymentAccessToken: 'tok-1',
       stripeSessionId: 'cs_1',
       totalCents: 1000,
       invoiceUrl: null,
@@ -120,6 +121,7 @@ describe('POST /api/checkout concurrent submits', () => {
       orderId: 'order-1',
       clientSecret: 'cs_1_secret',
       checkoutSessionId: 'cs_1',
+      paymentAccessToken: 'tok-1',
     });
     expect(orderDelete).not.toHaveBeenCalled();
   });
@@ -161,7 +163,7 @@ describe('POST /api/checkout concurrent submits', () => {
     primeCart();
     orderFindUnique
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'order-3', stripeSessionId: 'cs_3' });
+      .mockResolvedValueOnce({ id: 'order-3', stripeSessionId: 'cs_3', paymentAccessToken: 'tok-3' });
     orderCreate.mockResolvedValue({ id: 'order-3', paymentToken: null, invoiceAccessToken: null });
     const create = vi
       .fn()
@@ -179,8 +181,61 @@ describe('POST /api/checkout concurrent submits', () => {
       orderId: 'order-3',
       clientSecret: 'cs_3_secret',
       checkoutSessionId: 'cs_3',
+      paymentAccessToken: 'tok-3',
     });
     expect(retrieve).toHaveBeenCalledWith('cs_3');
     expect(orderDelete).not.toHaveBeenCalled();
+  });
+
+  it('refuses to resume a RECEIVED order whose payment access token is missing', async () => {
+    primeCart();
+    orderFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'order-4',
+      status: 'RECEIVED',
+      paymentToken: null,
+      paymentAccessToken: null,
+      stripeSessionId: 'cs_4',
+      totalCents: 1000,
+      invoiceUrl: null,
+      invoiceAccessToken: null,
+      invoicePdfUrl: null,
+      lines: [{ item: { isEvent: false } }],
+    });
+    orderCreate.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
+    const retrieve = vi.fn();
+    getStripe.mockReturnValue({ checkout: { sessions: { retrieve } } });
+
+    const res = await post(cart);
+
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({
+      error: 'Maksulinkki on vanhentunut. Aloita maksu uudelleen.',
+    });
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it('refuses to resume a paid order whose payment access token is missing', async () => {
+    primeCart();
+    orderFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'order-5',
+      status: 'PAID',
+      paymentToken: null,
+      paymentAccessToken: null,
+      stripeSessionId: 'cs_5',
+      totalCents: 1000,
+      invoiceUrl: null,
+      invoiceAccessToken: null,
+      invoicePdfUrl: null,
+      lines: [{ item: { isEvent: false } }],
+    });
+    orderCreate.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
+    const retrieve = vi.fn();
+    getStripe.mockReturnValue({ checkout: { sessions: { retrieve } } });
+
+    const res = await post(cart);
+
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({ error: 'Tilaus on jo maksettu.' });
+    expect(retrieve).not.toHaveBeenCalled();
   });
 });
