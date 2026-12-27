@@ -116,17 +116,28 @@ invoice and the invoice number doubles as the bank-transfer reference (viitenume
 
 ## Admin
 
-`/admin` is guarded in `app/admin/layout.tsx` by `auth()` + `isAdminUser`
-(`lib/admin.ts`), and every server action (`lib/actions/admin.ts`) re-runs the
-same check. The UI is never enough.
+`/admin` is guarded in `app/admin/layout.tsx` by `requireEventAdmin()`
+(`lib/admin-guard.ts`, built on `auth()` + `isEventAdmin` in `lib/admin.ts`),
+and every server action (`lib/actions/admin.ts`) re-runs the same check. The UI
+is never enough.
 
-**Roles live in the database.** Signing in (`lib/auth.ts` jwt callback, only
-on an actual sign-in) upserts a `User` row with role `USER`. Only rows with
-role `ADMIN` pass the guard. Roles are managed under `/admin/users`
-(setUserRole); you cannot demote yourself. The first admin comes from the seed
-(`KAUPPA_BOOTSTRAP_ADMIN_EMAILS`) or `pnpm db:admin <email>`.
-`GOOGLE_WORKSPACE_DOMAIN` only restricts who can sign in at all. It grants no
-admin rights.
+**Roles live in the database** (`USER`, `EVENT_ADMIN`, `SUPERADMIN`). Signing in
+(`lib/auth.ts` jwt callback, only on an actual sign-in) upserts a `User` row and
+re-derives the role from the email domain: a standing `SUPERADMIN` is preserved,
+an address in `GOOGLE_WORKSPACE_DOMAIN` becomes `EVENT_ADMIN`, everyone else is
+`USER`. `EVENT_ADMIN` and `SUPERADMIN` pass the guard; `USER` does not. Roles
+are managed under `/admin/users` (setUserRole); you cannot demote yourself. The
+first superadmin comes from the seed (`KAUPPA_BOOTSTRAP_ADMIN_EMAILS`) or
+`pnpm db:admin <email>`.
+
+**Trust boundary.** Membership in the Workspace domain is the entire
+authorization boundary for `EVENT_ADMIN` (the nightly Workspace sync,
+`lib/userSync.ts`, applies the same derivation). An event admin is not scoped to
+events they created or own: every event admin can view every event's registrant
+names, answers and contact data, and administer all events. Adding a person to
+the Workspace domain (or the sync source) therefore grants access to all event
+registrant PII, so only trusted staff accounts belong there. This is an accepted
+organisation-level trust model, not per-event authorization.
 
 Orders: list with status filter, expandable line items (including the buyer's
 question answers), and actions that move the status forward (`Merkitse
