@@ -31,8 +31,19 @@ export function isSuperAdmin(role: Role | null | undefined): boolean {
 
 /**
  * The role a signing-in person should have, derived from their email domain.
- * A standing SUPERADMIN is preserved (never auto-downgraded); a pitva-domain
- * address is an EVENT_ADMIN; everyone else is a plain USER.
+ * A standing SUPERADMIN is preserved (never auto-downgraded); an address in the
+ * configured Workspace domain (`GOOGLE_WORKSPACE_DOMAIN`, or the
+ * `KAUPPA_DEV_DOMAIN` fallback in non-production) is an EVENT_ADMIN; everyone
+ * else is a plain USER. The nightly Workspace sync (`lib/userSync.ts`) applies
+ * the same derivation when it provisions a row.
+ *
+ * SECURITY: membership in that domain is the *entire* authorization boundary
+ * for EVENT_ADMIN. An event admin is NOT scoped to events they created or own:
+ * every event admin can view every event's registrant names, answers and
+ * contact data, and administer all events. Adding a person to the Workspace
+ * domain (or to the sync source) therefore grants access to all event
+ * registrant PII, so only trusted staff accounts belong there. This is an
+ * accepted organisation-level trust model, not per-event authorization.
  */
 export function deriveRole(email: string, currentRole: Role | null): Role {
   if (currentRole === 'SUPERADMIN') return 'SUPERADMIN';
