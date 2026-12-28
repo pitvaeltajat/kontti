@@ -220,8 +220,9 @@ Every send goes through `sendEmail()` (`lib/emails/ses-client.ts`), which writes
 one `EmailLog` row per attempt: recipients, subject, and the SES message id or
 the error. Message bodies are never stored (they can carry the Kammi keycode and
 payment links). A logging failure never affects the mail. "Sent" means SES
-accepted the message; bounces are not tracked. Superadmins search it at
-`/admin/emails`, and `/api/cron/pruneEmailLog` deletes rows after 90 days.
+accepted the message; bounces are not tracked. There is deliberately no admin
+page: read it from the database. `/api/cron/pruneEmailLog` deletes rows after
+90 days.
 
 ## Design tokens
 
