@@ -1,4 +1,5 @@
 import { SESClient, SendEmailCommand, SendRawEmailCommand } from '@aws-sdk/client-ses';
+import { prisma } from '@/lib/prisma';
 
 // Mirrors klapi's utils/emails/ses-client.ts. In local dev (USE_LOCAL_SES=true)
 // it points at aws-ses-v2-local so no real mail is sent; in production it uses
@@ -100,23 +101,59 @@ export function buildRawEmail(opts: {
   return lines.join('\r\n');
 }
 
+/** Record a send attempt. Never throws: logging must not affect the mail. */
+async function logEmail(data: {
+  recipients: string;
+  subject: string;
+  messageId?: string;
+  error?: string;
+}): Promise<void> {
+  try {
+    await prisma.emailLog.create({ data });
+  } catch (err) {
+    // Not reportError: that sends mail, which would land back here.
+    console.error('Sähköpostilokin kirjoitus epäonnistui:', err);
+  }
+}
+
+/** Send one email through SES and record the outcome in EmailLog. */
 export async function sendEmail(
   to: string | string[],
   subject: string,
   html: string,
   attachments?: EmailAttachment[],
   opts: { replyTo?: string | null } = {},
-) {
+): Promise<void> {
   const toAddresses = (Array.isArray(to) ? to : [to]).filter(Boolean);
   if (toAddresses.length === 0) return;
 
+  const taggedSubject = subject.startsWith(SUBJECT_PREFIX)
+    ? subject
+    : `${SUBJECT_PREFIX}${subject}`;
+  const entry = { recipients: toAddresses.join(', '), subject: taggedSubject };
+
+  let messageId: string | undefined;
+  try {
+    ({ MessageId: messageId } = await deliver(toAddresses, taggedSubject, html, attachments, opts));
+  } catch (err) {
+    const error = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    await logEmail({ ...entry, error: error.slice(0, 1000) });
+    throw err;
+  }
+  await logEmail({ ...entry, messageId });
+}
+
+async function deliver(
+  toAddresses: string[],
+  taggedSubject: string,
+  html: string,
+  attachments: EmailAttachment[] | undefined,
+  opts: { replyTo?: string | null },
+) {
   const from = process.env.KAUPPA_SES_FROM_EMAIL || process.env.AWS_SES_FROM_EMAIL;
   if (!from) throw new Error('KAUPPA_SES_FROM_EMAIL is not set');
 
   const replyTo = opts.replyTo === undefined ? defaultReplyTo() : opts.replyTo;
-  const taggedSubject = subject.startsWith(SUBJECT_PREFIX)
-    ? subject
-    : `${SUBJECT_PREFIX}${subject}`;
 
   if (attachments && attachments.length > 0) {
     const raw = Buffer.from(

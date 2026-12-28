@@ -57,6 +57,7 @@ export function adminNavSections(superadmin: boolean): AdminNavSection[] {
               { href: '/admin/settings/laskutus', label: 'Laskutus' },
               { href: '/admin/users', label: 'Käyttäjät' },
               { href: '/admin/audit', label: 'Loki' },
+              { href: '/admin/emails', label: 'Sähköpostit' },
             ],
           },
         ]

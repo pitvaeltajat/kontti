@@ -214,6 +214,15 @@ mutations write the audit row in the same transaction (fail-closed), while
 webhook, customer and cron writes are best-effort so a logging failure never
 fails a payment.
 
+## Email log
+
+Every send goes through `sendEmail()` (`lib/emails/ses-client.ts`), which writes
+one `EmailLog` row per attempt: recipients, subject, and the SES message id or
+the error. Message bodies are never stored (they can carry the Kammi keycode and
+payment links). A logging failure never affects the mail. "Sent" means SES
+accepted the message; bounces are not tracked. Superadmins search it at
+`/admin/emails`, and `/api/cron/pruneEmailLog` deletes rows after 90 days.
+
 ## Design tokens
 
 Copied from Klapi's `styles/globals.css` into `styles/globals.css`, light
