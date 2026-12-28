@@ -23,7 +23,7 @@ vi.mock('@/lib/holviOauth', async (importOriginal) => {
 });
 
 import { HolviOauthError } from '@/lib/holviOauth';
-import { getAccessToken, getMe, listAccounts } from '@/lib/holviMcp';
+import { getAccessToken, getMe, listAccounts, listTransactions } from '@/lib/holviMcp';
 
 function jsonResponse(body: unknown, status = 200) {
   return {
@@ -218,5 +218,52 @@ describe('listAccounts', () => {
     await expect(listAccounts('token')).resolves.toEqual([
       { uuid: 'acct-3', name: null, iban: 'FI789', currency: null },
     ]);
+  });
+});
+
+describe('listTransactions', () => {
+  beforeEach(() => {
+    mocks.getDecryptedTokens.mockResolvedValue({
+      accessToken: 'tx-token',
+      refreshToken: 'r',
+      accessTokenExpiresAt: new Date(Date.now() + 3_600_000),
+    });
+  });
+
+  it('reads the live Holvi response shape', async () => {
+    stubToolResult({
+      results: [
+        {
+          uuid: 'tx-1',
+          amount: { amount: '300.00', currency: 'EUR' },
+          direction: 'in',
+          booking_date: '2026-12-28',
+          value_date: '2026-12-28',
+          structured_reference: '202600059',
+          counterparty: { name: 'MAKSAJA MAIJA' },
+        },
+      ],
+      next_cursor: 'next',
+      has_more: true,
+    });
+    const page = await listTransactions({ accountUuid: 'acc' });
+    expect(page.nextCursor).toBe('next');
+    expect(page.transactions).toHaveLength(1);
+    const [tx] = page.transactions;
+    expect(tx).toMatchObject({
+      uuid: 'tx-1',
+      currency: 'EUR',
+      direction: 'in',
+      bookingDate: '2026-12-28',
+      structuredReference: '202600059',
+      counterpartyName: 'MAKSAJA MAIJA',
+    });
+    // The reconciler reads the decimal amount from `raw`.
+    expect(tx.raw).toMatchObject({ amount: { amount: '300.00' } });
+  });
+
+  it('throws on an unknown shape instead of reporting no payments', async () => {
+    stubToolResult({ items: [] });
+    await expect(listTransactions({ accountUuid: 'acc' })).rejects.toThrow('no results array');
   });
 });

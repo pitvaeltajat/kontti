@@ -429,25 +429,24 @@ function normalizeAccounts(data: unknown): HolviAccount[] {
 
 function normalizeTransactions(data: unknown): ListTransactionsResult {
   const record = asRecord(data);
-  const list = Array.isArray(data)
-    ? data
-    : Array.isArray(record.transactions)
-      ? record.transactions
-      : [];
-  const transactions = list
+  // Fail loudly on an unknown shape: an empty list would look like "no payments".
+  if (!Array.isArray(record.results)) {
+    throw new HolviMcpError('Holvi MCP list_transactions returned no results array.');
+  }
+  const transactions = record.results
     .map((entry) => {
       const tx = asRecord(entry);
       return {
         uuid: asString(tx.uuid) ?? asString(tx.transaction_uuid) ?? '',
         amountCents: Math.round(asNumber(tx.amount_cents) ?? asNumber(tx.amount) ?? 0),
-        currency: asString(tx.currency) ?? 'EUR',
+        currency: asString(getPath(tx, 'amount.currency')) ?? asString(tx.currency) ?? 'EUR',
         direction: tx.direction === 'out' ? ('out' as const) : ('in' as const),
         bookingDate: asString(tx.booking_date) ?? asString(tx.bookingDate) ?? '',
         valueDate: asString(tx.value_date) ?? asString(tx.valueDate),
         structuredReference: asString(tx.structured_reference) ?? asString(tx.structuredReference),
         unstructuredReference:
           asString(tx.unstructured_reference) ?? asString(tx.unstructuredReference),
-        counterpartyName: asString(tx.counterparty_name) ?? asString(tx.counterpartyName),
+        counterpartyName: asString(getPath(tx, 'counterparty.name')),
         raw: entry,
       };
     })
