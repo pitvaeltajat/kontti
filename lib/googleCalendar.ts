@@ -171,13 +171,15 @@ export async function deleteKammiEvent(eventId: string): Promise<void> {
 export type KammiCalendarEvent = {
   id: string;
   startISO: string;
+  /** Checkout day, half-open like a booking's endDate (see eventToRange). */
+  endISO: string;
   summary: string;
   description: string;
   created: Date;
 };
 
 /**
- * Every event on the kammi calendar starting in [fromISO, toISO), with its
+ * Every event on the kammi calendar overlapping [fromISO, toISO), with its
  * creation time (when the booking was entered). Pages through the whole range.
  * Throws when the calendar is not configured or unreachable: a report built on
  * a silently empty calendar would be wrong.
@@ -203,11 +205,12 @@ export async function fetchKammiCalendarEvents(
       nextPageToken?: string;
     };
     for (const e of data.items ?? []) {
-      const startISO = endpointDate(e.start);
-      if (e.status === 'cancelled' || !e.id || !startISO || !e.created) continue;
+      const range = eventToRange(e);
+      if (!range || !e.id || !e.created) continue;
       out.push({
         id: e.id,
-        startISO,
+        startISO: range.start,
+        endISO: range.end,
         summary: e.summary ?? '',
         description: e.description ?? '',
         created: new Date(e.created),

@@ -4,7 +4,16 @@ import Link from 'next/link';
 import { CalendarDays } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { formatCents } from '@/lib/money';
-import { toISODate, todayISO, kammiTierLabel, kammiConfirmCopy } from '@/lib/kammi';
+import {
+  addDays,
+  toISODate,
+  todayISO,
+  kammiTierLabel,
+  kammiConfirmCopy,
+  monthWeeks,
+} from '@/lib/kammi';
+import { fetchKammiCalendarEvents, kammiCalendarConfigured } from '@/lib/googleCalendar';
+import { reportError } from '@/lib/reportError';
 import { requireSuperAdmin } from '@/lib/admin-guard';
 import { cancelKammiBookingAction, confirmKammiBookingAction } from '@/lib/actions/kammi';
 import { Badge } from '@/components/ui/badge';
@@ -12,7 +21,12 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { FormButton } from '@/components/admin/form-button';
 import { formatDate } from '@/lib/dates';
-import { KammiCalendar, isHold } from '@/components/admin/kammi-calendar';
+import {
+  EXTERNAL_META,
+  KammiCalendar,
+  isHold,
+  type ExternalEvent,
+} from '@/components/admin/kammi-calendar';
 import { cn } from '@/lib/cn';
 
 export const metadata: Metadata = { title: 'Kammi' };
@@ -26,6 +40,7 @@ const FILTERS = [
   { value: 'PENDING', label: 'Maksu odottaa', variant: 'warning' },
   { value: 'HOLD', label: 'Maksu kesken (pito)', variant: 'warning' },
   { value: 'AWAITING_CONFIRMATION', label: 'Odottaa vahvistusta', variant: 'outline' },
+  { value: 'CALENDAR', ...EXTERNAL_META },
   { value: 'CANCELLED', label: 'Peruutettu', variant: 'secondary' },
   { value: 'all', label: 'Kaikki', variant: 'outline' },
 ] as const;
@@ -37,6 +52,28 @@ function matches(filter: Filter, b: Pick<KammiBooking, 'status' | 'holdExpiresAt
   if (filter === 'HOLD') return isHold(b);
   if (filter === 'PENDING') return b.status === 'PENDING' && !isHold(b);
   return b.status === filter;
+}
+
+/**
+ * Events in [fromISO, toISO) that were entered straight into the Google
+ * calendar, or null when it could not be read. Kontti's own bookings are left
+ * out: they are already shown from the database.
+ */
+async function loadExternalEvents(
+  fromISO: string,
+  toISO: string,
+  bookings: Pick<KammiBooking, 'status' | 'googleEventId'>[],
+): Promise<ExternalEvent[] | null> {
+  if (!kammiCalendarConfigured()) return [];
+  // A cancelled booking's event should be gone; if one lingers it still blocks
+  // the dates, so let it show.
+  const own = new Set(bookings.filter((b) => b.status !== 'CANCELLED').map((b) => b.googleEventId));
+  try {
+    return (await fetchKammiCalendarEvents(fromISO, toISO)).filter((e) => !own.has(e.id));
+  } catch (error) {
+    await reportError('Kammi-kalenterin haku ylläpitoon epäonnistui:', error);
+    return null;
+  }
 }
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -65,12 +102,19 @@ export default async function AdminKammiPage({
     orderBy: [{ startDate: 'asc' }, { createdAt: 'desc' }],
   });
   const bookings = allBookings.filter((b) => matches(filter, b));
+  const days = monthWeeks(month).flat();
+  const showEvents = filter === 'active' || filter === 'all' || filter === 'CALENDAR';
+  const events = showEvents
+    ? await loadExternalEvents(days[0], addDays(days[days.length - 1], 1), allBookings)
+    : [];
 
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-bold">Kammin varauskalenteri</h1>
-        <Badge variant="secondary">{bookings.length} varausta</Badge>
+        {filter !== 'CALENDAR' && (
+          <Badge variant="secondary">{bookings.length} varausta Kontissa</Badge>
+        )}
       </div>
       <nav aria-label="Suodata tilan mukaan" className="mb-4">
         <ul className="flex flex-wrap gap-2">
@@ -95,14 +139,25 @@ export default async function AdminKammiPage({
           ))}
         </ul>
       </nav>
+      {events === null && (
+        <p
+          role="alert"
+          className="mb-4 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
+        >
+          Google-kalenterin tapahtumia ei voitu hakea. Kalenterista voi puuttua varauksia.
+        </p>
+      )}
       <KammiCalendar
         month={month}
         today={today}
         bookings={bookings}
+        events={events ?? []}
         hrefFor={(m) => href({ month: m })}
       />
-      <h2 className="mb-3 text-lg font-semibold">Varaukset aikajärjestyksessä</h2>
-      {bookings.length === 0 ? (
+      {filter !== 'CALENDAR' && (
+        <h2 className="mb-3 text-lg font-semibold">Kontin varaukset aikajärjestyksessä</h2>
+      )}
+      {filter === 'CALENDAR' ? null : bookings.length === 0 ? (
         <EmptyState
           icon={<CalendarDays className="size-6" />}
           title="Ei varauksia"
