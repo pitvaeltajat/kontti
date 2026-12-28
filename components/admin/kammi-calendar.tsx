@@ -82,19 +82,47 @@ function BookingChip({ b, day }: { b: CalendarBooking; day: string }) {
   );
 }
 
+/** An event entered straight into the Google calendar; Kontti has no booking for it. */
+export type ExternalEvent = { id: string; startISO: string; endISO: string; summary: string };
+
+export const EXTERNAL_META = { label: 'Google-kalenteri', variant: 'default' } as const;
+
+const eventTitle = (e: ExternalEvent) => e.summary || 'Varaus';
+
+function EventChip({ e, day }: { e: ExternalEvent; day: string }) {
+  const marker = day === e.startISO ? 'tulo' : day === e.endISO ? 'lähtö' : null;
+  return (
+    <Badge
+      variant={EXTERNAL_META.variant}
+      title={eventTitle(e)}
+      className={cn('w-full truncate', day === e.endISO && 'opacity-60')}
+    >
+      <span className="truncate" aria-hidden="true">
+        {marker === 'lähtö' ? '← ' : ''}
+        {eventTitle(e)}
+      </span>
+      <span className="sr-only">
+        {`${eventTitle(e)}, ${formatDateRange(e.startISO, e.endISO)}, ${EXTERNAL_META.label}${marker ? `, ${marker}` : ''}`}
+      </span>
+    </Badge>
+  );
+}
+
 /**
- * Month grid of Kammi bookings. A booking shows on each night it holds and,
+ * Month grid of Kammi bookings and external calendar events. A booking shows on each night it holds and,
  * faded, on its departure morning, so changeover days read at a glance.
  */
 export function KammiCalendar({
   month,
   today,
   bookings,
+  events,
   hrefFor,
 }: {
   month: string;
   today: string;
   bookings: CalendarBooking[];
+  events: ExternalEvent[];
   hrefFor: (month: string) => string;
 }) {
   const weeks = monthWeeks(month);
@@ -105,10 +133,12 @@ export function KammiCalendar({
       return start <= day && day <= end;
     });
   const inMonth = bookings
-    .filter(
-      (b) => toISODate(b.startDate) <= `${month}-31` && toISODate(b.endDate) > `${month}-01`,
-    )
-    .sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
+    .filter((b) => toISODate(b.startDate) <= `${month}-31` && toISODate(b.endDate) > `${month}-01`)
+    .map((b) => ({ start: toISODate(b.startDate), booking: b, event: null }));
+  const eventsInMonth = events
+    .filter((e) => e.startISO <= `${month}-31` && e.endISO > `${month}-01`)
+    .map((e) => ({ start: e.startISO, booking: null, event: e }));
+  const monthItems = [...inMonth, ...eventsInMonth].sort((a, b) => a.start.localeCompare(b.start));
 
   return (
     <section aria-labelledby="kammi-calendar-heading" className="mb-8">
@@ -146,7 +176,11 @@ export function KammiCalendar({
         <thead>
           <tr>
             {WEEKDAYS.map(([short, long]) => (
-              <th key={short} scope="col" className="pb-1 text-xs font-medium text-muted-foreground">
+              <th
+                key={short}
+                scope="col"
+                className="pb-1 text-xs font-medium text-muted-foreground"
+              >
                 <abbr title={long} className="no-underline">
                   {short}
                 </abbr>
@@ -159,6 +193,7 @@ export function KammiCalendar({
             <tr key={week[0]}>
               {week.map((day) => {
                 const dayBookings = onDay(day);
+                const dayEvents = events.filter((e) => e.startISO <= day && day <= e.endISO);
                 const outside = !day.startsWith(month);
                 return (
                   <td
@@ -179,11 +214,16 @@ export function KammiCalendar({
                       <span aria-hidden="true">{Number(day.slice(8))}</span>
                       <span className="sr-only">{formatDate(day)}</span>
                     </div>
-                    {dayBookings.length > 0 && (
+                    {dayBookings.length + dayEvents.length > 0 && (
                       <ul className="space-y-0.5">
                         {dayBookings.map((b) => (
                           <li key={b.id}>
                             <BookingChip b={b} day={day} />
+                          </li>
+                        ))}
+                        {dayEvents.map((e) => (
+                          <li key={e.id}>
+                            <EventChip e={e} day={day} />
                           </li>
                         ))}
                       </ul>
@@ -198,11 +238,27 @@ export function KammiCalendar({
 
       {/* Phones: the month's bookings as a list. */}
       <div className="sm:hidden">
-        {inMonth.length === 0 ? (
+        {monthItems.length === 0 ? (
           <p className="text-sm text-muted-foreground">Ei varauksia tässä kuussa.</p>
         ) : (
           <ul className="space-y-2">
-            {inMonth.map((b) => {
+            {monthItems.map(({ booking: b, event: e }) => {
+              if (e) {
+                return (
+                  <li
+                    key={e.id}
+                    className="flex items-center justify-between gap-2 rounded-md border p-3 text-sm"
+                  >
+                    <span className="min-w-0">
+                      <span className="block font-medium">
+                        {formatDateRange(e.startISO, e.endISO)}
+                      </span>
+                      <span className="block truncate text-muted-foreground">{eventTitle(e)}</span>
+                    </span>
+                    <Badge variant={EXTERNAL_META.variant}>{EXTERNAL_META.label}</Badge>
+                  </li>
+                );
+              }
               const meta = statusMeta(b);
               return (
                 <li key={b.id}>
