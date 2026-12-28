@@ -532,6 +532,20 @@ model AuditLog {
   @@index([actorEmail, createdAt])
 }
 
+/// One row per send attempt in `sendEmail()`. `error` is null when SES accepted
+/// the message; acceptance is not proof of delivery. Contains personal data, so
+/// /api/cron/pruneEmailLog deletes rows after 90 days.
+model EmailLog {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  recipients String   // comma-separated
+  subject    String
+  messageId  String?  // SES message id
+  error      String?
+
+  @@index([createdAt])
+}
+
 enum HolviConnectionStatus {
   CONNECTED
   NEEDS_REAUTH
